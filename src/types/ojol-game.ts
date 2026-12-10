@@ -1,7 +1,5 @@
 export type SimSpeed = 0 | 1 | 2 | 4;
-
 export type OjolTab = 'radar' | 'pasar' | 'armada' | 'kantor' | 'akun';
-
 export type CityId = 'bali' | 'jakarta' | 'bandung' | 'surabaya';
 
 export interface ActiveCampaign {
@@ -119,7 +117,7 @@ export const WORLD_EVENTS: WorldEvent[] = [
     id: 'normal',
     title: 'Cuaca Cerah • Aktivitas Harian',
     severity: 'info',
-    summary: 'Arus lalu lintas lancar. Permintaan order mengikuti jumlah pengguna aktif.',
+    summary: 'Arus lalu lintas lancar. Permintaan order mengikuti jumlah pengguna aktif & rating.',
     demandMult: 1.0,
     supplyMult: 1.0,
     tariffMult: 1.0,
@@ -194,7 +192,7 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
   cityId: 'bali',
   cash: 5000000,
   totalRevenue: 0,
-  rating: 4.6,
+  rating: 0, // Mulai dari bintang 0,0 (startup baru tanpa ulasan)
   day: 1,
   minuteOfDay: 480, // 08:00
   officeLevel: 1,
@@ -238,11 +236,22 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
       vehicleType: 'Motor',
       timeLeft: 100,
     },
+    {
+      id: 'init-mitra-2',
+      kind: 'mitra',
+      title: 'Kadek Suryani',
+      subtitle: 'Calon Mitra Mobil • Toyoda Avanzo',
+      detail: 'SIM A aktif, pajak kendaraan hidup, interior bersih terverifikasi.',
+      badge: 'Dokumen Lengkap',
+      isValidDoc: true,
+      vehicleType: 'Mobil',
+      timeLeft: 100,
+    },
   ],
   targets: [
     { id: 't1', label: 'Selesaikan 5 order pertama', target: 5, current: 0, rewardCash: 250000, rewardUsers: 25, claimed: false },
     { id: 't2', label: 'Verifikasi 2 mitra perintis', target: 2, current: 0, rewardCash: 300000, rewardUsers: 30, claimed: false },
-    { id: 't3', label: 'Capai 100 pengguna aktif', target: 100, current: 45, rewardCash: 500000, rewardUsers: 40, claimed: false },
+    { id: 't3', label: 'Capai rating 2,5 bintang', target: 25, current: 0, rewardCash: 500000, rewardUsers: 45, claimed: false },
   ],
   unlockedAchievements: ['seed_founder'],
   lastSavedAt: null,
