@@ -1,32 +1,36 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   Award,
   Bike,
-  Briefcase,
   Building2,
   Car,
   CheckCircle2,
-  ClipboardList,
   Clock,
   Coins,
+  Compass,
+  Cpu,
   FileCheck,
+  Flame,
   Headphones,
-  MapPin,
-  MoreHorizontal,
+  Megaphone,
   Pause,
   Play,
   Plus,
   RefreshCw,
   Save,
-  Server,
+  ShieldAlert,
   ShieldCheck,
-  ShoppingBag,
+  Sliders,
+  Sparkles,
   Star,
   TrendingUp,
+  UserCheck,
+  UserPlus,
   Users,
   Wrench,
   XCircle,
@@ -34,6 +38,8 @@ import {
 } from 'lucide-react';
 import {
   INITIAL_OJOL_STATE,
+  WORLD_EVENTS,
+  type ActiveCampaign,
   type FleetUnit,
   type IncomingTask,
   type OjolGameState,
@@ -41,44 +47,90 @@ import {
   type SimSpeed,
 } from '@/types/ojol-game';
 
+const LiveCityMap = dynamic(() => import('./LiveCityMap'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-44 items-center justify-center rounded-2xl border border-[#164A52] bg-[#0B2327] text-xs text-zinc-400">
+      Memuat peta satelit OpenStreetMap...
+    </div>
+  ),
+});
+
 interface Props {
   portalCoins: number;
   initialSaveData?: Record<string, unknown> | null;
   onExit: () => void;
   onSaveProgress: (saveData: Record<string, unknown>, highScore: number) => Promise<void>;
-  onAddPortalCoins: (amount: number, reason: string, gameSlug: string) => Promise<number>;
   onSpendPortalCoins: (amount: number, reason: string, gameSlug?: string) => Promise<number>;
 }
 
-const OFFICE_LEVELS = [
-  { level: 1, name: 'Ruko Kecil', zone: 'Kecamatan Kota', maxDrivers: 15, upgradeCost: 0 },
-  { level: 2, name: 'Kantor Cabang', zone: 'Area Kota & Bandara', maxDrivers: 40, upgradeCost: 25000000 },
-  { level: 3, name: 'Gedung Operasional', zone: 'Metropolitan Raya', maxDrivers: 90, upgradeCost: 75000000 },
-  { level: 4, name: 'Menara HQ Nusantara', zone: 'Ekspansi Nasional', maxDrivers: 200, upgradeCost: 200000000 },
+const OFFICE_TIERS = [
+  { level: 1, name: 'Posko Rintis', zone: 'Jimbaran & Kuta Selatan', maxDrivers: 8, upgradeCost: 0 },
+  { level: 2, name: 'Kantor Cabang Kuta', zone: 'Kuta, Bandara & Nusa Dua', maxDrivers: 20, upgradeCost: 18000000 },
+  { level: 3, name: 'Hub Denpasar Raya', zone: 'Denpasar, Sanur & Canggu', maxDrivers: 45, upgradeCost: 55000000 },
+  { level: 4, name: 'NusaRide Tower HQ', zone: 'Seluruh Bali & Jawa Timur', maxDrivers: 100, upgradeCost: 150000000 },
+];
+
+const CAMPAIGN_CATALOG = [
+  {
+    id: 'brosur',
+    name: 'Sebar Brosur & Komunitas Kampus',
+    dailyCost: 120000,
+    userGainPerDay: 22,
+    demandBoost: 0.25,
+    duration: 3,
+    desc: 'Cocok untuk tahap awal: murah dan stabil menambah pengguna lokal.',
+  },
+  {
+    id: 'voucher_new',
+    name: 'Voucher Pengguna Baru Rp10 rb',
+    dailyCost: 350000,
+    userGainPerDay: 55,
+    demandBoost: 0.55,
+    duration: 3,
+    desc: 'Bakar uang terukur untuk memancing orderan harian pertama.',
+  },
+  {
+    id: 'ads_sosmed',
+    name: 'Iklan Geo-Target Instagram & TikTok',
+    dailyCost: 750000,
+    userGainPerDay: 110,
+    demandBoost: 0.9,
+    duration: 4,
+    desc: 'Lonjakan pengguna baru cepat; pastikan jumlah mitra mencukupi!',
+  },
+  {
+    id: 'flash_sale',
+    name: 'Campaign Ongkir Rp1 (Bakar Uang)',
+    dailyCost: 1600000,
+    userGainPerDay: 220,
+    demandBoost: 1.5,
+    duration: 2,
+    desc: 'Ledakan order masif untuk merebut pasar dari kompetitor.',
+  },
 ];
 
 const VEHICLE_CATALOG = [
-  { model: 'Hondo Beot', category: 'Motor' as const, cashPrice: 18000000, dailyRate: 85000, installment: 1200000 },
-  { model: 'Yamaho N-Maxi', category: 'Motor' as const, cashPrice: 32000000, dailyRate: 135000, installment: 2100000 },
-  { model: 'Daihatsi Aylo', category: 'Mobil' as const, cashPrice: 135000000, dailyRate: 350000, installment: 4500000 },
-  { model: 'Toyoda Avanzo', category: 'Mobil' as const, cashPrice: 240000000, dailyRate: 520000, installment: 7200000 },
+  { model: 'Hondo Beot Street', category: 'Motor' as const, cashPrice: 17500000, dailyRate: 85000, installment: 1150000 },
+  { model: 'Yamaho N-Maxi 155', category: 'Motor' as const, cashPrice: 31000000, dailyRate: 135000, installment: 1950000 },
+  { model: 'Daihatsi Aylo 1.2', category: 'Mobil' as const, cashPrice: 130000000, dailyRate: 340000, installment: 4200000 },
+  { model: 'Toyoda Avanzo Veloz', category: 'Mobil' as const, cashPrice: 235000000, dailyRate: 510000, installment: 6900000 },
 ];
 
-const ACHIEVEMENTS_LIST = [
-  { id: 'first_office', label: 'Ruko Pertama' },
-  { id: 'orders_50', label: '50 Orderan' },
-  { id: 'orders_250', label: '250 Orderan' },
-  { id: 'drivers_15', label: '15 Mitra Aktif' },
-  { id: 'drivers_40', label: '40 Mitra Aktif' },
+const ACHIEVEMENTS = [
+  { id: 'seed_founder', label: 'Founder Rintis' },
+  { id: 'users_200', label: '200 Pengguna' },
+  { id: 'users_1000', label: '1.000 Pengguna' },
+  { id: 'orders_50', label: '50 Trip Sukses' },
+  { id: 'orders_300', label: '300 Trip Sukses' },
+  { id: 'drivers_8', label: 'Posko Penuh 8/8' },
   { id: 'first_rental', label: 'Unit Rental 1' },
-  { id: 'fleet_4', label: '4 Armada Sewa' },
-  { id: 'staff_hire', label: 'Rekrut Staf' },
-  { id: 'office_2', label: 'Kantor Cabang' },
-  { id: 'rating_49', label: 'Bintang 4,9+' },
+  { id: 'office_2', label: 'Cabang Kuta' },
+  { id: 'rating_49', label: 'Layanan ★ 4,9' },
 ];
 
-const APPLICANT_NAMES = ['Rizky Pratama', 'Wayan Sudiarta', 'Dewi Lestari', 'Agus Setiawan', 'Putu Mahendra', 'Rina Kartika', 'Hendra Wijaya', 'Komang Ayu'];
-const RENTER_NAMES = ['Mas Fajar', 'Mbak Wati', 'Pak Teguh', 'Bu Rudi', 'Mas Mega', 'Bu Siska', 'Pak Lina'];
+const APPLICANT_NAMES = ['Made Wirawan', 'Nyoman Arta', 'Putri Maharani', 'Kadek Bagus', 'Rizky Hidayat', 'Siti Nurhaliza', 'Ketut Suardana', 'Ayu Lestari'];
+const RENTER_NAMES = ['Bli Komang', 'Mas Dimas', 'Mbak Sari', 'Pak Hendra', 'Bli Gede', 'Bu Ratna'];
 
 function formatRp(val: number): string {
   const abs = Math.abs(val);
@@ -90,7 +142,7 @@ function formatRp(val: number): string {
 }
 
 function hydrateState(raw?: Record<string, unknown> | null): OjolGameState {
-  if (!raw || typeof raw !== 'object' || !('companyName' in raw)) {
+  if (!raw || typeof raw !== 'object' || !('activeUsers' in raw)) {
     return INITIAL_OJOL_STATE;
   }
   return {
@@ -99,67 +151,79 @@ function hydrateState(raw?: Record<string, unknown> | null): OjolGameState {
     staff: { ...INITIAL_OJOL_STATE.staff, ...((raw.staff as OjolGameState['staff']) || {}) },
     perks: { ...INITIAL_OJOL_STATE.perks, ...((raw.perks as OjolGameState['perks']) || {}) },
     settings: { ...INITIAL_OJOL_STATE.settings, ...((raw.settings as OjolGameState['settings']) || {}) },
+    activeCampaigns: Array.isArray(raw.activeCampaigns) ? (raw.activeCampaigns as ActiveCampaign[]) : [],
+    currentEvent: (raw.currentEvent as OjolGameState['currentEvent']) || WORLD_EVENTS[0],
     fleet: Array.isArray(raw.fleet) ? (raw.fleet as FleetUnit[]) : [],
     queue: Array.isArray(raw.queue) ? (raw.queue as IncomingTask[]) : INITIAL_OJOL_STATE.queue,
-    missions: Array.isArray(raw.missions) ? (raw.missions as OjolGameState['missions']) : INITIAL_OJOL_STATE.missions,
+    targets: Array.isArray(raw.targets) ? (raw.targets as OjolGameState['targets']) : INITIAL_OJOL_STATE.targets,
     unlockedAchievements: Array.isArray(raw.unlockedAchievements)
       ? (raw.unlockedAchievements as string[])
       : INITIAL_OJOL_STATE.unlockedAchievements,
   };
 }
 
-function generateRandomTask(idSeed: number): IncomingTask {
-  const isMitra = idSeed % 2 === 0;
-  if (isMitra) {
-    const isValid = idSeed % 3 !== 0;
-    const isCar = idSeed % 4 === 0;
-    const name = APPLICANT_NAMES[idSeed % APPLICANT_NAMES.length];
+function buildScenarioTask(seed: number, allowMitra: boolean): IncomingTask {
+  // Jika lowongan mitra penuh, JANGAN pernah buat kartu pendaftaran mitra!
+  if (allowMitra && seed % 2 === 0) {
+    const isValid = seed % 3 !== 0;
+    const isCar = seed % 4 === 0;
+    const name = APPLICANT_NAMES[seed % APPLICANT_NAMES.length];
     return {
-      id: `task-${Date.now()}-${idSeed}`,
+      id: `mitra-${Date.now()}-${seed}`,
       kind: 'mitra',
       title: name,
-      subtitle: isCar ? 'Daftar Mitra Mobil • MPV' : 'Daftar Mitra Motor • Matic',
+      subtitle: isCar ? 'Lamaran Mitra Mobil • MPV' : 'Lamaran Mitra Motor • Matic',
       detail: isValid
-        ? 'SIM aktif, STNK hidup, dan foto wajah cocok dengan KTP.'
-        : 'Peringatan: Masa berlaku SIM habis bulan lalu & foto buram!',
+        ? 'SIM & STNK aktif, SKCK terlampir, dan foto kendaraan sesuai standar.'
+        : 'Peringatan: Masa berlaku SIM sudah kedaluwarsa & plat nomor berbeda!',
       badge: isValid ? 'Berkas Valid' : 'Berkas Janggal',
       isValidDoc: isValid,
-      rewardCash: isCar ? 250000 : 150000,
+      vehicleType: isCar ? 'Mobil' : 'Motor',
       timeLeft: 100,
     };
   }
 
-  const complaints = [
+  const incidents: Omit<IncomingTask, 'id' | 'timeLeft'>[] = [
     {
-      title: 'Pelanggan • Order Makanan',
-      subtitle: 'Komplain Keterlambatan',
-      detail: 'Restoran antre panjang, pelanggan minta kompensasi waktu tunggu.',
+      kind: 'komplain',
+      title: 'Pelanggan • Pin Jemput Meleset',
+      subtitle: 'Sengketa Titik Jemput',
+      detail: 'Titik GPS di gang sempit tidak bisa dilalui mobil, pelanggan minta dijemput ke lobi utama.',
+      badge: 'Tiket Komplain',
       options: [
-        { label: 'Voucher Rp15 rb', cost: 15000, ratingDelta: 0.05, desc: 'Rating naik +0,05' },
-        { label: 'Minta Maaf Saja', cost: 0, ratingDelta: -0.05, desc: 'Tanpa biaya, rating -0,05' },
+        { label: 'Voucher Rp15 rb', cost: 15000, ratingDelta: 0.04, userDelta: 2, desc: 'Pelanggan puas, rating naik' },
+        { label: 'Tolak Kompensasi', cost: 0, ratingDelta: -0.08, userDelta: -4, desc: 'Hemat kas, rating turun' },
       ],
     },
     {
-      title: 'Mitra Driver • Salah Titik',
-      subtitle: 'Sengketa Ongkos Jemput',
-      detail: 'Penumpang pin titik jauh dari lokasi asli dan menolak tambah ongkos.',
+      kind: 'insiden',
+      title: 'Razia Zona Bandara & Stasiun',
+      subtitle: 'Insiden Lapangan Mitra',
+      detail: 'Satu mitra terkena penertiban saat menjemput penumpang di area larangan.',
+      badge: 'Darurat Lapangan',
       options: [
-        { label: 'Subsidi Driver Rp25 rb', cost: 25000, ratingDelta: 0.05, desc: 'Driver loyal, rating naik' },
-        { label: 'Batalkan Order', cost: 0, ratingDelta: -0.08, desc: 'Hemat kas, rating turun' },
+        { label: 'Bantu Denda Rp75 rb', cost: 75000, ratingDelta: 0.05, desc: 'Mitra tetap aktif narik' },
+        { label: 'Biarkan Tanggung Sendiri', cost: 0, ratingDelta: -0.1, desc: 'Moral mitra turun' },
+      ],
+    },
+    {
+      kind: 'komplain',
+      title: 'Pesanan Terlambat Saat Macet',
+      subtitle: 'Komplain Waktu Tunggu',
+      detail: 'Pengguna menunggu 22 menit karena pengalihan arus lalu lintas.',
+      badge: 'Tiket Komplain',
+      options: [
+        { label: 'Diskon Tarif Rp20 rb', cost: 20000, ratingDelta: 0.04, userDelta: 3, desc: 'Jaga retensi pengguna' },
+        { label: 'Kirim Permintaan Maaf', cost: 0, ratingDelta: -0.06, userDelta: -3, desc: 'Risiko churn pengguna' },
       ],
     },
   ];
-  const pick = complaints[idSeed % complaints.length];
+
+  const picked = incidents[seed % incidents.length];
   return {
-    id: `task-${Date.now()}-${idSeed}`,
-    kind: 'komplain',
-    title: pick.title,
-    subtitle: pick.subtitle,
-    detail: pick.detail,
-    badge: 'Komplain Aktif',
-    rewardCash: 90000,
+    ...picked,
+    id: `inc-${Date.now()}-${seed}`,
     timeLeft: 100,
-    options: pick.options,
   };
 }
 
@@ -168,72 +232,55 @@ export default function JuraganOjolGame({
   initialSaveData,
   onExit,
   onSaveProgress,
-  onAddPortalCoins,
   onSpendPortalCoins,
 }: Props) {
   const [state, setState] = useState<OjolGameState>(() => hydrateState(initialSaveData));
   const [speed, setSpeed] = useState<SimSpeed>(1);
-  const [activeTab, setActiveTab] = useState<OjolTab>('operasional');
-  const [subTabLainnya, setSubTabLainnya] = useState<'toko' | 'pengaturan'>('toko');
+  const [activeTab, setActiveTab] = useState<OjolTab>('radar');
   const [showBuyModal, setShowBuyModal] = useState(false);
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [renameInput, setRenameInput] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const tickCounterRef = useRef(0);
-  const latestStateRef = useRef(state);
-  latestStateRef.current = state;
+  const tickRef = useRef(0);
+  const latestRef = useRef(state);
+  latestRef.current = state;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 2800);
   }, []);
 
-  // Hitung event dinamis berdasarkan hari & jam
-  const currentEvent = useMemo(() => {
-    const hour = Math.floor(state.minuteOfDay / 60);
-    if (state.perks.viralBoostDays > 0) {
-      return { name: 'Iklan Viral Aktif', demandBonus: '+100%', tariffBonus: '+25%', mult: 2.0 };
-    }
-    if (hour >= 16 && hour <= 19) {
-      return { name: 'Jam Pulang & Hujan Sore', demandBonus: '+40%', tariffBonus: '+20%', mult: 1.4 };
-    }
-    if (state.day % 7 === 0) {
-      return { name: 'Akhir Pekan Ramai', demandBonus: '+30%', tariffBonus: '+15%', mult: 1.3 };
-    }
-    return { name: 'Operasional Normal', demandBonus: '+10%', tariffBonus: 'Standar', mult: 1.0 };
-  }, [state.day, state.minuteOfDay, state.perks.viralBoostDays]);
-
-  // Sinkronisasi simpan ke Supabase
   const triggerCloudSave = useCallback(
-    async (targetState: OjolGameState, silent = false) => {
+    async (target: OjolGameState, silent = false) => {
       try {
         const stamped: OjolGameState = {
-          ...targetState,
-          lastSavedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          ...target,
+          lastSavedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
         };
         setState(stamped);
         await onSaveProgress(stamped as unknown as Record<string, unknown>, Math.floor(stamped.totalRevenue));
-        if (!silent) showToast('Progres game tersimpan ke Supabase!');
+        if (!silent) showToast('Progres tersimpan ke cloud NalarPlay!');
       } catch {
-        if (!silent) showToast('Gagal sinkron ke server, coba lagi.');
+        if (!silent) showToast('Gagal menyimpan ke server.');
       }
     },
     [onSaveProgress, showToast]
   );
 
-  // Simulation Loop
+  // Simulation Engine (Realistis & Terukur)
   useEffect(() => {
     if (speed === 0) return;
 
-    const timer = setInterval(() => {
-      tickCounterRef.current += 1;
-      const stepCount = tickCounterRef.current;
+    const interval = setInterval(() => {
+      tickRef.current += 1;
+      const step = tickRef.current;
 
       setState((prev) => {
-        const minsAdded = Math.max(5, Math.round(15 * speed));
-        let nextMinute = prev.minuteOfDay + minsAdded;
+        // 1 hari game = 48 tick (sekitar 48 detik pada kecepatan 1x)
+        const minsPerTick = 30;
+        let nextMinute = prev.minuteOfDay + minsPerTick;
         let nextDay = prev.day;
         let isNewDay = false;
 
@@ -244,124 +291,200 @@ export default function JuraganOjolGame({
         }
 
         const totalDrivers = prev.motorDrivers + prev.carDrivers;
-        const maxServerOrders = prev.staff.itServer * 12 + 10;
-        const promoMult = prev.promoLevel === 'bakar' ? 1.35 : prev.promoLevel === 'normal' ? 1.0 : 0.75;
-        const commPenalty = prev.commissionRate > 20 ? 0.8 : 1.0;
+        const officeTier = OFFICE_TIERS[prev.officeLevel - 1] ?? OFFICE_TIERS[0];
+        const hasVacancy = totalDrivers < officeTier.maxDrivers;
 
-        // Order selesai tiap tick
-        const rawOrders = Math.max(
-          1,
-          Math.round((totalDrivers * 0.35 * currentEvent.mult * promoMult * commPenalty) * (speed >= 4 ? 1.4 : 1))
-        );
-        const ordersDone = Math.min(rawOrders, maxServerOrders);
-        const avgFare = 24000;
-        const commissionIncome = Math.round(ordersDone * avgFare * (prev.commissionRate / 100));
+        // Hitung bonus campaign aktif
+        const campaignDemandBoost = prev.activeCampaigns.reduce((s, c) => s + c.demandBoost, 0);
+        const campaignUsersPerDay = prev.activeCampaigns.reduce((s, c) => s + c.userGainPerDay, 0);
+
+        // Permintaan order per hari realistis berdasarkan Active Users (sekitar 8% - 14% user aktif order per hari)
+        const hour = Math.floor(nextMinute / 60);
+        const isPeakHour = (hour >= 7 && hour <= 9) || (hour >= 16 && hour <= 19);
+        const peakMult = isPeakHour ? 1.45 : hour >= 0 && hour <= 5 ? 0.25 : 0.95;
+
+        const expectedDailyOrders =
+          prev.activeUsers * 0.11 * prev.currentEvent.demandMult * (1 + campaignDemandBoost);
+        const demandThisTick = (expectedDailyOrders / 48) * peakMult;
+
+        // Kapasitas driver melayani order per tick
+        const strikePenalty = prev.currentEvent.id === 'fuel_hike' && prev.commissionRate > 15 ? 0.5 : 1.0;
+        const commSupplyPenalty = prev.commissionRate > 20 ? 0.75 : 1.0;
+        const effectiveDrivers = totalDrivers * prev.currentEvent.supplyMult * strikePenalty * commSupplyPenalty;
+        const driverCapacityThisTick = effectiveDrivers * 0.22;
+
+        // Kapasitas server IT
+        const serverMaxPerTick = prev.staff.itServer * 1.8 + 1.2;
+        const loadPct = Math.min(100, Math.round((demandThisTick / Math.max(0.5, serverMaxPerTick)) * 100));
+        const serverCrash = loadPct >= 98;
+
+        // Akumulasi pecahan order agar di awal game tidak langsung banjir ribuan order
+        const rawCompleted = serverCrash
+          ? 0
+          : Math.min(demandThisTick, driverCapacityThisTick, serverMaxPerTick);
+
+        // Probabilistik pembulatan agar 3-8 order/hari terasa alami
+        const wholeOrders = Math.floor(rawCompleted) + (Math.random() < rawCompleted % 1 ? 1 : 0);
+        const unfulfilled = Math.max(0, demandThisTick - driverCapacityThisTick);
+        const wholeMissed = unfulfilled > 0.35 && Math.random() < 0.35 ? 1 : 0;
+
+        const avgFare = Math.round(18000 * prev.currentEvent.tariffMult);
+        const commissionEarned = Math.round(wholeOrders * avgFare * (prev.commissionRate / 100));
 
         // Pendapatan & keausan unit rental
-        let rentalIncome = 0;
-        const updatedFleet = prev.fleet.map((u) => {
-          if (u.status === 'rented') {
-            const earn = Math.round((u.dailyRate / 24) * (minsAdded / 60) * 1.5);
-            rentalIncome += earn;
-            const nextCond = Math.max(15, u.condition - (speed >= 4 ? 0.35 : 0.15));
-            const autoFixed = prev.settings.autoService && nextCond < 45 && prev.cash > 400000;
-            return {
-              ...u,
-              totalEarned: u.totalEarned + earn,
-              odometer: u.odometer + Math.round(minsAdded * 0.4),
-              condition: autoFixed ? 95 : Number(nextCond.toFixed(1)),
-            };
-          }
-          return u;
+        let rentalEarned = 0;
+        const nextFleet = prev.fleet.map((u) => {
+          const earn = Math.round(u.dailyRate / 48);
+          rentalEarned += earn;
+          const nextCond = Math.max(15, Number((u.condition - 0.12).toFixed(2)));
+          const autoFixed = prev.settings.autoService && nextCond < 45 && prev.cash > 400000;
+          return {
+            ...u,
+            totalEarned: u.totalEarned + earn,
+            odometer: u.odometer + 2,
+            condition: autoFixed ? 100 : nextCond,
+          };
         });
 
-        const autoServiceCost = updatedFleet.reduce((acc, u, idx) => {
+        const autoServiceCost = nextFleet.reduce((acc, u, idx) => {
           const old = prev.fleet[idx];
-          if (old && u.condition === 95 && old.condition < 45) return acc + 350000;
+          if (old && u.condition === 100 && old.condition < 45) return acc + 350000;
           return acc;
         }, 0);
 
-        // Biaya harian saat pergantian hari
-        let dailyCost = autoServiceCost;
-        let viralDays = prev.perks.viralBoostDays;
-        let nextMissions = prev.missions;
+        // Pergantian Hari: Biaya operasional, pertumbuhan user dari campaign, & pergantian event
+        let dailyExpenses = autoServiceCost;
+        let nextUsers = prev.activeUsers;
+        let nextCampaigns = prev.activeCampaigns;
+        let nextEvent = prev.currentEvent;
+        let nextTargets = prev.targets;
+        let nextRating = prev.rating;
+
+        if (wholeMissed > 0) {
+          nextRating = Math.max(1.0, Number((nextRating - 0.02).toFixed(2)));
+        } else if (wholeOrders > 0 && step % 6 === 0) {
+          nextRating = Math.min(5.0, Number((nextRating + 0.01).toFixed(2)));
+        }
 
         if (isNewDay) {
-          const staffSalary = (prev.staff.adminVerif + prev.staff.csSupport + prev.staff.itServer) * 150000;
-          const promoCost = prev.promoLevel === 'bakar' ? 500000 : prev.promoLevel === 'normal' ? 150000 : 0;
-          const billDue = nextDay % 15 === 0
-            ? updatedFleet.reduce((sum, u) => sum + (u.remainingInstallment > 0 ? u.monthlyInstallment : 250000), 0)
-            : 0;
-          dailyCost += staffSalary + promoCost + billDue;
-          if (viralDays > 0) viralDays -= 1;
+          const staffPayroll = (prev.staff.adminVerif + prev.staff.csSupport + prev.staff.itServer) * 140000;
+          const campaignCost = prev.activeCampaigns.reduce((s, c) => s + c.dailyCost, 0);
+          const installmentDue =
+            nextDay % 15 === 0
+              ? nextFleet.reduce((s, u) => s + (u.remainingInstallment > 0 ? u.monthlyInstallment : 200000), 0)
+              : 0;
 
-          nextMissions = [
-            { id: `m1-${nextDay}`, label: 'Selesaikan 15 orderan hari ini', target: 15, current: 0, rewardCash: 450000, rewardCoins: 5, claimed: false },
-            { id: `m2-${nextDay}`, label: 'Verifikasi 2 mitra baru', target: 2, current: 0, rewardCash: 350000, rewardCoins: 5, claimed: false },
-            { id: `m3-${nextDay}`, label: 'Raih omzet harian Rp1,2 jt', target: 1200000, current: 0, rewardCash: 600000, rewardCoins: 10, claimed: false },
+          dailyExpenses += staffPayroll + campaignCost + installmentDue;
+
+          // Pertumbuhan pengguna aktif: organik sangat kecil (+1..3) kecuali ada Campaign atau Event Viral!
+          const organicGrowth = prev.rating >= 4.5 ? 2 : 0;
+          const viralBonus = prev.currentEvent.id === 'viral_story' ? 65 : 0;
+          const churnPenalty = prev.dailyMissed > prev.dailyOrders ? -8 : 0;
+          nextUsers = Math.max(20, prev.activeUsers + organicGrowth + campaignUsersPerDay + viralBonus + churnPenalty);
+
+          nextCampaigns = prev.activeCampaigns
+            .map((c) => ({ ...c, daysLeft: c.daysLeft - 1 }))
+            .filter((c) => c.daysLeft > 0);
+
+          // Rotasi event dunia tiap 2 hari
+          if (nextDay % 2 === 1) {
+            const candidates = WORLD_EVENTS.filter((e) => e.id !== prev.currentEvent.id);
+            nextEvent = candidates[(nextDay + totalDrivers) % candidates.length];
+          }
+
+          // Reset target harian baru (hadiah kas + pengguna aktif, BUKAN koin portal)
+          const targetOrders = Math.max(5, Math.round(nextUsers * 0.09));
+          nextTargets = [
+            {
+              id: `t1-${nextDay}`,
+              label: `Selesaikan ${targetOrders} trip hari ini`,
+              target: targetOrders,
+              current: 0,
+              rewardCash: 250000 + prev.officeLevel * 150000,
+              rewardUsers: 20,
+              claimed: false,
+            },
+            {
+              id: `t2-${nextDay}`,
+              label: `Capai ${nextUsers + 35} pengguna aktif`,
+              target: nextUsers + 35,
+              current: nextUsers,
+              rewardCash: 400000,
+              rewardUsers: 30,
+              claimed: false,
+            },
           ];
         }
 
-        const netTickIncome = commissionIncome + rentalIncome - dailyCost;
-        const nextCash = Math.max(0, prev.cash + netTickIncome);
-        const nextTotalRev = prev.totalRevenue + Math.max(0, commissionIncome + rentalIncome);
-        const nextCompleted = prev.completedOrders + ordersDone;
-        const nextDailyRev = isNewDay ? commissionIncome + rentalIncome : prev.dailyRevenue + commissionIncome + rentalIncome;
-        const nextDailyOrders = isNewDay ? ordersDone : prev.dailyOrders + ordersDone;
+        const nextCash = Math.max(0, prev.cash + commissionEarned + rentalEarned - dailyExpenses);
+        const nextTotalRev = prev.totalRevenue + commissionEarned + rentalEarned;
+        const nextCompleted = prev.completedOrders + wholeOrders;
+        const nextMissed = prev.missedOrders + wholeMissed;
+        const nextDailyOrders = isNewDay ? wholeOrders : prev.dailyOrders + wholeOrders;
+        const nextDailyMissed = isNewDay ? wholeMissed : prev.dailyMissed + wholeMissed;
+        const nextDailyRev = isNewDay ? commissionEarned + rentalEarned : prev.dailyRevenue + commissionEarned + rentalEarned;
 
-        // Proses antrean tugas & otomasi staf
+        // Manajemen Antrean Tugas (Kunci ketat jika slot mitra sudah penuh!)
         let nextMotor = prev.motorDrivers;
         let nextCar = prev.carDrivers;
-        let nextRating = prev.rating;
         let nextDailyVerif = isNewDay ? 0 : prev.dailyVerified;
-        const officeCap = OFFICE_LEVELS[prev.officeLevel - 1]?.maxDrivers ?? 15;
 
         let nextQueue = prev.queue
-          .map((item) => ({ ...item, timeLeft: item.timeLeft - (speed >= 4 ? 7 : 4) }))
           .filter((item) => {
-            // Auto-handle oleh staf/perk
+            // Jika lowongan mitra penuh, hapus otomatis kartu lamaran mitra yang tersisa
+            if (item.kind === 'mitra' && nextMotor + nextCar >= officeTier.maxDrivers) {
+              return false;
+            }
+            return true;
+          })
+          .map((item) => ({ ...item, timeLeft: item.timeLeft - 4 }))
+          .filter((item) => {
             if (item.kind === 'mitra' && (prev.perks.autoAdmin || prev.staff.adminVerif > 0)) {
-              if (item.isValidDoc && nextMotor + nextCar < officeCap) {
-                if (item.subtitle.includes('Mobil')) nextCar += 1;
+              if (item.isValidDoc && nextMotor + nextCar < officeTier.maxDrivers) {
+                if (item.vehicleType === 'Mobil') nextCar += 1;
                 else nextMotor += 1;
                 nextDailyVerif += 1;
               }
               return false;
             }
-            if (item.kind === 'komplain' && (prev.perks.autoAdmin || prev.staff.csSupport > 0)) {
+            if (item.kind !== 'mitra' && (prev.perks.autoAdmin || prev.staff.csSupport > 0)) {
               nextRating = Math.min(5.0, Number((nextRating + 0.01).toFixed(2)));
               return false;
             }
             if (item.timeLeft <= 0) {
-              if (item.kind === 'komplain') {
-                nextRating = Math.max(1.0, Number((nextRating - 0.1).toFixed(2)));
+              if (item.kind !== 'mitra') {
+                nextRating = Math.max(1.0, Number((nextRating - 0.08).toFixed(2)));
               }
               return false;
             }
             return true;
           });
 
-        if (nextQueue.length < 4 && stepCount % 4 === 0) {
-          nextQueue = [...nextQueue, generateRandomTask(stepCount + nextDay)];
+        // Munculkan tugas baru secara berkala
+        const stillHasVacancy = nextMotor + nextCar < officeTier.maxDrivers;
+        if (nextQueue.length < 3 && step % 9 === 0) {
+          const shouldSpawnMitra = stillHasVacancy && Math.random() < 0.55;
+          const shouldSpawnIncident = wholeOrders > 0 && Math.random() < prev.currentEvent.complaintChance;
+          if (shouldSpawnMitra || shouldSpawnIncident) {
+            nextQueue = [...nextQueue, buildScenarioTask(step + nextDay, shouldSpawnMitra)];
+          }
         }
 
-        // Update progres misi harian
-        nextMissions = nextMissions.map((m) => {
-          if (m.id.startsWith('m1')) return { ...m, current: Math.min(m.target, nextDailyOrders) };
-          if (m.id.startsWith('m2')) return { ...m, current: Math.min(m.target, nextDailyVerif) };
-          if (m.id.startsWith('m3')) return { ...m, current: Math.min(m.target, nextDailyRev) };
-          return m;
+        // Update progres target harian
+        nextTargets = nextTargets.map((t) => {
+          if (t.id.startsWith('t1')) return { ...t, current: Math.min(t.target, nextDailyOrders) };
+          if (t.id.startsWith('t2') || t.id === 't3') return { ...t, current: Math.min(t.target, nextUsers) };
+          return t;
         });
 
-        // Cek pencapaian baru
+        // Update Pencapaian
         const ach = new Set(prev.unlockedAchievements);
+        if (nextUsers >= 200) ach.add('users_200');
+        if (nextUsers >= 1000) ach.add('users_1000');
         if (nextCompleted >= 50) ach.add('orders_50');
-        if (nextCompleted >= 250) ach.add('orders_250');
-        if (nextMotor + nextCar >= 15) ach.add('drivers_15');
-        if (nextMotor + nextCar >= 40) ach.add('drivers_40');
-        if (updatedFleet.length >= 1) ach.add('first_rental');
-        if (updatedFleet.length >= 4) ach.add('fleet_4');
-        if (prev.staff.adminVerif + prev.staff.csSupport + prev.staff.itServer > 1) ach.add('staff_hire');
+        if (nextCompleted >= 300) ach.add('orders_300');
+        if (nextMotor + nextCar >= 8) ach.add('drivers_8');
+        if (nextFleet.length >= 1) ach.add('first_rental');
         if (prev.officeLevel >= 2) ach.add('office_2');
         if (nextRating >= 4.9) ach.add('rating_49');
 
@@ -374,33 +497,42 @@ export default function JuraganOjolGame({
           rating: nextRating,
           motorDrivers: nextMotor,
           carDrivers: nextCar,
+          activeUsers: nextUsers,
           completedOrders: nextCompleted,
+          missedOrders: nextMissed,
           dailyRevenue: nextDailyRev,
           dailyOrders: nextDailyOrders,
+          dailyMissed: nextDailyMissed,
           dailyVerified: nextDailyVerif,
-          fleet: updatedFleet,
+          activeCampaigns: nextCampaigns,
+          currentEvent: nextEvent,
+          serverLoad: loadPct,
+          fleet: nextFleet,
           queue: nextQueue,
-          missions: nextMissions,
-          perks: { ...prev.perks, viralBoostDays: viralDays },
+          targets: nextTargets,
           unlockedAchievements: Array.from(ach),
         };
       });
-    }, 650);
+    }, 950);
 
-    return () => clearInterval(timer);
-  }, [speed, currentEvent.mult]);
+    return () => clearInterval(interval);
+  }, [speed]);
 
-  // Auto-save ke Supabase tiap 3 hari simulasi
+  // Auto-save ke Supabase tiap 3 hari game
   useEffect(() => {
-    if (state.day > 1 && state.day % 3 === 0 && state.minuteOfDay < 30) {
-      triggerCloudSave(latestStateRef.current, true);
+    if (state.day > 1 && state.day % 3 === 0 && state.minuteOfDay === 0) {
+      triggerCloudSave(latestRef.current, true);
     }
   }, [state.day, state.minuteOfDay, triggerCloudSave]);
 
+  const officeTier = OFFICE_TIERS[state.officeLevel - 1] ?? OFFICE_TIERS[0];
+  const nextOfficeTier = OFFICE_TIERS[state.officeLevel];
+  const totalDrivers = state.motorDrivers + state.carDrivers;
+  const isVacancyFull = totalDrivers >= officeTier.maxDrivers;
+
   const handleMitraDecision = (task: IncomingTask, approve: boolean) => {
-    const officeCap = OFFICE_LEVELS[state.officeLevel - 1]?.maxDrivers ?? 15;
-    if (approve && state.motorDrivers + state.carDrivers >= officeCap) {
-      showToast('Kapasitas mitra penuh! Upgrade kantor dulu.');
+    if (approve && isVacancyFull) {
+      showToast('Lowongan penuh! Upgrade kantor untuk menambah kuota mitra.');
       return;
     }
 
@@ -408,91 +540,115 @@ export default function JuraganOjolGame({
       let ratingDelta = 0;
       let motorAdd = 0;
       let carAdd = 0;
-      let cashAdd = 0;
 
       if (approve) {
         if (task.isValidDoc) {
-          ratingDelta = 0.05;
-          cashAdd = task.rewardCash;
-          if (task.subtitle.includes('Mobil')) carAdd = 1;
+          ratingDelta = 0.04;
+          if (task.vehicleType === 'Mobil') carAdd = 1;
           else motorAdd = 1;
         } else {
           ratingDelta = -0.2;
         }
       } else {
-        ratingDelta = task.isValidDoc ? -0.05 : 0.05;
+        ratingDelta = task.isValidDoc ? -0.04 : 0.05;
       }
 
       const nextVerif = prev.dailyVerified + 1;
+      const nextTotal = prev.motorDrivers + prev.carDrivers + motorAdd + carAdd;
+      const nowFull = nextTotal >= officeTier.maxDrivers;
+
       return {
         ...prev,
-        cash: prev.cash + cashAdd,
         rating: Math.min(5.0, Math.max(1.0, Number((prev.rating + ratingDelta).toFixed(2)))),
         motorDrivers: prev.motorDrivers + motorAdd,
         carDrivers: prev.carDrivers + carAdd,
         dailyVerified: nextVerif,
-        queue: prev.queue.filter((q) => q.id !== task.id),
-        missions: prev.missions.map((m) =>
-          m.id.startsWith('m2') ? { ...m, current: Math.min(m.target, nextVerif) } : m
+        // Jika baru saja penuh, langsung bersihkan lamaran mitra lainnya
+        queue: prev.queue.filter((q) => q.id !== task.id && !(nowFull && q.kind === 'mitra')),
+        targets: prev.targets.map((t) =>
+          t.id === 't2' ? { ...t, current: Math.min(t.target, nextVerif) } : t
         ),
       };
     });
 
     if (approve && !task.isValidDoc) {
-      showToast('Waduh! Berkas palsu lolos, rating turun -0,2');
+      showToast('Dokumen janggal lolos! Reputasi aplikasi turun -0,2');
     } else {
-      showToast(approve ? 'Mitra baru resmi bergabung!' : 'Berkas bermasalah ditolak.');
+      showToast(approve ? 'Mitra baru resmi mengaspal!' : 'Lamaran ditolak.');
     }
   };
 
-  const handleComplaintChoice = (task: IncomingTask, cost: number, ratingDelta: number) => {
-    if (state.cash < cost) {
-      showToast('Kas perusahaan tidak cukup untuk voucher!');
+  const handleIncidentOption = (task: IncomingTask, opt: NonNullable<IncomingTask['options']>[number]) => {
+    if (state.cash < opt.cost) {
+      showToast('Kas perusahaan tidak mencukupi!');
       return;
     }
     setState((prev) => ({
       ...prev,
-      cash: prev.cash - cost,
-      rating: Math.min(5.0, Math.max(1.0, Number((prev.rating + ratingDelta).toFixed(2)))),
+      cash: prev.cash - opt.cost,
+      rating: Math.min(5.0, Math.max(1.0, Number((prev.rating + opt.ratingDelta).toFixed(2)))),
+      activeUsers: Math.max(20, prev.activeUsers + (opt.userDelta ?? 0)),
       queue: prev.queue.filter((q) => q.id !== task.id),
     }));
-    showToast('Komplain pelanggan selesai ditangani.');
+    showToast('Tiket operasional selesai ditangani.');
   };
 
-  const handleClaimMission = async (missionId: string) => {
-    const mission = state.missions.find((m) => m.id === missionId);
-    if (!mission || mission.claimed || mission.current < mission.target || busy) return;
-    setBusy(true);
-    try {
-      await onAddPortalCoins(mission.rewardCoins, `Misi Harian: ${mission.label}`, 'juragan-ojol');
-      setState((prev) => ({
-        ...prev,
-        cash: prev.cash + mission.rewardCash,
-        missions: prev.missions.map((m) => (m.id === missionId ? { ...m, claimed: true } : m)),
-      }));
-      showToast(`+${formatRp(mission.rewardCash)} & +${mission.rewardCoins} koin portal!`);
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Gagal klaim misi');
-    } finally {
-      setBusy(false);
+  const handleClaimTarget = (targetId: string) => {
+    const item = state.targets.find((t) => t.id === targetId);
+    if (!item || item.claimed || item.current < item.target) return;
+
+    setState((prev) => ({
+      ...prev,
+      cash: prev.cash + item.rewardCash,
+      activeUsers: prev.activeUsers + item.rewardUsers,
+      targets: prev.targets.map((t) => (t.id === targetId ? { ...t, claimed: true } : t)),
+    }));
+    showToast(`Target tercapai! +${formatRp(item.rewardCash)} & +${item.rewardUsers} pengguna baru`);
+  };
+
+  const handleLaunchCampaign = (camp: (typeof CAMPAIGN_CATALOG)[number]) => {
+    if (state.activeCampaigns.some((c) => c.id === camp.id)) {
+      showToast('Campaign ini sedang berjalan!');
+      return;
     }
+    if (state.cash < camp.dailyCost) {
+      showToast(`Kas kurang! Butuh minimal ${formatRp(camp.dailyCost)} untuk memulai.`);
+      return;
+    }
+
+    setState((prev) => ({
+      ...prev,
+      cash: prev.cash - camp.dailyCost,
+      activeCampaigns: [
+        ...prev.activeCampaigns,
+        {
+          id: camp.id,
+          name: camp.name,
+          dailyCost: camp.dailyCost,
+          userGainPerDay: camp.userGainPerDay,
+          demandBoost: camp.demandBoost,
+          daysLeft: camp.duration,
+        },
+      ],
+    }));
+    showToast(`Campaign "${camp.name}" diluncurkan!`);
   };
 
   const handleBuyVehicle = (item: (typeof VEHICLE_CATALOG)[number], viaCredit: boolean) => {
     if (state.fleet.length >= state.garageSlots) {
-      showToast('Slot garasi penuh! Perluas lahan parkir di tab Kantor.');
+      showToast('Garasi penuh! Tambah slot parkir di tab Kantor.');
       return;
     }
-    const downPayment = viaCredit ? Math.round(item.cashPrice * 0.2) : item.cashPrice;
+    const downPayment = viaCredit ? Math.round(item.cashPrice * 0.25) : item.cashPrice;
     if (state.cash < downPayment) {
       showToast(`Kas kurang! Butuh ${formatRp(downPayment)}.`);
       return;
     }
 
     const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    const plate = `DK ${1000 + Math.floor(Math.random() * 8999)} ${letters[Math.floor(Math.random() * letters.length)]}${letters[Math.floor(Math.random() * letters.length)]}`;
-    const newUnit: FleetUnit = {
-      id: `unit-${Date.now()}`,
+    const plate = `DK ${2000 + Math.floor(Math.random() * 7999)} ${letters[Math.floor(Math.random() * letters.length)]}${letters[Math.floor(Math.random() * letters.length)]}`;
+    const unit: FleetUnit = {
+      id: `flt-${Date.now()}`,
       plate,
       model: item.model,
       category: item.category,
@@ -501,93 +657,57 @@ export default function JuraganOjolGame({
       monthlyInstallment: viaCredit ? item.installment : 0,
       remainingInstallment: viaCredit ? item.cashPrice - downPayment : 0,
       totalEarned: 0,
-      tripsCount: 1,
-      odometer: 12,
+      odometer: 0,
       condition: 100,
       hasGpsPro: state.perks.gpsProAll,
-      hasInsurance: true,
       renterName: RENTER_NAMES[state.fleet.length % RENTER_NAMES.length],
     };
 
     setState((prev) => ({
       ...prev,
       cash: prev.cash - downPayment,
-      fleet: [newUnit, ...prev.fleet],
+      fleet: [unit, ...prev.fleet],
     }));
     setShowBuyModal(false);
-    showToast(`${item.model} (${plate}) siap disewakan!`);
+    showToast(`${item.model} (${plate}) mulai menghasilkan setoran harian!`);
   };
 
-  const handleServiceUnit = (unitId: string) => {
-    const cost = 350000;
-    if (state.cash < cost) {
-      showToast('Kas kurang untuk biaya servis (Rp350 rb).');
-      return;
-    }
-    setState((prev) => ({
-      ...prev,
-      cash: prev.cash - cost,
-      fleet: prev.fleet.map((u) => (u.id === unitId ? { ...u, condition: 100, status: 'rented' } : u)),
-    }));
-    showToast('Servis selesai! Kondisi unit kembali 100%.');
-  };
-
-  const handleHireOrUpgradeStaff = (role: keyof OjolGameState['staff']) => {
-    const currentLv = state.staff[role];
-    if (currentLv >= 5) return;
-    const cost = (currentLv + 1) * 2000000;
-    if (state.cash < cost) {
-      showToast(`Kas kurang! Butuh ${formatRp(cost)}.`);
-      return;
-    }
-    setState((prev) => ({
-      ...prev,
-      cash: prev.cash - cost,
-      staff: { ...prev.staff, [role]: prev.staff[role] + 1 },
-    }));
-    showToast('Karyawan kantor berhasil direkrut/dilatih!');
-  };
-
-  const handleBuyCoinPerk = async (
-    perkKey: 'autoAdmin' | 'gpsProAll' | 'cashInject' | 'rename' | 'viral',
-    coinCost: number
+  const handleSpendCoins = async (
+    key: 'autoAdmin' | 'gpsProAll' | 'cashInject' | 'rename',
+    cost: number
   ) => {
     if (busy) return;
-    if (portalCoins < coinCost) {
-      showToast('Saldo koin NalarPlay tidak cukup!');
+    if (portalCoins < cost) {
+      showToast('Koin NalarPlay tidak cukup! Top-up di menu Dompet portal.');
       return;
     }
-    if (perkKey === 'rename') {
+    if (key === 'rename') {
       setShowRenameModal(true);
       return;
     }
 
     setBusy(true);
     try {
-      const labels: Record<string, string> = {
-        autoAdmin: 'Beli Admin Otomatis (Juragan Ojol)',
-        gpsProAll: 'Beli GPS Anti-Maling Pro (Juragan Ojol)',
-        cashInject: 'Suntikan Modal Rp15 jt (Juragan Ojol)',
-        viral: 'Iklan Viral 24 Jam (Juragan Ojol)',
+      const reasons: Record<string, string> = {
+        autoAdmin: 'Aktifkan Sistem Auto-Dispatch & CS',
+        gpsProAll: 'Pasang Pelacak Satelit Pro Armada',
+        cashInject: 'Suntikan Pendanaan Seed Rp12 jt',
       };
-      await onSpendPortalCoins(coinCost, labels[perkKey], 'juragan-ojol');
-
+      await onSpendPortalCoins(cost, reasons[key], 'juragan-ojol');
       setState((prev) => {
-        if (perkKey === 'autoAdmin') return { ...prev, perks: { ...prev.perks, autoAdmin: true } };
-        if (perkKey === 'gpsProAll') {
+        if (key === 'autoAdmin') return { ...prev, perks: { ...prev.perks, autoAdmin: true } };
+        if (key === 'gpsProAll') {
           return {
             ...prev,
             perks: { ...prev.perks, gpsProAll: true },
             fleet: prev.fleet.map((u) => ({ ...u, hasGpsPro: true })),
           };
         }
-        if (perkKey === 'cashInject') return { ...prev, cash: prev.cash + 15000000 };
-        if (perkKey === 'viral') return { ...prev, perks: { ...prev.perks, viralBoostDays: prev.perks.viralBoostDays + 1 } };
-        return prev;
+        return { ...prev, cash: prev.cash + 12000000 };
       });
-      showToast('Item Toko Koin berhasil diaktifkan!');
+      showToast('Upgrade premium berhasil diaktifkan!');
     } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Transaksi koin gagal');
+      showToast(e instanceof Error ? e.message : 'Gagal transaksi koin');
     } finally {
       setBusy(false);
     }
@@ -595,173 +715,187 @@ export default function JuraganOjolGame({
 
   const hourStr = String(Math.floor(state.minuteOfDay / 60)).padStart(2, '0');
   const minStr = String(state.minuteOfDay % 60).padStart(2, '0');
-  const dayProgress = Math.round((state.minuteOfDay / 1440) * 100);
-  const currentOffice = OFFICE_LEVELS[state.officeLevel - 1] ?? OFFICE_LEVELS[0];
-  const nextOffice = OFFICE_LEVELS[state.officeLevel];
-  const avgCondition =
-    state.fleet.length === 0
-      ? 100
-      : Math.round(state.fleet.reduce((acc, u) => acc + u.condition, 0) / state.fleet.length);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[#F3F5F7] pb-20 text-zinc-900">
-      {/* TOP DARK HEADER (IDENTIK GAYA APP-STYLE TYCOON) */}
-      <header className="sticky top-0 z-30 bg-[#141A23] text-white shadow-md">
-        {/* Bar 1: Back, Achievement, Selesai */}
-        <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
-          <button
-            onClick={async () => {
-              await triggerCloudSave(state, true);
-              onExit();
-            }}
-            className="flex items-center gap-1.5 text-sm font-bold text-zinc-200 hover:text-white"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span className="truncate max-w-[140px]">Juragan Ojol ...</span>
-          </button>
-
+    <div className="flex min-h-dvh flex-col bg-[#061417] pb-20 text-zinc-100">
+      {/* NALARPLAY COMMAND CENTER HEADER (IDENTITAS ASLI) */}
+      <header className="sticky top-0 z-30 border-b border-[#164A52] bg-[#081F24]/95 px-3.5 pt-2.5 pb-2.5 backdrop-blur">
+        {/* Baris 1: Navigasi Keluar, Nama Startup, Saldo Kas & Koin */}
+        <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-xs font-bold text-amber-300">
-              <Award className="h-3.5 w-3.5" />
-              <span>{state.unlockedAchievements.length}/{ACHIEVEMENTS_LIST.length}</span>
-            </div>
             <button
               onClick={async () => {
-                await triggerCloudSave(state, false);
+                await triggerCloudSave(state, true);
                 onExit();
               }}
-              className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-white hover:bg-white/25"
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0F333A] text-zinc-200 ring-1 ring-[#1D5B65] hover:text-[#64F7B8]"
+              title="Kembali ke Portal"
             >
-              Selesai
+              <ArrowLeft className="h-4 w-4" />
             </button>
-          </div>
-        </div>
-
-        {/* Bar 2: Identitas Perusahaan, Rating, Kas & Koin Portal */}
-        <div className="flex items-center justify-between px-3.5 pt-2.5 pb-1.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-400 text-[#141A23] shadow">
-              <Bike className="h-5 w-5" />
-            </div>
             <div>
-              <h1 className="text-sm font-extrabold leading-tight text-white">{state.companyName}</h1>
-              <div className="mt-0.5 flex items-center gap-1 text-xs font-bold text-amber-400">
-                <Star className="h-3.5 w-3.5 fill-current" />
-                <span>{state.rating.toFixed(1)}</span>
-                <span className="ml-1 text-[11px] font-normal text-zinc-400">
-                  • {state.motorDrivers + state.carDrivers} Mitra
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-sm font-extrabold tracking-tight text-white">{state.companyName}</h1>
+                <span className="rounded bg-[#64F7B8]/15 px-1.5 py-0.5 text-[9px] font-bold text-[#64F7B8]">
+                  Lv.{state.officeLevel}
                 </span>
               </div>
+              <p className="text-[11px] text-zinc-400">
+                Hari {state.day} • {hourStr}:{minStr} WITA
+              </p>
             </div>
           </div>
 
-          <div className="text-right">
-            <p className="text-base font-black tracking-tight text-white">{formatRp(state.cash)}</p>
-            <div className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">
-              <Coins className="h-3 w-3" />
+          <div className="flex items-center gap-2">
+            <div className="text-right">
+              <p className="text-sm font-black text-[#64F7B8]">{formatRp(state.cash)}</p>
+              <p className="text-[10px] text-zinc-400">Kas Operasional</p>
+            </div>
+            <div className="flex items-center gap-1 rounded-xl bg-amber-400/15 px-2.5 py-1.5 text-xs font-extrabold text-amber-300 ring-1 ring-amber-400/30">
+              <Coins className="h-3.5 w-3.5" />
               <span>{portalCoins}</span>
             </div>
           </div>
         </div>
 
-        {/* Bar 3: Hari, Jam & Progress Bar */}
-        <div className="flex items-center gap-2.5 px-3.5 py-1 text-[11px] font-semibold text-zinc-300">
-          <span className="shrink-0">
-            Hari {state.day}, {hourStr}:{minStr}
-          </span>
-          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/15">
-            <div
-              className="h-full rounded-full bg-amber-400 transition-all duration-300"
-              style={{ width: `${dayProgress}%` }}
-            />
+        {/* Baris 2: Strip Telemetri Utama & Kontrol Waktu */}
+        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-[#0B272D] px-2.5 py-1.5 ring-1 ring-[#164A52]">
+          <div className="flex items-center gap-3 text-[11px]">
+            <span className="flex items-center gap-1 font-bold text-amber-300">
+              <Star className="h-3.5 w-3.5 fill-current" />
+              {state.rating.toFixed(1)}
+            </span>
+            <span className="flex items-center gap-1 font-semibold text-zinc-200">
+              <Users className="h-3.5 w-3.5 text-[#64F7B8]" />
+              {state.activeUsers.toLocaleString('id-ID')}
+            </span>
+            <span className="flex items-center gap-1 font-semibold text-zinc-200">
+              <Bike className="h-3.5 w-3.5 text-sky-400" />
+              {totalDrivers}/{officeTier.maxDrivers}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {([0, 1, 2, 4] as SimSpeed[]).map((spd) => (
+              <button
+                key={spd}
+                onClick={() => setSpeed(spd)}
+                className={`rounded-lg px-2 py-1 text-[10px] font-extrabold transition ${
+                  speed === spd
+                    ? 'bg-[#64F7B8] text-[#07191C]'
+                    : 'bg-[#11373F] text-zinc-300 hover:text-white'
+                }`}
+              >
+                {spd === 0 ? 'Jeda' : `${spd}×`}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Bar 4: Speed Controls (Dijeda, 1/2x .. 8x) */}
-        <div className="flex items-center justify-between gap-1 px-3.5 py-2">
-          <span className="text-[11px] font-semibold text-zinc-400">
-            {speed === 0 ? 'Dijeda' : 'Waktu'}
+        {/* Baris 3: Kondisi Dunia & Event Dinamis */}
+        <div
+          className={`mt-2 flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] ${
+            state.currentEvent.severity === 'danger'
+              ? 'bg-rose-950/70 text-rose-200 ring-1 ring-rose-500/40'
+              : state.currentEvent.severity === 'warning'
+              ? 'bg-amber-950/70 text-amber-200 ring-1 ring-amber-500/40'
+              : state.currentEvent.severity === 'bonus'
+              ? 'bg-emerald-950/70 text-emerald-200 ring-1 ring-emerald-500/40'
+              : 'bg-[#0B272D] text-zinc-300'
+          }`}
+        >
+          <span className="truncate font-bold">{state.currentEvent.title}</span>
+          <span className="shrink-0 text-[10px] font-semibold opacity-90">
+            Order {Math.round(state.currentEvent.demandMult * 100)}% • Tarif {Math.round(state.currentEvent.tariffMult * 100)}%
           </span>
-          <div className="flex flex-1 justify-end gap-1">
-            {([0, 0.5, 1, 2, 4, 6, 8] as SimSpeed[]).map((spd) => {
-              const active = speed === spd;
-              return (
-                <button
-                  key={spd}
-                  onClick={() => setSpeed(spd)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition ${
-                    active
-                      ? 'bg-amber-400 text-[#141A23]'
-                      : 'bg-white/10 text-zinc-300 hover:bg-white/20'
-                  }`}
-                >
-                  {spd === 0 ? '❚❚' : spd === 0.5 ? '½×' : `${spd}×`}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Bar 5: Event Banner */}
-        <div className="flex items-center justify-between border-t border-white/10 bg-[#1B222E] px-3.5 py-1.5 text-[11px]">
-          <span className="font-semibold text-zinc-200">{currentEvent.name}</span>
-          <div className="flex items-center gap-1.5">
-            <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-300">
-              Order {currentEvent.demandBonus}
-            </span>
-            <span className="rounded bg-emerald-400/20 px-1.5 py-0.5 font-bold text-emerald-300">
-              Tarif {currentEvent.tariffBonus}
-            </span>
-          </div>
         </div>
       </header>
 
-      {/* TAB 1: OPERASIONAL */}
-      {activeTab === 'operasional' && (
+      {/* TAB 1: RADAR (MAP NYATA, RINGKASAN HARI INI, & TIKET OPERASIONAL) */}
+      {activeTab === 'radar' && (
         <main className="space-y-4 p-3.5">
-          {/* Misi Harian Card */}
-          <section className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-100 text-amber-600">
-                  <Award className="h-4 w-4" />
-                </div>
-                <div>
-                  <h2 className="text-xs font-extrabold text-zinc-900">
-                    Misi Harian ({state.missions.filter((m) => m.current >= m.target).length}/3)
-                  </h2>
-                  <p className="text-[11px] text-zinc-500">Selesaikan untuk bonus kas & koin portal</p>
-                </div>
-              </div>
-            </div>
+          {/* Peta Dunia Nyata OpenStreetMap */}
+          <LiveCityMap
+            officeLevel={state.officeLevel}
+            zoneName={officeTier.zone}
+            activeDrivers={totalDrivers}
+            completedOrders={state.completedOrders}
+            minuteOfDay={state.minuteOfDay}
+            hasActiveOrder={state.dailyOrders > 0}
+          />
 
-            <div className="mt-3 space-y-2.5">
-              {state.missions.map((m) => {
-                const done = m.current >= m.target;
-                const pct = Math.min(100, Math.round((m.current / m.target) * 100));
+          {/* Performa Hari Ini (Realistis) */}
+          <section className="grid grid-cols-3 gap-2">
+            <div className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3">
+              <p className="text-[10px] font-semibold text-zinc-400">Trip Hari Ini</p>
+              <p className="mt-1 text-lg font-black text-white">{state.dailyOrders}</p>
+              <p className="text-[10px] text-rose-400">{state.dailyMissed} terlewat</p>
+            </div>
+            <div className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3">
+              <p className="text-[10px] font-semibold text-zinc-400">Profit Komisi</p>
+              <p className="mt-1 text-lg font-black text-[#64F7B8]">{formatRp(state.dailyRevenue)}</p>
+              <p className="text-[10px] text-zinc-400">Potongan {state.commissionRate}%</p>
+            </div>
+            <div className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3">
+              <p className="text-[10px] font-semibold text-zinc-400">Beban Server</p>
+              <p className={`mt-1 text-lg font-black ${state.serverLoad > 85 ? 'text-rose-400' : 'text-sky-400'}`}>
+                {state.serverLoad}%
+              </p>
+              <p className="text-[10px] text-zinc-400">IT Lv.{state.staff.itServer}</p>
+            </div>
+          </section>
+
+          {/* Status Lowongan Mitra */}
+          <div className="flex items-center justify-between rounded-2xl border border-[#164A52] bg-[#0B2327] px-3.5 py-2.5 text-xs">
+            <div className="flex items-center gap-2">
+              <UserCheck className={`h-4 w-4 ${isVacancyFull ? 'text-amber-400' : 'text-[#64F7B8]'}`} />
+              <span className="font-bold text-white">
+                {isVacancyFull
+                  ? `Lowongan Mitra Ditutup (${totalDrivers}/${officeTier.maxDrivers} Penuh)`
+                  : `Lowongan Mitra Dibuka (${officeTier.maxDrivers - totalDrivers} slot tersisa)`}
+              </span>
+            </div>
+            {isVacancyFull && (
+              <button
+                onClick={() => setActiveTab('kantor')}
+                className="rounded-lg bg-[#64F7B8]/15 px-2 py-1 text-[10px] font-extrabold text-[#64F7B8]"
+              >
+                Perluas
+              </button>
+            )}
+          </div>
+
+          {/* Target Harian (Hadiah Kas & Pengguna Baru — BUKAN Koin Portal) */}
+          <section className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#64F7B8]">
+              Target Pertumbuhan Startup
+            </h2>
+            <div className="mt-2.5 space-y-2.5">
+              {state.targets.map((t) => {
+                const done = t.current >= t.target;
+                const pct = Math.min(100, Math.round((t.current / t.target) * 100));
                 return (
-                  <div key={m.id} className="space-y-1">
+                  <div key={t.id} className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-zinc-700">{m.label}</span>
-                      {m.claimed ? (
-                        <span className="font-bold text-emerald-600">Diklaim</span>
+                      <span className="font-medium text-zinc-200">{t.label}</span>
+                      {t.claimed ? (
+                        <span className="text-[11px] font-bold text-emerald-400">Selesai</span>
                       ) : done ? (
                         <button
-                          onClick={() => handleClaimMission(m.id)}
-                          disabled={busy}
-                          className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-extrabold text-zinc-950"
+                          onClick={() => handleClaimTarget(t.id)}
+                          className="rounded-full bg-[#64F7B8] px-2.5 py-0.5 text-[10px] font-extrabold text-[#07191C]"
                         >
-                          Klaim +{m.rewardCoins} Koin
+                          Ambil +{formatRp(t.rewardCash)}
                         </button>
                       ) : (
-                        <span className="text-[11px] font-semibold text-zinc-500">
-                          {m.target >= 100000 ? `${formatRp(m.current)} / ${formatRp(m.target)}` : `${m.current}/${m.target}`}
+                        <span className="text-[11px] text-zinc-400">
+                          {t.current}/{t.target}
                         </span>
                       )}
                     </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[#07191C]">
                       <div
-                        className={`h-full rounded-full transition-all ${done ? 'bg-emerald-500' : 'bg-amber-400'}`}
+                        className={`h-full rounded-full transition-all ${done ? 'bg-[#64F7B8]' : 'bg-sky-400'}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -771,95 +905,48 @@ export default function JuraganOjolGame({
             </div>
           </section>
 
-          {/* Radar Kota Live (Peta Ringan Vektor) */}
-          <section className="relative overflow-hidden rounded-2xl bg-[#E8ECEF] p-3.5 shadow-sm ring-1 ring-zinc-300/80">
-            <svg viewBox="0 0 360 130" className="absolute inset-0 h-full w-full opacity-60">
-              <rect width="360" height="130" fill="#EAECEF" />
-              <path d="M0 35 L360 85 M40 0 L120 130 M240 0 L190 130 M0 100 L360 25" stroke="#FCD34D" strokeWidth="7" fill="none" />
-              <path d="M0 35 L360 85 M40 0 L120 130 M240 0 L190 130 M0 100 L360 25" stroke="#FFFFFF" strokeWidth="3" fill="none" />
-              <rect x="135" y="42" width="44" height="24" rx="4" fill="#BBF7D0" />
-              <rect x="260" y="75" width="52" height="28" rx="4" fill="#BBF7D0" />
-            </svg>
-
-            <div className="relative z-10 flex h-28 flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#141A23]/85 px-2.5 py-1 text-[11px] font-bold text-white">
-                  <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
-                  GPS Armada Live
-                </span>
-                <span className="rounded-full bg-[#141A23]/85 px-2.5 py-1 text-[11px] font-bold text-amber-300">
-                  {state.motorDrivers + state.carDrivers} unit narik
-                </span>
-              </div>
-
-              {/* Marker Driver Bergerak */}
-              <div className="relative h-10">
-                <span
-                  className="absolute rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white shadow transition-all duration-700"
-                  style={{ left: `${18 + ((state.minuteOfDay / 15) % 45)}%`, top: '2px' }}
-                >
-                  DRV-01
-                </span>
-                <span
-                  className="absolute rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-zinc-950 shadow transition-all duration-700"
-                  style={{ right: `${15 + ((state.minuteOfDay / 20) % 40)}%`, bottom: '0px' }}
-                >
-                  HQ • P
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span className="rounded-lg bg-white/90 px-2.5 py-1 text-[11px] font-bold text-zinc-800 shadow-sm">
-                  {currentOffice.zone} • Lv.{state.officeLevel}
-                </span>
-                <span className="rounded-lg bg-white/90 px-2 py-1 text-[10px] font-semibold text-zinc-600 shadow-sm">
-                  {state.completedOrders} order selesai
-                </span>
-              </div>
-            </div>
-          </section>
-
-          {/* Antrean Komplain & Verifikasi Mitra */}
+          {/* Meja Kerja & Tiket Masuk */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-extrabold text-zinc-900">Antrean Operasional ({state.queue.length})</h2>
-              <span className="text-[11px] text-zinc-500">
-                {state.staff.adminVerif > 0 || state.staff.csSupport > 0 ? 'Staf aktif membantu' : 'Mode Manual'}
-              </span>
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-300">
+                Meja Operasional ({state.queue.length})
+              </h2>
+              <span className="text-[11px] text-zinc-400">{state.currentEvent.summary.slice(0, 34)}...</span>
             </div>
 
             {state.queue.length === 0 ? (
-              <div className="rounded-2xl bg-white p-5 text-center shadow-sm ring-1 ring-zinc-200/80">
-                <CheckCircle2 className="mx-auto h-6 w-6 text-emerald-500" />
-                <p className="mt-1.5 text-xs font-bold text-zinc-700">Semua berkas & komplain beres!</p>
-                <p className="mt-0.5 text-[11px] text-zinc-500">Jalankan waktu untuk menerima order & pendaftaran baru.</p>
+              <div className="rounded-2xl border border-[#164A52] bg-[#0B2327]/70 p-4 text-center">
+                <p className="text-xs font-semibold text-zinc-300">Tidak ada tiket tertunda</p>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  Jalankan campaign di tab Pasar untuk menarik pengguna baru.
+                </p>
               </div>
             ) : (
               state.queue.map((task) => (
-                <div key={task.id} className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
+                <div key={task.id} className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span
                         className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
                           task.kind === 'mitra'
                             ? task.isValidDoc
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-rose-100 text-rose-700'
-                            : 'bg-amber-100 text-amber-800'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-rose-500/20 text-rose-300'
+                            : 'bg-amber-500/20 text-amber-300'
                         }`}
                       >
                         {task.badge}
                       </span>
-                      <h3 className="mt-1 text-sm font-extrabold text-zinc-900">{task.title}</h3>
-                      <p className="text-[11px] font-semibold text-zinc-500">{task.subtitle}</p>
+                      <h3 className="mt-1 text-sm font-extrabold text-white">{task.title}</h3>
+                      <p className="text-[11px] text-zinc-400">{task.subtitle}</p>
                     </div>
-                    <div className="flex items-center gap-1 text-[11px] font-bold text-amber-600">
+                    <span className="flex items-center gap-1 text-[11px] font-bold text-amber-300">
                       <Clock className="h-3.5 w-3.5" />
-                      <span>{Math.max(0, Math.round(task.timeLeft))}%</span>
-                    </div>
+                      {Math.max(0, Math.round(task.timeLeft))}%
+                    </span>
                   </div>
 
-                  <p className="mt-2 rounded-xl bg-zinc-50 p-2.5 text-xs leading-relaxed text-zinc-700">
+                  <p className="mt-2 rounded-xl bg-[#07191C] p-2.5 text-xs leading-relaxed text-zinc-300">
                     {task.detail}
                   </p>
 
@@ -867,14 +954,14 @@ export default function JuraganOjolGame({
                     <div className="mt-3 grid grid-cols-2 gap-2">
                       <button
                         onClick={() => handleMitraDecision(task, false)}
-                        className="flex items-center justify-center gap-1.5 rounded-xl bg-zinc-100 py-2 text-xs font-extrabold text-zinc-700 hover:bg-zinc-200"
+                        className="flex items-center justify-center gap-1.5 rounded-xl bg-[#11373F] py-2 text-xs font-bold text-zinc-200 hover:bg-[#164A52]"
                       >
-                        <XCircle className="h-4 w-4 text-rose-500" />
+                        <XCircle className="h-4 w-4 text-rose-400" />
                         <span>Tolak Berkas</span>
                       </button>
                       <button
                         onClick={() => handleMitraDecision(task, true)}
-                        className="flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 py-2 text-xs font-extrabold text-zinc-950 hover:bg-amber-300"
+                        className="flex items-center justify-center gap-1.5 rounded-xl bg-[#64F7B8] py-2 text-xs font-extrabold text-[#07191C]"
                       >
                         <CheckCircle2 className="h-4 w-4" />
                         <span>Terima Mitra</span>
@@ -885,11 +972,11 @@ export default function JuraganOjolGame({
                       {task.options?.map((opt, idx) => (
                         <button
                           key={idx}
-                          onClick={() => handleComplaintChoice(task, opt.cost, opt.ratingDelta)}
-                          className={`rounded-xl px-2.5 py-2 text-left transition ${
+                          onClick={() => handleIncidentOption(task, opt)}
+                          className={`rounded-xl px-2.5 py-2 text-left ${
                             idx === 0
-                              ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
-                              : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                              ? 'bg-[#64F7B8] text-[#07191C]'
+                              : 'bg-[#11373F] text-zinc-200'
                           }`}
                         >
                           <p className="text-xs font-extrabold">{opt.label}</p>
@@ -905,131 +992,125 @@ export default function JuraganOjolGame({
         </main>
       )}
 
-      {/* TAB 2: MITRA & STAF */}
-      {activeTab === 'mitra' && (
+      {/* TAB 2: PASAR (CAMPAIGN PROMOSI, KOMISI & TIM KANTOR) */}
+      {activeTab === 'pasar' && (
         <main className="space-y-4 p-3.5">
-          {/* Ringkasan Mitra */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-500">
-                <Bike className="h-4 w-4 text-emerald-600" />
-                <span>Mitra Motor</span>
-              </div>
-              <p className="mt-1 text-2xl font-black text-zinc-900">{state.motorDrivers}</p>
-              <p className="text-[11px] text-zinc-500">Aktif narik harian</p>
-            </div>
-            <div className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-500">
-                <Car className="h-4 w-4 text-blue-600" />
-                <span>Mitra Mobil</span>
-              </div>
-              <p className="mt-1 text-2xl font-black text-zinc-900">{state.carDrivers}</p>
-              <p className="text-[11px] text-zinc-500">Kapasitas maks: {currentOffice.maxDrivers}</p>
-            </div>
-          </div>
-
-          {/* Strategi Komisi & Promo */}
-          <section className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
-            <h2 className="text-sm font-extrabold text-zinc-900">Kebijakan Potongan & Promo</h2>
-            <p className="mt-0.5 text-[11px] text-zinc-500">
-              Komisi tinggi menambah profit per trip, namun memperlambat pertumbuhan mitra.
-            </p>
-
-            <div className="mt-3">
-              <p className="text-xs font-bold text-zinc-700">Potongan Komisi Aplikasi: {state.commissionRate}%</p>
-              <div className="mt-1.5 grid grid-cols-4 gap-1.5">
-                {[10, 15, 20, 25].map((rate) => (
-                  <button
-                    key={rate}
-                    onClick={() => setState((prev) => ({ ...prev, commissionRate: rate }))}
-                    className={`rounded-xl py-1.5 text-xs font-extrabold ${
-                      state.commissionRate === rate
-                        ? 'bg-amber-400 text-zinc-950'
-                        : 'bg-zinc-100 text-zinc-600'
-                    }`}
-                  >
-                    {rate}%
-                  </button>
-                ))}
-              </div>
+          {/* Campaign Akuisisi Pengguna */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#64F7B8]">
+                Campaign & Promosi Aplikasi
+              </h2>
+              <span className="text-[11px] text-zinc-400">{state.activeUsers} user aktif</span>
             </div>
 
-            <div className="mt-3.5 border-t border-zinc-100 pt-3">
-              <p className="text-xs font-bold text-zinc-700">Anggaran Promo Pelanggan</p>
-              <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                {[
-                  { key: 'hemat', label: 'Hemat (Rp0)' },
-                  { key: 'normal', label: 'Normal (Rp150rb)' },
-                  { key: 'bakar', label: 'Bakar Uang (Rp500rb)' },
-                ].map((p) => (
-                  <button
-                    key={p.key}
-                    onClick={() =>
-                      setState((prev) => ({ ...prev, promoLevel: p.key as OjolGameState['promoLevel'] }))
-                    }
-                    className={`rounded-xl px-2 py-2 text-[11px] font-extrabold ${
-                      state.promoLevel === p.key
-                        ? 'bg-[#141A23] text-amber-300'
-                        : 'bg-zinc-100 text-zinc-600'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
+            {CAMPAIGN_CATALOG.map((camp) => {
+              const running = state.activeCampaigns.find((c) => c.id === camp.id);
+              return (
+                <div
+                  key={camp.id}
+                  className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-extrabold text-white">{camp.name}</h3>
+                      <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">{camp.desc}</p>
+                      <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] font-bold">
+                        <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
+                          +{camp.userGainPerDay} user/hari
+                        </span>
+                        <span className="rounded bg-sky-500/15 px-2 py-0.5 text-sky-300">
+                          Order +{Math.round(camp.demandBoost * 100)}%
+                        </span>
+                        <span className="rounded bg-zinc-800 px-2 py-0.5 text-zinc-300">
+                          Durasi {camp.duration} hari
+                        </span>
+                      </div>
+                    </div>
+
+                    {running ? (
+                      <span className="shrink-0 rounded-xl bg-[#64F7B8]/15 px-2.5 py-1.5 text-[11px] font-extrabold text-[#64F7B8]">
+                        Aktif ({running.daysLeft}h)
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => handleLaunchCampaign(camp)}
+                        className="shrink-0 rounded-xl bg-[#64F7B8] px-3 py-2 text-xs font-extrabold text-[#07191C]"
+                      >
+                        {formatRp(camp.dailyCost)}/hr
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+
+          {/* Pengaturan Potongan Komisi */}
+          <section className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-extrabold text-white">Potongan Komisi Mitra: {state.commissionRate}%</h2>
+              <span className="text-[10px] text-amber-300">
+                {state.commissionRate > 15 ? 'Waspada mitra mogok saat BBM naik' : 'Tarif bersahabat'}
+              </span>
+            </div>
+            <div className="mt-2.5 grid grid-cols-4 gap-1.5">
+              {[10, 15, 20, 25].map((rate) => (
+                <button
+                  key={rate}
+                  onClick={() => setState((prev) => ({ ...prev, commissionRate: rate }))}
+                  className={`rounded-xl py-2 text-xs font-extrabold ${
+                    state.commissionRate === rate
+                      ? 'bg-[#64F7B8] text-[#07191C]'
+                      : 'bg-[#11373F] text-zinc-300'
+                  }`}
+                >
+                  {rate}%
+                </button>
+              ))}
             </div>
           </section>
 
-          {/* Rekrut Karyawan Kantor */}
+          {/* Rekrut Tim Operasional */}
           <section className="space-y-2.5">
-            <h2 className="text-sm font-extrabold text-zinc-900">Karyawan Kantor (Otomasi Kerja)</h2>
-
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-300">
+              Tim Operasional Kantor
+            </h2>
             {[
-              {
-                key: 'adminVerif' as const,
-                title: 'Admin Verifikasi Mitra',
-                desc: 'Otomatis mengecek SIM/STNK & meloloskan mitra valid.',
-                icon: FileCheck,
-              },
-              {
-                key: 'csSupport' as const,
-                title: 'Staf Customer Support',
-                desc: 'Otomatis menyelesaikan komplain tanpa menurunkan rating.',
-                icon: Headphones,
-              },
-              {
-                key: 'itServer' as const,
-                title: 'Tim IT & Server Dispatch',
-                desc: 'Meningkatkan kapasitas maksimal orderan per jam.',
-                icon: Server,
-              },
-            ].map((item) => {
-              const lv = state.staff[item.key];
-              const cost = (lv + 1) * 2000000;
-              const Icon = item.icon;
+              { key: 'adminVerif' as const, title: 'Tim Verifikasi KYC', desc: 'Seleksi otomatis dokumen mitra baru.' },
+              { key: 'csSupport' as const, title: 'Tim Resolusi Komplain', desc: 'Tangani tiket keluhan & insiden otomatis.' },
+              { key: 'itServer' as const, title: 'Engineer Server & Cloud', desc: 'Perbesar kapasitas order agar server tidak down.' },
+            ].map((role) => {
+              const lv = state.staff[role.key];
+              const cost = (lv + 1) * 1800000;
               return (
                 <div
-                  key={item.key}
-                  className="flex items-center justify-between gap-3 rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80"
+                  key={role.key}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5"
                 >
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <h3 className="text-xs font-extrabold text-zinc-900">
-                        {item.title} <span className="text-amber-600">Lv.{lv}/5</span>
-                      </h3>
-                      <p className="mt-0.5 text-[11px] leading-snug text-zinc-500">{item.desc}</p>
-                      <p className="mt-1 text-[10px] font-semibold text-zinc-400">
-                        Gaji: {formatRp(lv * 150000)}/hari
-                      </p>
-                    </div>
+                  <div>
+                    <h3 className="text-xs font-extrabold text-white">
+                      {role.title} <span className="text-[#64F7B8]">Lv.{lv}/5</span>
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-zinc-400">{role.desc}</p>
+                    <p className="mt-1 text-[10px] text-zinc-500">Gaji: {formatRp(lv * 140000)}/hari</p>
                   </div>
                   <button
-                    onClick={() => handleHireOrUpgradeStaff(item.key)}
+                    onClick={() => {
+                      if (lv >= 5) return;
+                      if (state.cash < cost) {
+                        showToast(`Kas kurang! Butuh ${formatRp(cost)}.`);
+                        return;
+                      }
+                      setState((prev) => ({
+                        ...prev,
+                        cash: prev.cash - cost,
+                        staff: { ...prev.staff, [role.key]: prev.staff[role.key] + 1 },
+                      }));
+                      showToast(`${role.title} ditingkatkan ke Lv.${lv + 1}!`);
+                    }}
                     disabled={lv >= 5}
-                    className="shrink-0 rounded-xl bg-amber-400 px-3 py-2 text-xs font-extrabold text-zinc-950 disabled:bg-zinc-200 disabled:text-zinc-500"
+                    className="shrink-0 rounded-xl bg-[#64F7B8] px-3 py-2 text-xs font-extrabold text-[#07191C] disabled:bg-zinc-800 disabled:text-zinc-500"
                   >
                     {lv >= 5 ? 'Maks' : formatRp(cost)}
                   </button>
@@ -1040,179 +1121,125 @@ export default function JuraganOjolGame({
         </main>
       )}
 
-      {/* TAB 3: RENTAL ARMADA */}
-      {activeTab === 'rental' && (
+      {/* TAB 3: ARMADA RENTAL */}
+      {activeTab === 'armada' && (
         <main className="space-y-4 p-3.5">
-          {/* 3 KPI Boxes */}
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-zinc-200/80">
-              <p className="text-base font-black text-zinc-900">
-                {state.fleet.length}/{state.garageSlots}
-              </p>
-              <p className="text-[11px] text-zinc-500">Armada</p>
-            </div>
-            <div className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-zinc-200/80">
-              <p className="text-base font-black text-zinc-900">
-                {state.fleet.filter((u) => u.status === 'rented').length}
-              </p>
-              <p className="text-[11px] text-zinc-500">Disewa</p>
-            </div>
-            <div className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-zinc-200/80">
-              <p className="text-base font-black text-zinc-900">{avgCondition}%</p>
-              <p className="text-[11px] text-zinc-500">Kondisi rata2</p>
-            </div>
-          </div>
-
-          <button
-            onClick={() => setShowBuyModal(true)}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-400 py-3 text-xs font-extrabold text-zinc-950 shadow-sm hover:bg-amber-300"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Tambah Unit Motor / Mobil Rental</span>
-          </button>
-
-          {/* Tagihan Berkala */}
-          <div className="flex items-center justify-between rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
+          <div className="flex items-center justify-between rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
             <div>
-              <h3 className="text-xs font-extrabold text-zinc-900">Tagihan Berkala Armada</h3>
-              <p className="mt-0.5 text-[11px] text-zinc-500">
-                Hari ke-{Math.ceil(state.day / 15) * 15} (cicilan, pajak & asuransi)
+              <p className="text-[11px] text-zinc-400">Divisi Rental Kendaraan Mitra</p>
+              <p className="text-base font-black text-white">
+                {state.fleet.length} / {state.garageSlots} Unit Aktif
               </p>
             </div>
-            <span className="text-sm font-black text-zinc-900">
-              {formatRp(
-                state.fleet.reduce(
-                  (sum, u) => sum + (u.remainingInstallment > 0 ? u.monthlyInstallment : 250000),
-                  0
-                )
-              )}
-            </span>
+            <button
+              onClick={() => setShowBuyModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#64F7B8] px-3.5 py-2 text-xs font-extrabold text-[#07191C]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Beli Unit</span>
+            </button>
           </div>
 
-          {/* Daftar Unit Armada */}
-          <section className="space-y-2.5">
-            <h2 className="text-sm font-extrabold text-zinc-900">Daftar Unit Rental ({state.fleet.length})</h2>
-            {state.fleet.length === 0 ? (
-              <div className="rounded-2xl bg-white p-5 text-center shadow-sm ring-1 ring-zinc-200/80">
-                <Car className="mx-auto h-7 w-7 text-zinc-400" />
-                <p className="mt-1.5 text-xs font-bold text-zinc-700">Belum punya unit sewa</p>
-                <p className="mt-0.5 text-[11px] text-zinc-500">
-                  Beli motor atau mobil untuk disewakan ke mitra dengan setoran harian!
-                </p>
-              </div>
-            ) : (
-              state.fleet.map((u) => (
-                <div key={u.id} className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
+          {state.fleet.length === 0 ? (
+            <div className="rounded-2xl border border-[#164A52] bg-[#0B2327]/70 p-6 text-center">
+              <Car className="mx-auto h-8 w-8 text-[#64F7B8]/70" />
+              <h3 className="mt-2 text-sm font-bold text-white">Belum Ada Unit Rental</h3>
+              <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                Setelah kas perusahaan terkumpul, beli motor atau mobil untuk disewakan ke mitra dengan setoran harian tetap.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {state.fleet.map((u) => (
+                <div key={u.id} className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
                   <div className="flex items-start justify-between">
                     <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-black text-zinc-800">
-                          {u.plate}
-                        </span>
-                        <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-700">
-                          Disewa • {u.renterName}
-                        </span>
-                      </div>
-                      <h3 className="mt-1.5 text-sm font-extrabold text-zinc-900">{u.model}</h3>
-                      <p className="text-[11px] text-zinc-500">
-                        Pendapatan {formatRp(u.totalEarned)} • {u.odometer.toLocaleString('id-ID')} km
+                      <span className="rounded bg-[#11373F] px-2 py-0.5 text-[10px] font-black text-[#64F7B8]">
+                        {u.plate}
+                      </span>
+                      <h3 className="mt-1 text-sm font-extrabold text-white">{u.model}</h3>
+                      <p className="text-[11px] text-zinc-400">
+                        Penyewa: {u.renterName} • Total setoran {formatRp(u.totalEarned)}
                       </p>
                     </div>
-                    <span className="text-xs font-extrabold text-emerald-600">
-                      +{formatRp(u.dailyRate)}/hr
-                    </span>
+                    <span className="text-xs font-extrabold text-emerald-400">+{formatRp(u.dailyRate)}/hr</span>
                   </div>
 
-                  {/* Condition Bar */}
                   <div className="mt-2.5 flex items-center gap-2">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-100">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#07191C]">
                       <div
                         className={`h-full rounded-full ${
-                          u.condition > 60 ? 'bg-emerald-500' : u.condition > 35 ? 'bg-amber-400' : 'bg-rose-500'
+                          u.condition > 60 ? 'bg-[#64F7B8]' : u.condition > 35 ? 'bg-amber-400' : 'bg-rose-500'
                         }`}
                         style={{ width: `${u.condition}%` }}
                       />
                     </div>
-                    <span className="text-[11px] font-bold text-zinc-600">{Math.round(u.condition)}%</span>
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between border-t border-zinc-100 pt-2.5">
-                    <div className="flex gap-1.5">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-600">
-                        <MapPin className="h-3 w-3" />
-                        {u.hasGpsPro ? 'GPS Pro' : 'GPS Dasar'}
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-600">
-                        <ShieldCheck className="h-3 w-3" />
-                        Asuransi
-                      </span>
-                    </div>
-
+                    <span className="text-[11px] font-bold text-zinc-300">{Math.round(u.condition)}%</span>
                     <button
-                      onClick={() => handleServiceUnit(u.id)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-2.5 py-1 text-[11px] font-bold text-zinc-800 hover:bg-zinc-200"
+                      onClick={() => {
+                        if (state.cash < 350000) {
+                          showToast('Kas kurang untuk servis (Rp350 rb).');
+                          return;
+                        }
+                        setState((prev) => ({
+                          ...prev,
+                          cash: prev.cash - 350000,
+                          fleet: prev.fleet.map((item) => (item.id === u.id ? { ...item, condition: 100 } : item)),
+                        }));
+                        showToast('Unit selesai diservis!');
+                      }}
+                      className="rounded-lg bg-[#11373F] px-2.5 py-1 text-[10px] font-bold text-white"
                     >
-                      <Wrench className="h-3 w-3" />
-                      <span>Servis (Rp350rb)</span>
+                      Servis
                     </button>
                   </div>
                 </div>
-              ))
-            )}
-          </section>
+              ))}
+            </div>
+          )}
         </main>
       )}
 
-      {/* TAB 4: KANTOR */}
+      {/* TAB 4: KANTOR & EKSPANSI */}
       {activeTab === 'kantor' && (
         <main className="space-y-4 p-3.5">
-          {/* Kartu Level Kantor */}
-          <div className="rounded-2xl bg-[#18202C] p-4 text-white shadow-sm">
-            <p className="text-[11px] font-semibold text-zinc-400">Level usaha {state.officeLevel}/4</p>
-            <h2 className="mt-0.5 text-lg font-black">{currentOffice.name}</h2>
-            <div className="mt-2 grid grid-cols-4 gap-1.5">
-              {[1, 2, 3, 4].map((lv) => (
-                <div
-                  key={lv}
-                  className={`h-1.5 rounded-full ${lv <= state.officeLevel ? 'bg-amber-400' : 'bg-white/15'}`}
-                />
-              ))}
-            </div>
-            <p className="mt-2.5 text-xs text-zinc-300">
-              Maks {currentOffice.maxDrivers} mitra, {state.garageSlots} slot rental, {currentOffice.zone}
+          <div className="rounded-2xl border border-[#64F7B8]/30 bg-gradient-to-br from-[#0D3840] to-[#081F24] p-4">
+            <span className="rounded-full bg-[#64F7B8]/15 px-2.5 py-0.5 text-[10px] font-extrabold text-[#64F7B8]">
+              Kantor Tingkat {state.officeLevel}/4
+            </span>
+            <h2 className="mt-1.5 text-lg font-black text-white">{officeTier.name}</h2>
+            <p className="text-xs text-zinc-300">
+              Wilayah Operasi: <strong>{officeTier.zone}</strong> • Maks <strong>{officeTier.maxDrivers} mitra</strong>
             </p>
 
-            {nextOffice ? (
+            {nextOfficeTier ? (
               <button
                 onClick={() => {
-                  if (state.cash < nextOffice.upgradeCost) {
-                    showToast(`Kas kurang! Butuh ${formatRp(nextOffice.upgradeCost)}.`);
+                  if (state.cash < nextOfficeTier.upgradeCost) {
+                    showToast(`Kas kurang! Butuh ${formatRp(nextOfficeTier.upgradeCost)}.`);
                     return;
                   }
                   setState((prev) => ({
                     ...prev,
-                    cash: prev.cash - nextOffice.upgradeCost,
+                    cash: prev.cash - nextOfficeTier.upgradeCost,
                     officeLevel: prev.officeLevel + 1,
                     garageSlots: prev.garageSlots + 2,
                   }));
-                  showToast(`Selamat! Kantor naik ke ${nextOffice.name}!`);
+                  showToast(`Ekspansi berhasil! Pindah ke ${nextOfficeTier.name}!`);
                 }}
-                className="mt-3.5 w-full rounded-xl bg-white py-2.5 text-xs font-extrabold text-[#141A23] hover:bg-zinc-100"
+                className="mt-3.5 w-full rounded-xl bg-[#64F7B8] py-2.5 text-xs font-extrabold text-[#07191C]"
               >
-                ↑ Naik ke {nextOffice.name} ({formatRp(nextOffice.upgradeCost)})
+                Ekspansi ke {nextOfficeTier.name} ({formatRp(nextOfficeTier.upgradeCost)})
               </button>
             ) : (
-              <div className="mt-3.5 rounded-xl bg-amber-400/20 py-2 text-center text-xs font-bold text-amber-300">
-                Level Kantor Maksimal Tercapai
-              </div>
+              <p className="mt-3 text-xs font-bold text-[#64F7B8]">Wilayah nasional telah terbuka penuh.</p>
             )}
           </div>
 
-          {/* Perluasan Parkir Rental */}
-          <div className="flex items-center justify-between rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
+          <div className="flex items-center justify-between rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
             <div>
-              <h3 className="text-xs font-extrabold text-zinc-900">Lahan Parkir Rental ({state.garageSlots} slot)</h3>
-              <p className="mt-0.5 text-[11px] text-zinc-500">+1 kapasitas unit sewa motor/mobil</p>
+              <h3 className="text-xs font-extrabold text-white">Kapasitas Garasi Rental ({state.garageSlots} slot)</h3>
+              <p className="text-[11px] text-zinc-400">Tambah lahan parkir unit sewa</p>
             </div>
             <button
               onClick={() => {
@@ -1221,14 +1248,10 @@ export default function JuraganOjolGame({
                   showToast(`Kas kurang! Butuh ${formatRp(cost)}.`);
                   return;
                 }
-                setState((prev) => ({
-                  ...prev,
-                  cash: prev.cash - cost,
-                  garageSlots: prev.garageSlots + 1,
-                }));
-                showToast('+1 Slot parkir rental ditambahkan!');
+                setState((prev) => ({ ...prev, cash: prev.cash - cost, garageSlots: prev.garageSlots + 1 }));
+                showToast('+1 Slot garasi ditambahkan!');
               }}
-              className="rounded-xl bg-zinc-100 px-3 py-2 text-xs font-extrabold text-zinc-900 hover:bg-zinc-200"
+              className="rounded-xl bg-[#11373F] px-3 py-2 text-xs font-extrabold text-[#64F7B8]"
             >
               +1 • {formatRp(state.garageSlots * 3500000)}
             </button>
@@ -1236,264 +1259,195 @@ export default function JuraganOjolGame({
 
           {/* Pencapaian */}
           <section>
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-extrabold text-zinc-900">Pencapaian</h2>
-              <span className="text-xs font-bold text-zinc-500">
-                {state.unlockedAchievements.length}/{ACHIEVEMENTS_LIST.length}
-              </span>
-            </div>
-            <div className="mt-2.5 grid grid-cols-3 gap-2">
-              {ACHIEVEMENTS_LIST.map((a) => {
-                const unlocked = state.unlockedAchievements.includes(a.id);
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-300">
+              Pencapaian ({state.unlockedAchievements.length}/{ACHIEVEMENTS.length})
+            </h2>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              {ACHIEVEMENTS.map((a) => {
+                const ok = state.unlockedAchievements.includes(a.id);
                 return (
                   <div
                     key={a.id}
-                    className={`flex flex-col items-center justify-center rounded-2xl p-3 text-center shadow-sm ring-1 ${
-                      unlocked
-                        ? 'bg-white text-zinc-900 ring-amber-300'
-                        : 'bg-zinc-100 text-zinc-400 ring-zinc-200/60'
+                    className={`rounded-xl border p-2.5 text-center ${
+                      ok
+                        ? 'border-[#64F7B8]/40 bg-[#0D3840]/60 text-white'
+                        : 'border-[#164A52]/60 bg-[#0B2327]/40 text-zinc-500'
                     }`}
                   >
-                    <Award className={`h-5 w-5 ${unlocked ? 'text-amber-500' : 'text-zinc-400'}`} />
-                    <span className="mt-1.5 text-[11px] font-bold leading-tight">{a.label}</span>
+                    <Award className={`mx-auto h-4 w-4 ${ok ? 'text-[#64F7B8]' : 'text-zinc-600'}`} />
+                    <p className="mt-1 text-[10px] font-bold leading-tight">{a.label}</p>
                   </div>
                 );
               })}
-            </div>
-          </section>
-
-          {/* Statistik */}
-          <section className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
-            <h2 className="text-sm font-extrabold text-zinc-900">Statistik Perusahaan</h2>
-            <div className="mt-2.5 divide-y divide-zinc-100 text-xs">
-              <div className="flex justify-between py-2">
-                <span className="text-zinc-500">Total pendapatan</span>
-                <span className="font-extrabold text-zinc-900">{formatRp(state.totalRevenue)}</span>
-              </div>
-              <div className="flex justify-between py-2">
-                <span className="text-zinc-500">Order selesai</span>
-                <span className="font-extrabold text-zinc-900">{state.completedOrders.toLocaleString('id-ID')}</span>
-              </div>
-              <div className="flex justify-between py-2">
-                <span className="text-zinc-500">Mitra aktif</span>
-                <span className="font-extrabold text-zinc-900">{state.motorDrivers + state.carDrivers}</span>
-              </div>
             </div>
           </section>
         </main>
       )}
 
-      {/* TAB 5: LAINNYA (TOKO KOIN & PENGATURAN) */}
-      {activeTab === 'lainnya' && (
+      {/* TAB 5: AKUN & TOKO PREMIUM */}
+      {activeTab === 'akun' && (
         <main className="space-y-4 p-3.5">
-          {/* Sub-tab Switcher */}
-          <div className="grid grid-cols-2 gap-1 rounded-2xl bg-zinc-200/80 p-1">
-            <button
-              onClick={() => setSubTabLainnya('toko')}
-              className={`rounded-xl py-2 text-xs font-extrabold transition ${
-                subTabLainnya === 'toko' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'
-              }`}
-            >
-              Toko Koin Portal
-            </button>
-            <button
-              onClick={() => setSubTabLainnya('pengaturan')}
-              className={`rounded-xl py-2 text-xs font-extrabold transition ${
-                subTabLainnya === 'pengaturan' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'
-              }`}
-            >
-              Pengaturan & Save
-            </button>
-          </div>
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                Fitur Premium (Koin NalarPlay)
+              </h2>
+              <span className="text-xs font-bold text-amber-300">{portalCoins} Koin</span>
+            </div>
 
-          {subTabLainnya === 'toko' ? (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
+            {[
+              {
+                key: 'autoAdmin' as const,
+                title: 'Sistem Auto-Dispatch & CS',
+                desc: 'Permanen: lamaran mitra valid & tiket komplain diproses otomatis 24 jam.',
+                cost: 120,
+                owned: state.perks.autoAdmin,
+              },
+              {
+                key: 'gpsProAll' as const,
+                title: 'Pelacak Satelit Pro Armada',
+                desc: 'Permanen: seluruh unit sewa terlindungi GPS anti-pencurian.',
+                cost: 80,
+                owned: state.perks.gpsProAll,
+              },
+              {
+                key: 'cashInject' as const,
+                title: 'Suntikan Pendanaan Seed Rp12 jt',
+                desc: 'Tambahan modal langsung masuk ke kas operasional perusahaan.',
+                cost: 45,
+                owned: false,
+              },
+              {
+                key: 'rename' as const,
+                title: 'Rebranding Nama Aplikasi',
+                desc: 'Ganti nama perusahaan ride-hailing milikmu.',
+                cost: 30,
+                owned: false,
+              },
+            ].map((item) => (
+              <div
+                key={item.key}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5"
+              >
                 <div>
-                  <p className="text-[11px] text-zinc-500">Saldo Koin NalarPlay</p>
-                  <p className="text-base font-black text-zinc-900">{portalCoins} koin</p>
+                  <h3 className="text-xs font-extrabold text-white">{item.title}</h3>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">{item.desc}</p>
                 </div>
-                <ShoppingBag className="h-5 w-5 text-amber-500" />
-              </div>
-
-              {[
-                {
-                  key: 'autoAdmin' as const,
-                  title: 'Admin Otomatis',
-                  desc: 'Permanen: berkas mitra valid dan komplain pelanggan langsung beres otomatis tanpa menunggu.',
-                  cost: 120,
-                  owned: state.perks.autoAdmin,
-                  icon: Zap,
-                },
-                {
-                  key: 'gpsProAll' as const,
-                  title: 'GPS Anti-Maling Pro',
-                  desc: 'Permanen: seluruh unit rental terpasang GPS Pro pelacak real-time.',
-                  cost: 80,
-                  owned: state.perks.gpsProAll,
-                  icon: MapPin,
-                },
-                {
-                  key: 'cashInject' as const,
-                  title: 'Suntikan Modal Rp15 jt',
-                  desc: 'Uang tunai langsung masuk ke kas perusahaan untuk ekspansi armada.',
-                  cost: 40,
-                  owned: false,
-                  icon: TrendingUp,
-                },
-                {
-                  key: 'rename' as const,
-                  title: 'Ganti Nama Usaha',
-                  desc: 'Ubah nama PT perusahaan ride-hailing dan rental milikmu.',
-                  cost: 30,
-                  owned: false,
-                  icon: Building2,
-                },
-                {
-                  key: 'viral' as const,
-                  title: 'Iklan Viral 24 Jam',
-                  desc: 'Orderan masuk naik 2× lipat selama 1 hari penuh di dalam simulasi.',
-                  cost: 50,
-                  owned: false,
-                  icon: Users,
-                },
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <div
-                    key={item.key}
-                    className="flex items-center justify-between gap-3 rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80"
+                {item.owned ? (
+                  <span className="rounded-xl bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-300">
+                    Aktif
+                  </span>
+                ) : (
+                  <button
+                    onClick={() => handleSpendCoins(item.key, item.cost)}
+                    disabled={busy}
+                    className="flex shrink-0 items-center gap-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-extrabold text-zinc-950"
                   >
-                    <div className="flex items-start gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-600">
-                        <Icon className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <h3 className="text-xs font-extrabold text-zinc-900">{item.title}</h3>
-                        <p className="mt-0.5 text-[11px] leading-snug text-zinc-500">{item.desc}</p>
-                      </div>
-                    </div>
+                    <Coins className="h-3.5 w-3.5" />
+                    <span>{item.cost}</span>
+                  </button>
+                )}
+              </div>
+            ))}
+          </section>
 
-                    {item.owned ? (
-                      <span className="shrink-0 rounded-xl bg-emerald-100 px-3 py-1.5 text-xs font-extrabold text-emerald-700">
-                        Dimiliki
-                      </span>
-                    ) : (
-                      <button
-                        onClick={() => handleBuyCoinPerk(item.key, item.cost)}
-                        disabled={busy}
-                        className="flex shrink-0 items-center gap-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-extrabold text-zinc-950 hover:bg-amber-300 disabled:opacity-50"
-                      >
-                        <Coins className="h-3.5 w-3.5" />
-                        <span>{item.cost}</span>
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
-                <div>
-                  <h3 className="text-xs font-extrabold text-zinc-900">Auto-Servis Armada</h3>
-                  <p className="text-[11px] text-zinc-500">Servis otomatis saat kondisi unit &lt; 45%</p>
-                </div>
-                <button
-                  onClick={() =>
-                    setState((prev) => ({
-                      ...prev,
-                      settings: { ...prev.settings, autoService: !prev.settings.autoService },
-                    }))
-                  }
-                  className={`h-6 w-11 rounded-full p-0.5 transition ${
-                    state.settings.autoService ? 'bg-emerald-500' : 'bg-zinc-300'
+          <section className="space-y-2.5 border-t border-[#164A52] pt-3">
+            <div className="flex items-center justify-between rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
+              <div>
+                <h3 className="text-xs font-extrabold text-white">Auto-Servis Armada</h3>
+                <p className="text-[11px] text-zinc-400">Servis otomatis saat kondisi &lt; 45%</p>
+              </div>
+              <button
+                onClick={() =>
+                  setState((prev) => ({
+                    ...prev,
+                    settings: { ...prev.settings, autoService: !prev.settings.autoService },
+                  }))
+                }
+                className={`h-6 w-11 rounded-full p-0.5 transition ${
+                  state.settings.autoService ? 'bg-[#64F7B8]' : 'bg-zinc-700'
+                }`}
+              >
+                <div
+                  className={`h-5 w-5 rounded-full bg-[#07191C] transition ${
+                    state.settings.autoService ? 'translate-x-5' : 'translate-x-0'
                   }`}
-                >
-                  <div
-                    className={`h-5 w-5 rounded-full bg-white transition ${
-                      state.settings.autoService ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
-                <div>
-                  <h3 className="text-xs font-extrabold text-zinc-900">Simpan ke Supabase</h3>
-                  <p className="text-[11px] text-zinc-500">
-                    {state.lastSavedAt ? `Tersimpan ${state.lastSavedAt}` : 'Auto-save aktif tiap 3 hari'}
-                  </p>
-                </div>
-                <button
-                  onClick={() => triggerCloudSave(state, false)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#141A23] px-3.5 py-2 text-xs font-extrabold text-white"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  <span>Simpan</span>
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-zinc-200/80">
-                <div>
-                  <h3 className="text-xs font-extrabold text-rose-600">Mulai Ulang dari Nol</h3>
-                  <p className="text-[11px] text-zinc-500">Reset kas, mitra, dan armada (koin portal aman)</p>
-                </div>
-                <button
-                  onClick={async () => {
-                    await triggerCloudSave(INITIAL_OJOL_STATE, false);
-                    showToast('Permainan diulang dari Hari 1.');
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl bg-rose-50 px-3 py-2 text-xs font-extrabold text-rose-600"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Reset</span>
-                </button>
-              </div>
+                />
+              </button>
             </div>
-          )}
+
+            <div className="flex items-center justify-between rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
+              <div>
+                <h3 className="text-xs font-extrabold text-white">Simpan ke Cloud</h3>
+                <p className="text-[11px] text-zinc-400">
+                  {state.lastSavedAt ? `Terakhir disimpan ${state.lastSavedAt}` : 'Auto-save aktif tiap 3 hari'}
+                </p>
+              </div>
+              <button
+                onClick={() => triggerCloudSave(state, false)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#64F7B8] px-3.5 py-2 text-xs font-extrabold text-[#07191C]"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>Simpan</span>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between rounded-2xl border border-rose-500/30 bg-rose-950/20 p-3.5">
+              <div>
+                <h3 className="text-xs font-extrabold text-rose-300">Mulai Ulang dari Hari 1</h3>
+                <p className="text-[11px] text-zinc-400">Reset progres game (koin portal tetap aman)</p>
+              </div>
+              <button
+                onClick={async () => {
+                  await triggerCloudSave(INITIAL_OJOL_STATE, false);
+                  showToast('Simulasi dimulai ulang dari Hari 1.');
+                }}
+                className="rounded-xl bg-rose-500/20 px-3 py-2 text-xs font-extrabold text-rose-300"
+              >
+                Reset
+              </button>
+            </div>
+          </section>
         </main>
       )}
 
       {/* MODAL BELI UNIT RENTAL */}
       {showBuyModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3">
-          <div className="w-full max-w-[460px] rounded-3xl bg-white p-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="text-sm font-black text-zinc-900">Dealer Armada Rental</h3>
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3">
+          <div className="w-full max-w-[460px] rounded-3xl border border-[#164A52] bg-[#0B2327] p-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#164A52] pb-3">
+              <h3 className="text-sm font-black text-white">Katalog Kendaraan Rental</h3>
               <button
                 onClick={() => setShowBuyModal(false)}
-                className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-bold text-zinc-600"
+                className="rounded-full bg-[#11373F] px-3 py-1 text-xs font-bold text-zinc-300"
               >
                 Tutup
               </button>
             </div>
             <div className="mt-3 space-y-2.5">
               {VEHICLE_CATALOG.map((v) => (
-                <div key={v.model} className="rounded-2xl border border-zinc-200 p-3">
+                <div key={v.model} className="rounded-2xl border border-[#164A52] bg-[#07191C] p-3">
                   <div className="flex items-center justify-between">
                     <div>
-                      <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-bold text-zinc-600">
+                      <span className="rounded bg-[#11373F] px-1.5 py-0.5 text-[10px] font-bold text-[#64F7B8]">
                         {v.category}
                       </span>
-                      <h4 className="mt-1 text-sm font-extrabold text-zinc-900">{v.model}</h4>
+                      <h4 className="mt-1 text-sm font-extrabold text-white">{v.model}</h4>
                     </div>
-                    <span className="text-xs font-extrabold text-emerald-600">
-                      Setoran {formatRp(v.dailyRate)}/hr
-                    </span>
+                    <span className="text-xs font-extrabold text-emerald-400">+{formatRp(v.dailyRate)}/hr</span>
                   </div>
                   <div className="mt-2.5 grid grid-cols-2 gap-2">
                     <button
                       onClick={() => handleBuyVehicle(v, false)}
-                      className="rounded-xl bg-amber-400 py-2 text-xs font-extrabold text-zinc-950"
+                      className="rounded-xl bg-[#64F7B8] py-2 text-xs font-extrabold text-[#07191C]"
                     >
                       Tunai {formatRp(v.cashPrice)}
                     </button>
                     <button
                       onClick={() => handleBuyVehicle(v, true)}
-                      className="rounded-xl bg-[#141A23] py-2 text-xs font-extrabold text-white"
+                      className="rounded-xl bg-[#11373F] py-2 text-xs font-extrabold text-white"
                     >
-                      DP 20% ({formatRp(v.cashPrice * 0.2)})
+                      DP 25% ({formatRp(v.cashPrice * 0.25)})
                     </button>
                   </div>
                 </div>
@@ -1503,22 +1457,22 @@ export default function JuraganOjolGame({
         </div>
       )}
 
-      {/* MODAL GANTI NAMA PERUSAHAAN */}
+      {/* MODAL REBRANDING */}
       {showRenameModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-[400px] rounded-3xl bg-white p-4 shadow-2xl">
-            <h3 className="text-sm font-black text-zinc-900">Ganti Nama Usaha (30 Koin)</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-[400px] rounded-3xl border border-[#164A52] bg-[#0B2327] p-4 shadow-2xl">
+            <h3 className="text-sm font-black text-white">Rebranding Nama Aplikasi (30 Koin)</h3>
             <input
               type="text"
               value={renameInput}
               onChange={(e) => setRenameInput(e.target.value)}
               placeholder={state.companyName}
-              className="mt-3 w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs text-zinc-900 focus:border-amber-400 focus:outline-none"
+              className="mt-3 w-full rounded-xl border border-[#164A52] bg-[#07191C] px-3 py-2 text-xs text-white focus:border-[#64F7B8] focus:outline-none"
             />
             <div className="mt-3 flex justify-end gap-2">
               <button
                 onClick={() => setShowRenameModal(false)}
-                className="rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-bold text-zinc-600"
+                className="rounded-xl bg-[#11373F] px-3.5 py-2 text-xs font-bold text-zinc-300"
               >
                 Batal
               </button>
@@ -1528,13 +1482,13 @@ export default function JuraganOjolGame({
                   if (!clean) return;
                   setBusy(true);
                   try {
-                    await onSpendPortalCoins(30, `Ganti Nama Usaha: ${clean}`, 'juragan-ojol');
+                    await onSpendPortalCoins(30, `Rebranding: ${clean}`, 'juragan-ojol');
                     setState((prev) => ({ ...prev, companyName: clean }));
                     setRenameInput('');
                     setShowRenameModal(false);
-                    showToast('Nama perusahaan berhasil diubah!');
+                    showToast('Nama perusahaan diperbarui!');
                   } catch (e) {
-                    showToast(e instanceof Error ? e.message : 'Gagal ganti nama');
+                    showToast(e instanceof Error ? e.message : 'Gagal');
                   } finally {
                     setBusy(false);
                   }
@@ -1550,19 +1504,19 @@ export default function JuraganOjolGame({
 
       {/* TOAST */}
       {toast && (
-        <div className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full bg-[#141A23] px-4 py-2 text-xs font-bold text-white shadow-lg">
+        <div className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full bg-[#0A353B] px-4 py-2 text-xs font-bold text-white shadow-lg ring-1 ring-[#64F7B8]/40">
           {toast}
         </div>
       )}
 
-      {/* BOTTOM NAVIGATION 5 TAB */}
-      <nav className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-[480px] -translate-x-1/2 items-center justify-around bg-[#141A23] px-1.5 py-2 text-zinc-400 shadow-2xl">
+      {/* NALARPLAY 5-TAB COMMAND NAV */}
+      <nav className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-[480px] -translate-x-1/2 items-center justify-around border-t border-[#164A52] bg-[#081F24]/95 px-1.5 py-2 backdrop-blur">
         {[
-          { key: 'operasional' as const, label: 'Operasional', icon: ClipboardList, badge: state.queue.length },
-          { key: 'mitra' as const, label: 'Mitra & Staf', icon: Users, badge: 0 },
-          { key: 'rental' as const, label: 'Rental', icon: Car, badge: 0 },
-          { key: 'kantor' as const, label: 'Kantor', icon: Briefcase, badge: 0 },
-          { key: 'lainnya' as const, label: 'Lainnya', icon: MoreHorizontal, badge: 0 },
+          { key: 'radar' as const, label: 'Radar', icon: Compass, badge: state.queue.length },
+          { key: 'pasar' as const, label: 'Pasar', icon: Megaphone, badge: 0 },
+          { key: 'armada' as const, label: 'Armada', icon: Car, badge: 0 },
+          { key: 'kantor' as const, label: 'Kantor', icon: Building2, badge: 0 },
+          { key: 'akun' as const, label: 'Akun', icon: Sliders, badge: 0 },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -1570,8 +1524,8 @@ export default function JuraganOjolGame({
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`relative flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1.5 text-[10px] font-bold transition ${
-                active ? 'bg-white/10 text-amber-400' : 'text-zinc-400 hover:text-zinc-200'
+              className={`relative flex flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[10px] font-bold transition ${
+                active ? 'bg-[#64F7B8]/15 text-[#64F7B8]' : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <Icon className="h-4 w-4" />

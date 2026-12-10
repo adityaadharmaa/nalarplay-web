@@ -4,11 +4,16 @@ import { useState } from 'react';
 import {
   CalendarCheck,
   Car,
+  CheckCircle2,
   Coins,
+  CreditCard,
   Gamepad2,
   Home,
+  LogOut,
   Play,
   Search,
+  ShieldCheck,
+  Sparkles,
   User,
   Wallet,
 } from 'lucide-react';
@@ -18,15 +23,24 @@ import type { GameItem } from '@/types/portal';
 
 type TabKey = 'beranda' | 'dompet' | 'profil';
 
+const TOPUP_PACKAGES = [
+  { id: 'pkg-50', coins: 50, bonus: 0, price: 'Rp10.000', tag: 'Paket Rintis' },
+  { id: 'pkg-150', coins: 150, bonus: 15, price: 'Rp25.000', tag: 'Populer' },
+  { id: 'pkg-400', coins: 400, bonus: 60, price: 'Rp50.000', tag: 'Juragan' },
+];
+
 export default function NalarPlayPortal() {
   const {
     profile,
     games,
     transactions,
+    userEmail,
+    isAnonymous,
     loading,
     authError,
+    signInWithGoogle,
+    signOutAccount,
     claimDailyCheckin,
-    addGameCoins,
     spendPortalCoins,
     updateUsername,
     loadGameSave,
@@ -54,7 +68,7 @@ export default function NalarPlayPortal() {
     try {
       const res = await claimDailyCheckin();
       if (res.success) {
-        showToast(`+${res.coins_added} koin! Streak hari ke-${res.streak}`);
+        showToast(`+${res.coins_added} koin absen! Streak hari ke-${res.streak}`);
       } else {
         showToast(res.message || 'Sudah check-in hari ini');
       }
@@ -102,7 +116,6 @@ export default function NalarPlayPortal() {
     );
   }
 
-  // Render Game 1: Juragan Ojol & Rental
   if (activeGame?.slug === 'juragan-ojol') {
     return (
       <JuraganOjolGame
@@ -110,7 +123,6 @@ export default function NalarPlayPortal() {
         initialSaveData={loadedSaveData}
         onExit={() => setActiveGame(null)}
         onSaveProgress={(data, score) => saveGameProgress('juragan-ojol', data, score)}
-        onAddPortalCoins={addGameCoins}
         onSpendPortalCoins={spendPortalCoins}
       />
     );
@@ -132,15 +144,19 @@ export default function NalarPlayPortal() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={handleCheckin}
-            disabled={busy}
-            title="Check-in Harian"
-            className="flex items-center gap-1 rounded-full bg-[#0B2529] px-2.5 py-1.5 text-xs font-semibold text-[#64F7B8] ring-1 ring-[#13464E] transition hover:bg-[#0A353B]"
-          >
-            <CalendarCheck className="h-3.5 w-3.5" />
-            <span>Absen</span>
-          </button>
+          {isAnonymous ? (
+            <button
+              onClick={() => setActiveTab('profil')}
+              className="rounded-full bg-[#64F7B8]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#64F7B8] ring-1 ring-[#64F7B8]/30"
+            >
+              Masuk Google
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-300">
+              <CheckCircle2 className="h-3 w-3" />
+              Google
+            </span>
+          )}
 
           <button
             onClick={() => setActiveTab('dompet')}
@@ -162,9 +178,9 @@ export default function NalarPlayPortal() {
       {activeTab === 'beranda' && (
         <main className="space-y-5 px-4 pt-5">
           <div>
-            <p className="text-xs font-semibold text-[#64F7B8]">Waktu luang? Saatnya main.</p>
+            <p className="text-xs font-semibold text-[#64F7B8]">Simulasi bisnis & strategi instan</p>
             <h1 className="mt-1 text-2xl font-extrabold leading-tight text-white">
-              Temukan simulasi seru versi kamu.
+              Bangun kerajaanmu langsung dari layar HP.
             </h1>
           </div>
 
@@ -174,7 +190,7 @@ export default function NalarPlayPortal() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Lagi pengin main apa?"
+              placeholder="Cari judul simulasi..."
               className="w-full rounded-full border border-[#13464E] bg-[#0B2529] py-2.5 pl-10 pr-4 text-sm text-white placeholder:text-zinc-500 focus:border-[#64F7B8] focus:outline-none"
             />
           </div>
@@ -197,7 +213,7 @@ export default function NalarPlayPortal() {
 
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-zinc-200">Katalog Game</h2>
+              <h2 className="text-sm font-bold text-zinc-200">Katalog NalarPlay</h2>
               <span className="text-xs text-zinc-400">{filteredGames.length} judul</span>
             </div>
 
@@ -234,7 +250,7 @@ export default function NalarPlayPortal() {
                               : 'bg-[#103338] text-zinc-400'
                           }`}
                         >
-                          {isReady ? 'Siap Main' : 'Coming Soon'}
+                          {isReady ? 'Rilis' : 'Segera Hadir'}
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs font-medium text-[#64F7B8]/80">{game.category}</p>
@@ -248,7 +264,7 @@ export default function NalarPlayPortal() {
                     <div className="mt-3.5 flex items-center justify-end border-t border-[#13464E]/80 pt-3">
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-[#64F7B8] px-3.5 py-1.5 text-xs font-extrabold text-[#0A353B] transition group-hover:brightness-105">
                         <Play className="h-3.5 w-3.5 fill-current" />
-                        <span>Mainkan Sekarang</span>
+                        <span>Buka Simulasi</span>
                       </span>
                     </div>
                   )}
@@ -259,28 +275,66 @@ export default function NalarPlayPortal() {
         </main>
       )}
 
-      {/* TAB 2: DOMPET */}
+      {/* TAB 2: DOMPET & TOP-UP KOIN */}
       {activeTab === 'dompet' && (
         <main className="space-y-5 px-4 pt-5">
           <div className="rounded-2xl border border-[#64F7B8]/30 bg-gradient-to-br from-[#0A353B] to-[#07191C] p-5">
-            <p className="text-xs font-medium text-zinc-300">Saldo Koin NalarPlay</p>
-            <div className="mt-2 flex items-baseline gap-2">
-              <Coins className="h-6 w-6 text-amber-300" />
-              <span className="text-3xl font-black text-white">{profile?.coins ?? 0}</span>
-              <span className="text-xs font-semibold text-amber-300">Koin</span>
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-zinc-300">Saldo Koin NalarPlay</p>
+                <div className="mt-1.5 flex items-baseline gap-2">
+                  <Coins className="h-6 w-6 text-amber-300" />
+                  <span className="text-3xl font-black text-white">{profile?.coins ?? 0}</span>
+                  <span className="text-xs font-semibold text-amber-300">Koin</span>
+                </div>
+              </div>
+              <button
+                onClick={handleCheckin}
+                disabled={busy}
+                className="flex items-center gap-1.5 rounded-xl bg-[#0B2529] px-3 py-2 text-xs font-bold text-[#64F7B8] ring-1 ring-[#64F7B8]/30"
+              >
+                <CalendarCheck className="h-4 w-4" />
+                <span>Absen Harian</span>
+              </button>
             </div>
-            <p className="mt-2 text-xs text-zinc-300">
-              Streak absen harian: <strong className="text-[#64F7B8]">{profile?.checkin_streak ?? 0} hari</strong>
+            <p className="mt-2.5 text-[11px] leading-relaxed text-zinc-300">
+              Koin digunakan untuk membuka fitur otomasi permanen dan percepatan modal di dalam game NalarPlay.
             </p>
-            <button
-              onClick={handleCheckin}
-              disabled={busy}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#64F7B8] py-2.5 text-xs font-extrabold text-[#0A353B] transition active:scale-[0.98] disabled:opacity-50"
-            >
-              <CalendarCheck className="h-4 w-4" />
-              <span>Klaim Koin Harian</span>
-            </button>
           </div>
+
+          {/* Paket Top-Up Koin */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-zinc-200">Isi Ulang Koin (Top-Up)</h2>
+              <span className="text-[11px] text-[#64F7B8]">QRIS / E-Wallet</span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {TOPUP_PACKAGES.map((pkg) => (
+                <button
+                  key={pkg.id}
+                  onClick={() =>
+                    showToast(`Paket ${pkg.coins} Koin (${pkg.price}) — Integrasi QRIS Payment Gateway segera aktif!`)
+                  }
+                  className="flex flex-col items-center rounded-2xl border border-[#13464E] bg-[#0B2529] p-3 text-center transition hover:border-[#64F7B8]"
+                >
+                  <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
+                    {pkg.tag}
+                  </span>
+                  <div className="mt-2 flex items-center gap-1 text-base font-black text-amber-300">
+                    <Coins className="h-4 w-4" />
+                    <span>{pkg.coins}</span>
+                  </div>
+                  {pkg.bonus > 0 && (
+                    <span className="text-[10px] font-bold text-emerald-400">+{pkg.bonus} Bonus</span>
+                  )}
+                  <span className="mt-2 w-full rounded-lg bg-[#64F7B8] py-1 text-[11px] font-extrabold text-[#0A353B]">
+                    {pkg.price}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
 
           <section className="space-y-2.5">
             <h2 className="text-sm font-bold text-zinc-200">Riwayat Mutasi Koin</h2>
@@ -319,13 +373,13 @@ export default function NalarPlayPortal() {
         </main>
       )}
 
-      {/* TAB 3: PROFIL */}
+      {/* TAB 3: PROFIL & LOGIN GOOGLE */}
       {activeTab === 'profil' && (
         <main className="space-y-5 px-4 pt-5">
           <div className="flex items-center justify-between rounded-2xl bg-white px-4 py-3 shadow-sm">
             <img src="/logo.png" alt="NalarPlay Logo" className="h-8 w-auto object-contain" />
             <span className="rounded-full bg-[#0A353B]/10 px-2.5 py-1 text-[10px] font-bold text-[#0A353B]">
-              Portal v1.0
+              NalarPlay ID
             </span>
           </div>
 
@@ -334,15 +388,57 @@ export default function NalarPlayPortal() {
               <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#64F7B8]/20 text-lg font-black text-[#64F7B8] ring-1 ring-[#64F7B8]/40">
                 {(profile?.username || 'B').charAt(0).toUpperCase()}
               </div>
-              <div>
-                <h2 className="text-base font-bold text-white">{profile?.username || 'Bos Muda'}</h2>
-                <span className="mt-1 inline-block rounded-full bg-[#103338] px-2.5 py-0.5 text-[11px] text-zinc-300">
-                  Akun Tamu (Tersimpan Otomatis)
-                </span>
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate text-base font-bold text-white">{profile?.username || 'Bos Muda'}</h2>
+                <p className="mt-0.5 truncate text-xs text-zinc-400">
+                  {isAnonymous ? 'Mode Tamu (Belum ditautkan)' : userEmail || 'Terhubung ke Google'}
+                </p>
               </div>
             </div>
 
-            <div className="mt-5 space-y-2 border-t border-[#13464E] pt-4">
+            {/* Tombol Login / Tautkan Google */}
+            <div className="mt-4 border-t border-[#13464E] pt-4">
+              {isAnonymous ? (
+                <div className="space-y-2.5">
+                  <p className="text-xs leading-relaxed text-zinc-300">
+                    Tautkan akun Google agar saldo <strong>{profile?.coins ?? 0} koin</strong> dan progres permainanmu aman tersimpan lintas perangkat.
+                  </p>
+                  <button
+                    onClick={async () => {
+                      try {
+                        await signInWithGoogle();
+                      } catch (e) {
+                        showToast(e instanceof Error ? e.message : 'Gagal login Google');
+                      }
+                    }}
+                    className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-white px-4 py-2.5 text-xs font-extrabold text-zinc-900 shadow transition active:scale-[0.98]"
+                  >
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                    <span>Lanjutkan dengan Google</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400">
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>Akun Google Terverifikasi</span>
+                  </span>
+                  <button
+                    onClick={async () => {
+                      await signOutAccount();
+                      showToast('Berhasil keluar dari akun Google.');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-300"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Keluar</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Ubah Nama Tampilan */}
+            <div className="mt-4 space-y-2 border-t border-[#13464E] pt-4">
               <label className="block text-xs font-medium text-zinc-300">Ubah Nama Tampilan</label>
               <div className="flex gap-2">
                 <input

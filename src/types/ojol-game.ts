@@ -1,21 +1,42 @@
-export type SimSpeed = 0 | 0.5 | 1 | 2 | 4 | 6 | 8;
+export type SimSpeed = 0 | 1 | 2 | 4;
 
-export type OjolTab = 'operasional' | 'mitra' | 'rental' | 'kantor' | 'lainnya';
+export type OjolTab = 'radar' | 'pasar' | 'armada' | 'kantor' | 'akun';
+
+export interface ActiveCampaign {
+  id: string;
+  name: string;
+  dailyCost: number;
+  userGainPerDay: number;
+  demandBoost: number;
+  daysLeft: number;
+}
+
+export interface WorldEvent {
+  id: string;
+  title: string;
+  severity: 'info' | 'warning' | 'danger' | 'bonus';
+  summary: string;
+  demandMult: number;
+  supplyMult: number;
+  tariffMult: number;
+  complaintChance: number;
+}
 
 export interface IncomingTask {
   id: string;
-  kind: 'mitra' | 'komplain';
+  kind: 'mitra' | 'komplain' | 'insiden';
   title: string;
   subtitle: string;
   detail: string;
   badge: string;
   isValidDoc?: boolean;
-  rewardCash: number;
-  timeLeft: number; // 0..100%
+  vehicleType?: 'Motor' | 'Mobil';
+  timeLeft: number; // 0..100
   options?: {
     label: string;
     cost: number;
     ratingDelta: number;
+    userDelta?: number;
     desc: string;
   }[];
 }
@@ -25,26 +46,24 @@ export interface FleetUnit {
   plate: string;
   model: string;
   category: 'Motor' | 'Mobil';
-  status: 'available' | 'rented' | 'maintenance' | 'stolen';
+  status: 'rented' | 'maintenance';
   dailyRate: number;
   monthlyInstallment: number;
   remainingInstallment: number;
   totalEarned: number;
-  tripsCount: number;
   odometer: number;
   condition: number; // 0..100
   hasGpsPro: boolean;
-  hasInsurance: boolean;
-  renterName?: string;
+  renterName: string;
 }
 
-export interface DailyMission {
+export interface DailyTarget {
   id: string;
   label: string;
   target: number;
   current: number;
   rewardCash: number;
-  rewardCoins: number;
+  rewardUsers: number;
   claimed: boolean;
 }
 
@@ -59,12 +78,17 @@ export interface OjolGameState {
   garageSlots: number;
   motorDrivers: number;
   carDrivers: number;
+  activeUsers: number;
   completedOrders: number;
+  missedOrders: number;
   dailyRevenue: number;
   dailyOrders: number;
+  dailyMissed: number;
   dailyVerified: number;
   commissionRate: number; // 10, 15, 20, 25
-  promoLevel: 'hemat' | 'normal' | 'bakar';
+  activeCampaigns: ActiveCampaign[];
+  currentEvent: WorldEvent;
+  serverLoad: number; // 0..100
   staff: {
     adminVerif: number; // 0..5
     csSupport: number; // 0..5
@@ -73,36 +97,112 @@ export interface OjolGameState {
   perks: {
     autoAdmin: boolean;
     gpsProAll: boolean;
-    viralBoostDays: number;
   };
   settings: {
-    autoRejectInvalid: boolean;
     autoService: boolean;
   };
   fleet: FleetUnit[];
   queue: IncomingTask[];
-  missions: DailyMission[];
+  targets: DailyTarget[];
   unlockedAchievements: string[];
   lastSavedAt: string | null;
 }
 
+export const WORLD_EVENTS: WorldEvent[] = [
+  {
+    id: 'normal',
+    title: 'Cuaca Cerah • Aktivitas Harian',
+    severity: 'info',
+    summary: 'Arus lalu lintas lancar. Permintaan order mengikuti jumlah pengguna aktif.',
+    demandMult: 1.0,
+    supplyMult: 1.0,
+    tariffMult: 1.0,
+    complaintChance: 0.18,
+  },
+  {
+    id: 'rain_storm',
+    title: 'Hujan Deras & Genangan',
+    severity: 'warning',
+    summary: 'Order melonjak +70%, namun 35% mitra motor berteduh & risiko komplain telat naik.',
+    demandMult: 1.7,
+    supplyMult: 0.65,
+    tariffMult: 1.25,
+    complaintChance: 0.42,
+  },
+  {
+    id: 'competitor_war',
+    title: 'Perang Promo Kompetitor',
+    severity: 'danger',
+    summary: 'Aplikasi raksasa tebar diskon! Order organik turun 40% jika tidak ada campaign aktif.',
+    demandMult: 0.6,
+    supplyMult: 1.0,
+    tariffMult: 0.9,
+    complaintChance: 0.22,
+  },
+  {
+    id: 'fuel_hike',
+    title: 'Kenaikan Harga BBM',
+    severity: 'warning',
+    summary: 'Biaya bensin naik. Jika potongan komisi > 15%, sebagian mitra memilih off-bid.',
+    demandMult: 0.95,
+    supplyMult: 0.75,
+    tariffMult: 1.15,
+    complaintChance: 0.28,
+  },
+  {
+    id: 'weekend_fest',
+    title: 'Festival Musik & Wisata Akhir Pekan',
+    severity: 'bonus',
+    summary: 'Keramaian di pusat kota dan pantai! Permintaan naik +85% dengan tarif ramai.',
+    demandMult: 1.85,
+    supplyMult: 1.05,
+    tariffMult: 1.3,
+    complaintChance: 0.35,
+  },
+  {
+    id: 'road_closure',
+    title: 'Penutupan Jalan & Macet Total',
+    severity: 'danger',
+    summary: 'Pengalihan arus lalu lintas memicu sengketa titik jemput dan waktu tempuh.',
+    demandMult: 1.1,
+    supplyMult: 0.8,
+    tariffMult: 1.05,
+    complaintChance: 0.48,
+  },
+  {
+    id: 'viral_story',
+    title: 'Aksi Jujur Mitra Viral di Medsos',
+    severity: 'bonus',
+    summary: 'Publik memuji layanan aplikasimu! Pengguna baru berdatangan secara organik.',
+    demandMult: 1.45,
+    supplyMult: 1.1,
+    tariffMult: 1.0,
+    complaintChance: 0.12,
+  },
+];
+
 export const INITIAL_OJOL_STATE: OjolGameState = {
-  companyName: 'PT Nalar Trans',
-  cash: 8500000,
-  totalRevenue: 8500000,
-  rating: 4.8,
+  companyName: 'NusaRide Bali',
+  cash: 5000000,
+  totalRevenue: 0,
+  rating: 4.6,
   day: 1,
   minuteOfDay: 480, // 08:00
   officeLevel: 1,
   garageSlots: 2,
-  motorDrivers: 6,
-  carDrivers: 2,
-  completedOrders: 14,
+  motorDrivers: 1,
+  carDrivers: 0,
+  activeUsers: 45,
+  completedOrders: 0,
+  missedOrders: 0,
   dailyRevenue: 0,
   dailyOrders: 0,
+  dailyMissed: 0,
   dailyVerified: 0,
   commissionRate: 15,
-  promoLevel: 'normal',
+  activeCampaigns: [],
+  currentEvent: WORLD_EVENTS[0],
+  serverLoad: 12,
   staff: {
     adminVerif: 0,
     csSupport: 0,
@@ -111,45 +211,29 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
   perks: {
     autoAdmin: false,
     gpsProAll: false,
-    viralBoostDays: 0,
   },
   settings: {
-    autoRejectInvalid: false,
     autoService: false,
   },
   fleet: [],
   queue: [
     {
-      id: 'init-1',
+      id: 'init-mitra-1',
       kind: 'mitra',
-      title: 'Budi Santoso',
-      subtitle: 'Daftar Mitra Motor • Hondo Beot',
-      detail: 'SIM C aktif s.d. 2029, STNK & plat nomor sesuai foto.',
-      badge: 'Berkas Lengkap',
+      title: 'I Wayan Putra',
+      subtitle: 'Calon Mitra Motor • Hondo Vario',
+      detail: 'SIM C aktif s.d. 2029, STNK hidup, foto profil sesuai KTP.',
+      badge: 'Dokumen Lengkap',
       isValidDoc: true,
-      rewardCash: 150000,
-      timeLeft: 95,
-    },
-    {
-      id: 'init-2',
-      kind: 'komplain',
-      title: 'Siska Amanda (Pelanggan)',
-      subtitle: 'Komplain Order • Titik Jemput',
-      detail: 'Driver menunggu di pintu selatan mal padahal titik di lobi utara.',
-      badge: 'Butuh Mediasi',
-      rewardCash: 80000,
-      timeLeft: 88,
-      options: [
-        { label: 'Voucher Rp20 rb', cost: 20000, ratingDelta: 0.05, desc: 'Pelanggan senang, rating naik' },
-        { label: 'Tegur Driver', cost: 0, ratingDelta: -0.05, desc: 'Hemat kas, rating sedikit turun' },
-      ],
+      vehicleType: 'Motor',
+      timeLeft: 100,
     },
   ],
-  missions: [
-    { id: 'm1', label: 'Selesaikan 15 orderan hari ini', target: 15, current: 0, rewardCash: 450000, rewardCoins: 5, claimed: false },
-    { id: 'm2', label: 'Verifikasi 2 mitra baru', target: 2, current: 0, rewardCash: 350000, rewardCoins: 5, claimed: false },
-    { id: 'm3', label: 'Raih omzet harian Rp1,2 jt', target: 1200000, current: 0, rewardCash: 600000, rewardCoins: 10, claimed: false },
+  targets: [
+    { id: 't1', label: 'Selesaikan 5 order pertama', target: 5, current: 0, rewardCash: 250000, rewardUsers: 25, claimed: false },
+    { id: 't2', label: 'Verifikasi 2 mitra perintis', target: 2, current: 0, rewardCash: 300000, rewardUsers: 30, claimed: false },
+    { id: 't3', label: 'Capai 100 pengguna aktif', target: 100, current: 45, rewardCash: 500000, rewardUsers: 40, claimed: false },
   ],
-  unlockedAchievements: ['first_office'],
+  unlockedAchievements: ['seed_founder'],
   lastSavedAt: null,
 };

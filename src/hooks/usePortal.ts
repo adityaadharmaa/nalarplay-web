@@ -8,6 +8,8 @@ export function usePortal() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [games, setGames] = useState<GameItem[]>([]);
   const [transactions, setTransactions] = useState<CoinTransaction[]>([]);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [isAnonymous, setIsAnonymous] = useState<boolean>(true);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -20,7 +22,7 @@ export function usePortal() {
         .select('*')
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
-        .limit(20),
+        .limit(25),
     ]);
 
     const firstError = profileRes.error || gamesRes.error || txRes.error;
@@ -50,6 +52,8 @@ export function usePortal() {
         }
 
         if (user && active) {
+          setUserEmail(user.email ?? null);
+          setIsAnonymous(Boolean(user.is_anonymous));
           await fetchPortalData(user.id);
         }
       } catch (err) {
@@ -62,27 +66,56 @@ export function usePortal() {
     }
 
     init();
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const u = session?.user;
+      if (u && active) {
+        setUserEmail(u.email ?? null);
+        setIsAnonymous(Boolean(u.is_anonymous));
+        fetchPortalData(u.id);
+      }
+    });
+
     return () => {
       active = false;
+      authListener.subscription.unsubscribe();
     };
   }, [fetchPortalData]);
+
+  const signInWithGoogle = async () => {
+    const redirectUrl = typeof window !== 'undefined' ? window.location.origin : undefined;
+
+    if (isAnonymous) {
+      const { error: linkError } = await supabase.auth.linkIdentity({
+        provider: 'google',
+        options: { redirectTo: redirectUrl },
+      });
+      if (!linkError) return;
+    }
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: redirectUrl },
+    });
+    if (error) throw new Error(error.message);
+  };
+
+  const signOutAccount = async () => {
+    await supabase.auth.signOut();
+    const { data, error } = await supabase.auth.signInAnonymously();
+    if (error) throw new Error(error.message);
+    if (data.user) {
+      setUserEmail(null);
+      setIsAnonymous(true);
+      await fetchPortalData(data.user.id);
+    }
+  };
 
   const claimDailyCheckin = async () => {
     const { data, error } = await supabase.rpc('claim_daily_checkin');
     if (error) throw new Error(error.message);
     if (profile) await fetchPortalData(profile.id);
     return data as { success: boolean; message?: string; coins_added?: number; streak?: number };
-  };
-
-  const addGameCoins = async (amount: number, reason: string, gameSlug: string) => {
-    const { data, error } = await supabase.rpc('add_game_coins', {
-      p_amount: amount,
-      p_reason: reason,
-      p_game_slug: gameSlug,
-    });
-    if (error) throw new Error(error.message);
-    if (profile) await fetchPortalData(profile.id);
-    return data as number;
   };
 
   const spendPortalCoins = async (amount: number, reason: string, gameSlug?: string) => {
@@ -140,10 +173,13 @@ export function usePortal() {
     profile,
     games,
     transactions,
+    userEmail,
+    isAnonymous,
     loading,
     authError,
+    signInWithGoogle,
+    signOutAccount,
     claimDailyCheckin,
-    addGameCoins,
     spendPortalCoins,
     updateUsername,
     loadGameSave,
