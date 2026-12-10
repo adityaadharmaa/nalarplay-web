@@ -23,6 +23,13 @@ export function usePortal() {
         .limit(20),
     ]);
 
+    const firstError = profileRes.error || gamesRes.error || txRes.error;
+    if (firstError) {
+      setAuthError(firstError.message);
+    } else {
+      setAuthError(null);
+    }
+
     if (profileRes.data) setProfile(profileRes.data as Profile);
     if (gamesRes.data) setGames(gamesRes.data as GameItem[]);
     if (txRes.data) setTransactions(txRes.data as CoinTransaction[]);
@@ -78,6 +85,17 @@ export function usePortal() {
     return data as number;
   };
 
+  const spendPortalCoins = async (amount: number, reason: string, gameSlug?: string) => {
+    const { data, error } = await supabase.rpc('spend_portal_coins', {
+      p_amount: amount,
+      p_reason: reason,
+      p_game_slug: gameSlug ?? null,
+    });
+    if (error) throw new Error(error.message);
+    if (profile) await fetchPortalData(profile.id);
+    return data as number;
+  };
+
   const updateUsername = async (username: string) => {
     if (!profile) return;
     const clean = username.trim();
@@ -126,6 +144,7 @@ export function usePortal() {
     authError,
     claimDailyCheckin,
     addGameCoins,
+    spendPortalCoins,
     updateUsername,
     loadGameSave,
     saveGameProgress,

@@ -2,19 +2,17 @@
 
 import { useState } from 'react';
 import {
-  ArrowLeft,
   CalendarCheck,
   Car,
   Coins,
   Gamepad2,
   Home,
   Play,
-  Save,
   Search,
-  Sparkles,
   User,
   Wallet,
 } from 'lucide-react';
+import JuraganOjolGame from '@/components/games/JuraganOjolGame';
 import { usePortal } from '@/hooks/usePortal';
 import type { GameItem } from '@/types/portal';
 
@@ -29,6 +27,7 @@ export default function NalarPlayPortal() {
     authError,
     claimDailyCheckin,
     addGameCoins,
+    spendPortalCoins,
     updateUsername,
     loadGameSave,
     saveGameProgress,
@@ -40,12 +39,8 @@ export default function NalarPlayPortal() {
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // State Sandbox Game Aktif (Untuk verifikasi SDK sebelum UI 5-Tab Game 1 dipasang)
   const [activeGame, setActiveGame] = useState<GameItem | null>(null);
-  const [sandboxDay, setSandboxDay] = useState(1);
-  const [sandboxCash, setSandboxCash] = useState(5000000);
-
-  // State Edit Profil
+  const [loadedSaveData, setLoadedSaveData] = useState<Record<string, unknown> | null>(null);
   const [nameInput, setNameInput] = useState('');
 
   const showToast = (msg: string) => {
@@ -78,32 +73,8 @@ export default function NalarPlayPortal() {
     setBusy(true);
     try {
       const existing = await loadGameSave(game.slug);
-      if (existing && typeof existing.save_data?.day === 'number') {
-        setSandboxDay(existing.save_data.day as number);
-        setSandboxCash((existing.save_data.cash as number) ?? 5000000);
-      } else {
-        setSandboxDay(1);
-        setSandboxCash(5000000);
-      }
+      setLoadedSaveData(existing?.save_data ?? null);
       setActiveGame(game);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleTestSaveAndReward = async () => {
-    if (!activeGame || busy) return;
-    setBusy(true);
-    try {
-      const nextDay = sandboxDay + 1;
-      const nextCash = sandboxCash + 1250000;
-      await saveGameProgress(activeGame.slug, { day: nextDay, cash: nextCash }, nextCash);
-      await addGameCoins(10, `Selesai Uji Simulasi Hari ke-${nextDay}`, activeGame.slug);
-      setSandboxDay(nextDay);
-      setSandboxCash(nextCash);
-      showToast('Progres tersimpan ke Supabase & +10 koin portal!');
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Gagal menyimpan');
     } finally {
       setBusy(false);
     }
@@ -131,68 +102,17 @@ export default function NalarPlayPortal() {
     );
   }
 
-  // Tampilan Layar Game Aktif (Sandbox Shell)
-  if (activeGame) {
+  // Render Game 1: Juragan Ojol & Rental
+  if (activeGame?.slug === 'juragan-ojol') {
     return (
-      <div className="flex min-h-dvh flex-col bg-[#07191C]">
-        <header className="flex items-center justify-between border-b border-[#13464E] bg-[#0A353B] px-4 py-3">
-          <button
-            onClick={() => setActiveGame(null)}
-            className="flex items-center gap-2 text-sm font-semibold text-white hover:text-[#64F7B8]"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>{activeGame.title}</span>
-          </button>
-          <div className="flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-bold text-amber-300 ring-1 ring-amber-400/30">
-            <Coins className="h-3.5 w-3.5" />
-            <span>{profile?.coins ?? 0}</span>
-          </div>
-        </header>
-
-        <main className="flex flex-1 flex-col justify-between p-5">
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-[#64F7B8]/30 bg-[#0A353B]/60 p-4">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#64F7B8]">
-                <Sparkles className="h-4 w-4" />
-                <span>PORTAL GAME SDK TERHUBUNG</span>
-              </div>
-              <h2 className="mt-1 text-lg font-bold text-white">{activeGame.title}</h2>
-              <p className="mt-1 text-xs leading-relaxed text-zinc-300">
-                Kerangka portal dan database sudah aktif. Tombol di bawah menguji penyimpanan state JSONB ke tabel{' '}
-                <code className="text-[#64F7B8]">game_saves</code> sekaligus pengiriman koin ke dompet portal.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-xl border border-[#13464E] bg-[#0B2529] p-3.5">
-                <p className="text-xs text-zinc-400">Hari Simulasi</p>
-                <p className="mt-1 text-xl font-bold text-white">Hari {sandboxDay}</p>
-              </div>
-              <div className="rounded-xl border border-[#13464E] bg-[#0B2529] p-3.5">
-                <p className="text-xs text-zinc-400">Kas Perusahaan</p>
-                <p className="mt-1 text-xl font-bold text-[#64F7B8]">
-                  Rp{(sandboxCash / 1_000_000).toFixed(2)} jt
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <button
-            onClick={handleTestSaveAndReward}
-            disabled={busy}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#64F7B8] px-4 py-3.5 text-sm font-extrabold text-[#0A353B] transition active:scale-[0.98] disabled:opacity-50"
-          >
-            <Save className="h-4 w-4" />
-            <span>{busy ? 'Menyimpan...' : 'Uji Simpan Progres & Klaim +10 Koin'}</span>
-          </button>
-        </main>
-
-        {toast && (
-          <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-[#0A353B] px-4 py-2 text-xs font-semibold text-white shadow-lg ring-1 ring-[#64F7B8]/40">
-            {toast}
-          </div>
-        )}
-      </div>
+      <JuraganOjolGame
+        portalCoins={profile?.coins ?? 0}
+        initialSaveData={loadedSaveData}
+        onExit={() => setActiveGame(null)}
+        onSaveProgress={(data, score) => saveGameProgress('juragan-ojol', data, score)}
+        onAddPortalCoins={addGameCoins}
+        onSpendPortalCoins={spendPortalCoins}
+      />
     );
   }
 
@@ -234,7 +154,7 @@ export default function NalarPlayPortal() {
 
       {authError && (
         <div className="mx-4 mt-3 rounded-xl border border-red-500/30 bg-red-950/40 p-3 text-xs text-red-300">
-          Koneksi Supabase: {authError}. Pastikan Anonymous Sign-In aktif & env var Vercel terisi.
+          Koneksi Supabase: {authError}
         </div>
       )}
 
@@ -248,7 +168,6 @@ export default function NalarPlayPortal() {
             </h1>
           </div>
 
-          {/* Search Input */}
           <div className="relative">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
             <input
@@ -260,7 +179,6 @@ export default function NalarPlayPortal() {
             />
           </div>
 
-          {/* Category Pills */}
           <div className="flex gap-2 overflow-x-auto pb-1">
             {categories.map((cat) => (
               <button
@@ -277,7 +195,6 @@ export default function NalarPlayPortal() {
             ))}
           </div>
 
-          {/* Game List */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-zinc-200">Katalog Game</h2>
@@ -405,7 +322,6 @@ export default function NalarPlayPortal() {
       {/* TAB 3: PROFIL */}
       {activeTab === 'profil' && (
         <main className="space-y-5 px-4 pt-5">
-          {/* Brand Card dengan Logo Horizontal pada Permukaan Terang */}
           <div className="flex items-center justify-between rounded-2xl bg-white px-4 py-3 shadow-sm">
             <img src="/logo.png" alt="NalarPlay Logo" className="h-8 w-auto object-contain" />
             <span className="rounded-full bg-[#0A353B]/10 px-2.5 py-1 text-[10px] font-bold text-[#0A353B]">
@@ -456,14 +372,14 @@ export default function NalarPlayPortal() {
         </main>
       )}
 
-      {/* Toast Notification */}
+      {/* Toast */}
       {toast && (
         <div className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full bg-[#0A353B] px-4 py-2 text-xs font-semibold text-white shadow-lg ring-1 ring-[#64F7B8]/40">
           {toast}
         </div>
       )}
 
-      {/* Bottom Navigation Bar */}
+      {/* Bottom Navigation */}
       <nav className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-[480px] -translate-x-1/2 items-center justify-around border-t border-[#13464E] bg-[#07191C]/95 px-2 py-2 backdrop-blur">
         <button
           onClick={() => setActiveTab('beranda')}
