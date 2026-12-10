@@ -2,6 +2,8 @@ export type SimSpeed = 0 | 1 | 2 | 4;
 
 export type OjolTab = 'radar' | 'pasar' | 'armada' | 'kantor' | 'akun';
 
+export type CityId = 'bali' | 'jakarta' | 'bandung' | 'surabaya';
+
 export interface ActiveCampaign {
   id: string;
   name: string;
@@ -31,7 +33,7 @@ export interface IncomingTask {
   badge: string;
   isValidDoc?: boolean;
   vehicleType?: 'Motor' | 'Mobil';
-  timeLeft: number; // 0..100
+  timeLeft: number;
   options?: {
     label: string;
     cost: number;
@@ -52,7 +54,7 @@ export interface FleetUnit {
   remainingInstallment: number;
   totalEarned: number;
   odometer: number;
-  condition: number; // 0..100
+  condition: number;
   hasGpsPro: boolean;
   renterName: string;
 }
@@ -68,13 +70,16 @@ export interface DailyTarget {
 }
 
 export interface OjolGameState {
+  isSetupComplete: boolean;
+  ptName: string;
   companyName: string;
+  cityId: CityId;
   cash: number;
   totalRevenue: number;
   rating: number;
   day: number;
-  minuteOfDay: number; // 0..1439 (480 = 08:00)
-  officeLevel: number; // 1..4
+  minuteOfDay: number;
+  officeLevel: number;
   garageSlots: number;
   motorDrivers: number;
   carDrivers: number;
@@ -85,14 +90,14 @@ export interface OjolGameState {
   dailyOrders: number;
   dailyMissed: number;
   dailyVerified: number;
-  commissionRate: number; // 10, 15, 20, 25
+  commissionRate: number;
   activeCampaigns: ActiveCampaign[];
   currentEvent: WorldEvent;
-  serverLoad: number; // 0..100
+  serverLoad: number;
   staff: {
-    adminVerif: number; // 0..5
-    csSupport: number; // 0..5
-    itServer: number; // 0..5
+    adminVerif: number;
+    csSupport: number;
+    itServer: number;
   };
   perks: {
     autoAdmin: boolean;
@@ -100,6 +105,7 @@ export interface OjolGameState {
   };
   settings: {
     autoService: boolean;
+    soundEnabled: boolean;
   };
   fleet: FleetUnit[];
   queue: IncomingTask[];
@@ -117,7 +123,7 @@ export const WORLD_EVENTS: WorldEvent[] = [
     demandMult: 1.0,
     supplyMult: 1.0,
     tariffMult: 1.0,
-    complaintChance: 0.18,
+    complaintChance: 0.16,
   },
   {
     id: 'rain_storm',
@@ -127,7 +133,7 @@ export const WORLD_EVENTS: WorldEvent[] = [
     demandMult: 1.7,
     supplyMult: 0.65,
     tariffMult: 1.25,
-    complaintChance: 0.42,
+    complaintChance: 0.38,
   },
   {
     id: 'competitor_war',
@@ -137,7 +143,7 @@ export const WORLD_EVENTS: WorldEvent[] = [
     demandMult: 0.6,
     supplyMult: 1.0,
     tariffMult: 0.9,
-    complaintChance: 0.22,
+    complaintChance: 0.2,
   },
   {
     id: 'fuel_hike',
@@ -147,17 +153,17 @@ export const WORLD_EVENTS: WorldEvent[] = [
     demandMult: 0.95,
     supplyMult: 0.75,
     tariffMult: 1.15,
-    complaintChance: 0.28,
+    complaintChance: 0.25,
   },
   {
     id: 'weekend_fest',
-    title: 'Festival Musik & Wisata Akhir Pekan',
+    title: 'Festival & Keramaian Akhir Pekan',
     severity: 'bonus',
-    summary: 'Keramaian di pusat kota dan pantai! Permintaan naik +85% dengan tarif ramai.',
+    summary: 'Keramaian pusat kota! Permintaan naik +85% dengan tarif ramai.',
     demandMult: 1.85,
     supplyMult: 1.05,
     tariffMult: 1.3,
-    complaintChance: 0.35,
+    complaintChance: 0.3,
   },
   {
     id: 'road_closure',
@@ -167,7 +173,7 @@ export const WORLD_EVENTS: WorldEvent[] = [
     demandMult: 1.1,
     supplyMult: 0.8,
     tariffMult: 1.05,
-    complaintChance: 0.48,
+    complaintChance: 0.42,
   },
   {
     id: 'viral_story',
@@ -182,7 +188,10 @@ export const WORLD_EVENTS: WorldEvent[] = [
 ];
 
 export const INITIAL_OJOL_STATE: OjolGameState = {
-  companyName: 'NusaRide Bali',
+  isSetupComplete: false,
+  ptName: '',
+  companyName: '',
+  cityId: 'bali',
   cash: 5000000,
   totalRevenue: 0,
   rating: 4.6,
@@ -214,6 +223,7 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
   },
   settings: {
     autoService: false,
+    soundEnabled: true,
   },
   fleet: [],
   queue: [

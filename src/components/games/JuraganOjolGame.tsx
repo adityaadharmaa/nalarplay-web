@@ -3,7 +3,6 @@
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   Award,
   Bike,
@@ -13,33 +12,25 @@ import {
   Clock,
   Coins,
   Compass,
-  Cpu,
-  FileCheck,
-  Flame,
-  Headphones,
+  MapPin,
   Megaphone,
-  Pause,
-  Play,
   Plus,
-  RefreshCw,
+  Rocket,
   Save,
-  ShieldAlert,
-  ShieldCheck,
   Sliders,
-  Sparkles,
   Star,
-  TrendingUp,
   UserCheck,
-  UserPlus,
   Users,
-  Wrench,
+  Volume2,
+  VolumeX,
   XCircle,
-  Zap,
 } from 'lucide-react';
+import { sfx } from '@/lib/soundEffects';
 import {
   INITIAL_OJOL_STATE,
   WORLD_EVENTS,
   type ActiveCampaign,
+  type CityId,
   type FleetUnit,
   type IncomingTask,
   type OjolGameState,
@@ -51,7 +42,7 @@ const LiveCityMap = dynamic(() => import('./LiveCityMap'), {
   ssr: false,
   loading: () => (
     <div className="flex h-44 items-center justify-center rounded-2xl border border-[#164A52] bg-[#0B2327] text-xs text-zinc-400">
-      Memuat peta satelit OpenStreetMap...
+      Menghubungkan satelit peta kota...
     </div>
   ),
 });
@@ -64,11 +55,18 @@ interface Props {
   onSpendPortalCoins: (amount: number, reason: string, gameSlug?: string) => Promise<number>;
 }
 
+const CITY_OPTIONS: { id: CityId; label: string; region: string; platePrefix: string }[] = [
+  { id: 'bali', label: 'Jimbaran & Kuta Selatan', region: 'Bali', platePrefix: 'DK' },
+  { id: 'jakarta', label: 'Kuningan & Sudirman', region: 'DKI Jakarta', platePrefix: 'B' },
+  { id: 'bandung', label: 'Dago & Pusat Kota', region: 'Bandung', platePrefix: 'D' },
+  { id: 'surabaya', label: 'Tunjungan & Pusat Kota', region: 'Surabaya', platePrefix: 'L' },
+];
+
 const OFFICE_TIERS = [
-  { level: 1, name: 'Posko Rintis', zone: 'Jimbaran & Kuta Selatan', maxDrivers: 8, upgradeCost: 0 },
-  { level: 2, name: 'Kantor Cabang Kuta', zone: 'Kuta, Bandara & Nusa Dua', maxDrivers: 20, upgradeCost: 18000000 },
-  { level: 3, name: 'Hub Denpasar Raya', zone: 'Denpasar, Sanur & Canggu', maxDrivers: 45, upgradeCost: 55000000 },
-  { level: 4, name: 'NusaRide Tower HQ', zone: 'Seluruh Bali & Jawa Timur', maxDrivers: 100, upgradeCost: 150000000 },
+  { level: 1, name: 'Posko Rintis', zoneSuffix: 'Kecamatan Awal', maxDrivers: 8, upgradeCost: 0 },
+  { level: 2, name: 'Kantor Cabang Kota', zoneSuffix: 'Area Kota & Bandara', maxDrivers: 20, upgradeCost: 18000000 },
+  { level: 3, name: 'Hub Metropolitan', zoneSuffix: 'Wilayah Raya', maxDrivers: 45, upgradeCost: 55000000 },
+  { level: 4, name: 'Menara HQ Nusantara', zoneSuffix: 'Ekspansi Nasional', maxDrivers: 100, upgradeCost: 150000000 },
 ];
 
 const CAMPAIGN_CATALOG = [
@@ -125,7 +123,7 @@ const ACHIEVEMENTS = [
   { id: 'orders_300', label: '300 Trip Sukses' },
   { id: 'drivers_8', label: 'Posko Penuh 8/8' },
   { id: 'first_rental', label: 'Unit Rental 1' },
-  { id: 'office_2', label: 'Cabang Kuta' },
+  { id: 'office_2', label: 'Kantor Cabang' },
   { id: 'rating_49', label: 'Layanan ★ 4,9' },
 ];
 
@@ -145,9 +143,12 @@ function hydrateState(raw?: Record<string, unknown> | null): OjolGameState {
   if (!raw || typeof raw !== 'object' || !('activeUsers' in raw)) {
     return INITIAL_OJOL_STATE;
   }
+  const hasCompany = Boolean(raw.companyName && String(raw.companyName).trim().length > 0);
   return {
     ...INITIAL_OJOL_STATE,
     ...(raw as Partial<OjolGameState>),
+    isSetupComplete: typeof raw.isSetupComplete === 'boolean' ? raw.isSetupComplete : hasCompany,
+    ptName: typeof raw.ptName === 'string' && raw.ptName ? raw.ptName : `PT ${raw.companyName || 'Nalar Trans'}`,
     staff: { ...INITIAL_OJOL_STATE.staff, ...((raw.staff as OjolGameState['staff']) || {}) },
     perks: { ...INITIAL_OJOL_STATE.perks, ...((raw.perks as OjolGameState['perks']) || {}) },
     settings: { ...INITIAL_OJOL_STATE.settings, ...((raw.settings as OjolGameState['settings']) || {}) },
@@ -163,7 +164,6 @@ function hydrateState(raw?: Record<string, unknown> | null): OjolGameState {
 }
 
 function buildScenarioTask(seed: number, allowMitra: boolean): IncomingTask {
-  // Jika lowongan mitra penuh, JANGAN pernah buat kartu pendaftaran mitra!
   if (allowMitra && seed % 2 === 0) {
     const isValid = seed % 3 !== 0;
     const isCar = seed % 4 === 0;
@@ -235,6 +235,16 @@ export default function JuraganOjolGame({
   onSpendPortalCoins,
 }: Props) {
   const [state, setState] = useState<OjolGameState>(() => hydrateState(initialSaveData));
+
+  // Animasi Loading saat game pertama kali dibuka
+  const [bootProgress, setBootProgress] = useState(0);
+  const [isBooting, setIsBooting] = useState(true);
+
+  // Form Pendirian PT / Perusahaan Baru
+  const [ptInput, setPtInput] = useState('PT Nalar Trans Nusantara');
+  const [appInput, setAppInput] = useState('NalarRide');
+  const [cityInput, setCityInput] = useState<CityId>('bali');
+
   const [speed, setSpeed] = useState<SimSpeed>(1);
   const [activeTab, setActiveTab] = useState<OjolTab>('radar');
   const [showBuyModal, setShowBuyModal] = useState(false);
@@ -246,6 +256,26 @@ export default function JuraganOjolGame({
   const tickRef = useRef(0);
   const latestRef = useRef(state);
   latestRef.current = state;
+
+  useEffect(() => {
+    sfx.enabled = state.settings.soundEnabled;
+  }, [state.settings.soundEnabled]);
+
+  // Animasi Booting Layar Game (~1.6 detik)
+  useEffect(() => {
+    const start = Date.now();
+    const duration = 1550;
+    const timer = setInterval(() => {
+      const elapsed = Date.now() - start;
+      const pct = Math.min(100, Math.round((elapsed / duration) * 100));
+      setBootProgress(pct);
+      if (pct >= 100) {
+        clearInterval(timer);
+        setTimeout(() => setIsBooting(false), 180);
+      }
+    }, 45);
+    return () => clearInterval(timer);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -269,17 +299,18 @@ export default function JuraganOjolGame({
     [onSaveProgress, showToast]
   );
 
-  // Simulation Engine (Realistis & Terukur)
+  // Simulation Engine — Ritme nyaman: 10 menit game setiap 1.2 detik pada kecepatan 1x (~2.8 menit/hari)
   useEffect(() => {
-    if (speed === 0) return;
+    if (isBooting || !state.isSetupComplete || speed === 0) return;
+
+    const intervalMs = Math.round(1200 / speed);
 
     const interval = setInterval(() => {
       tickRef.current += 1;
       const step = tickRef.current;
 
       setState((prev) => {
-        // 1 hari game = 48 tick (sekitar 48 detik pada kecepatan 1x)
-        const minsPerTick = 30;
+        const minsPerTick = 10; // 144 tick per hari (24 jam)
         let nextMinute = prev.minuteOfDay + minsPerTick;
         let nextDay = prev.day;
         let isNewDay = false;
@@ -292,56 +323,52 @@ export default function JuraganOjolGame({
 
         const totalDrivers = prev.motorDrivers + prev.carDrivers;
         const officeTier = OFFICE_TIERS[prev.officeLevel - 1] ?? OFFICE_TIERS[0];
-        const hasVacancy = totalDrivers < officeTier.maxDrivers;
 
-        // Hitung bonus campaign aktif
         const campaignDemandBoost = prev.activeCampaigns.reduce((s, c) => s + c.demandBoost, 0);
         const campaignUsersPerDay = prev.activeCampaigns.reduce((s, c) => s + c.userGainPerDay, 0);
 
-        // Permintaan order per hari realistis berdasarkan Active Users (sekitar 8% - 14% user aktif order per hari)
         const hour = Math.floor(nextMinute / 60);
         const isPeakHour = (hour >= 7 && hour <= 9) || (hour >= 16 && hour <= 19);
-        const peakMult = isPeakHour ? 1.45 : hour >= 0 && hour <= 5 ? 0.25 : 0.95;
+        const peakMult = isPeakHour ? 1.45 : hour >= 0 && hour <= 5 ? 0.2 : 0.95;
 
         const expectedDailyOrders =
           prev.activeUsers * 0.11 * prev.currentEvent.demandMult * (1 + campaignDemandBoost);
-        const demandThisTick = (expectedDailyOrders / 48) * peakMult;
+        const demandThisTick = (expectedDailyOrders / 144) * peakMult;
 
-        // Kapasitas driver melayani order per tick
         const strikePenalty = prev.currentEvent.id === 'fuel_hike' && prev.commissionRate > 15 ? 0.5 : 1.0;
         const commSupplyPenalty = prev.commissionRate > 20 ? 0.75 : 1.0;
         const effectiveDrivers = totalDrivers * prev.currentEvent.supplyMult * strikePenalty * commSupplyPenalty;
-        const driverCapacityThisTick = effectiveDrivers * 0.22;
+        const driverCapacityThisTick = effectiveDrivers * 0.08;
 
-        // Kapasitas server IT
-        const serverMaxPerTick = prev.staff.itServer * 1.8 + 1.2;
-        const loadPct = Math.min(100, Math.round((demandThisTick / Math.max(0.5, serverMaxPerTick)) * 100));
+        const serverMaxPerTick = prev.staff.itServer * 0.7 + 0.5;
+        const loadPct = Math.min(100, Math.round((demandThisTick / Math.max(0.2, serverMaxPerTick)) * 100));
         const serverCrash = loadPct >= 98;
 
-        // Akumulasi pecahan order agar di awal game tidak langsung banjir ribuan order
         const rawCompleted = serverCrash
           ? 0
           : Math.min(demandThisTick, driverCapacityThisTick, serverMaxPerTick);
 
-        // Probabilistik pembulatan agar 3-8 order/hari terasa alami
         const wholeOrders = Math.floor(rawCompleted) + (Math.random() < rawCompleted % 1 ? 1 : 0);
         const unfulfilled = Math.max(0, demandThisTick - driverCapacityThisTick);
-        const wholeMissed = unfulfilled > 0.35 && Math.random() < 0.35 ? 1 : 0;
+        const wholeMissed = unfulfilled > 0.15 && Math.random() < 0.22 ? 1 : 0;
+
+        if (wholeOrders > 0 && speed <= 2) {
+          sfx.playOrderPing();
+        }
 
         const avgFare = Math.round(18000 * prev.currentEvent.tariffMult);
         const commissionEarned = Math.round(wholeOrders * avgFare * (prev.commissionRate / 100));
 
-        // Pendapatan & keausan unit rental
         let rentalEarned = 0;
         const nextFleet = prev.fleet.map((u) => {
-          const earn = Math.round(u.dailyRate / 48);
+          const earn = Math.round(u.dailyRate / 144);
           rentalEarned += earn;
-          const nextCond = Math.max(15, Number((u.condition - 0.12).toFixed(2)));
+          const nextCond = Math.max(15, Number((u.condition - 0.04).toFixed(2)));
           const autoFixed = prev.settings.autoService && nextCond < 45 && prev.cash > 400000;
           return {
             ...u,
             totalEarned: u.totalEarned + earn,
-            odometer: u.odometer + 2,
+            odometer: u.odometer + 1,
             condition: autoFixed ? 100 : nextCond,
           };
         });
@@ -352,7 +379,6 @@ export default function JuraganOjolGame({
           return acc;
         }, 0);
 
-        // Pergantian Hari: Biaya operasional, pertumbuhan user dari campaign, & pergantian event
         let dailyExpenses = autoServiceCost;
         let nextUsers = prev.activeUsers;
         let nextCampaigns = prev.activeCampaigns;
@@ -362,7 +388,7 @@ export default function JuraganOjolGame({
 
         if (wholeMissed > 0) {
           nextRating = Math.max(1.0, Number((nextRating - 0.02).toFixed(2)));
-        } else if (wholeOrders > 0 && step % 6 === 0) {
+        } else if (wholeOrders > 0 && step % 10 === 0) {
           nextRating = Math.min(5.0, Number((nextRating + 0.01).toFixed(2)));
         }
 
@@ -376,7 +402,6 @@ export default function JuraganOjolGame({
 
           dailyExpenses += staffPayroll + campaignCost + installmentDue;
 
-          // Pertumbuhan pengguna aktif: organik sangat kecil (+1..3) kecuali ada Campaign atau Event Viral!
           const organicGrowth = prev.rating >= 4.5 ? 2 : 0;
           const viralBonus = prev.currentEvent.id === 'viral_story' ? 65 : 0;
           const churnPenalty = prev.dailyMissed > prev.dailyOrders ? -8 : 0;
@@ -386,13 +411,11 @@ export default function JuraganOjolGame({
             .map((c) => ({ ...c, daysLeft: c.daysLeft - 1 }))
             .filter((c) => c.daysLeft > 0);
 
-          // Rotasi event dunia tiap 2 hari
           if (nextDay % 2 === 1) {
             const candidates = WORLD_EVENTS.filter((e) => e.id !== prev.currentEvent.id);
             nextEvent = candidates[(nextDay + totalDrivers) % candidates.length];
           }
 
-          // Reset target harian baru (hadiah kas + pengguna aktif, BUKAN koin portal)
           const targetOrders = Math.max(5, Math.round(nextUsers * 0.09));
           nextTargets = [
             {
@@ -424,20 +447,13 @@ export default function JuraganOjolGame({
         const nextDailyMissed = isNewDay ? wholeMissed : prev.dailyMissed + wholeMissed;
         const nextDailyRev = isNewDay ? commissionEarned + rentalEarned : prev.dailyRevenue + commissionEarned + rentalEarned;
 
-        // Manajemen Antrean Tugas (Kunci ketat jika slot mitra sudah penuh!)
         let nextMotor = prev.motorDrivers;
         let nextCar = prev.carDrivers;
         let nextDailyVerif = isNewDay ? 0 : prev.dailyVerified;
 
         let nextQueue = prev.queue
-          .filter((item) => {
-            // Jika lowongan mitra penuh, hapus otomatis kartu lamaran mitra yang tersisa
-            if (item.kind === 'mitra' && nextMotor + nextCar >= officeTier.maxDrivers) {
-              return false;
-            }
-            return true;
-          })
-          .map((item) => ({ ...item, timeLeft: item.timeLeft - 4 }))
+          .filter((item) => !(item.kind === 'mitra' && nextMotor + nextCar >= officeTier.maxDrivers))
+          .map((item) => ({ ...item, timeLeft: item.timeLeft - 1.5 }))
           .filter((item) => {
             if (item.kind === 'mitra' && (prev.perks.autoAdmin || prev.staff.adminVerif > 0)) {
               if (item.isValidDoc && nextMotor + nextCar < officeTier.maxDrivers) {
@@ -460,24 +476,22 @@ export default function JuraganOjolGame({
             return true;
           });
 
-        // Munculkan tugas baru secara berkala
         const stillHasVacancy = nextMotor + nextCar < officeTier.maxDrivers;
-        if (nextQueue.length < 3 && step % 9 === 0) {
+        if (nextQueue.length < 3 && step % 22 === 0) {
           const shouldSpawnMitra = stillHasVacancy && Math.random() < 0.55;
           const shouldSpawnIncident = wholeOrders > 0 && Math.random() < prev.currentEvent.complaintChance;
           if (shouldSpawnMitra || shouldSpawnIncident) {
             nextQueue = [...nextQueue, buildScenarioTask(step + nextDay, shouldSpawnMitra)];
+            if (!shouldSpawnMitra) sfx.playAlert();
           }
         }
 
-        // Update progres target harian
         nextTargets = nextTargets.map((t) => {
           if (t.id.startsWith('t1')) return { ...t, current: Math.min(t.target, nextDailyOrders) };
           if (t.id.startsWith('t2') || t.id === 't3') return { ...t, current: Math.min(t.target, nextUsers) };
           return t;
         });
 
-        // Update Pencapaian
         const ach = new Set(prev.unlockedAchievements);
         if (nextUsers >= 200) ach.add('users_200');
         if (nextUsers >= 1000) ach.add('users_1000');
@@ -513,27 +527,171 @@ export default function JuraganOjolGame({
           unlockedAchievements: Array.from(ach),
         };
       });
-    }, 950);
+    }, intervalMs);
 
     return () => clearInterval(interval);
-  }, [speed]);
+  }, [isBooting, state.isSetupComplete, speed]);
 
-  // Auto-save ke Supabase tiap 3 hari game
   useEffect(() => {
-    if (state.day > 1 && state.day % 3 === 0 && state.minuteOfDay === 0) {
+    if (state.isSetupComplete && state.day > 1 && state.day % 3 === 0 && state.minuteOfDay === 0) {
       triggerCloudSave(latestRef.current, true);
     }
-  }, [state.day, state.minuteOfDay, triggerCloudSave]);
+  }, [state.isSetupComplete, state.day, state.minuteOfDay, triggerCloudSave]);
 
+  // 1. LAYAR ANIMASI LOADING SAAT GAME DIKLIK
+  if (isBooting) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-[#061417] p-6 text-center">
+        <div className="relative flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-[#64F7B8] to-[#1E8E7E] text-[#07191C] shadow-2xl shadow-[#64F7B8]/25">
+          <Car className="h-10 w-10 animate-bounce" />
+          <span className="absolute -top-1 -right-1 flex h-4 w-4">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#64F7B8] opacity-75" />
+            <span className="relative inline-flex h-4 w-4 rounded-full bg-[#64F7B8]" />
+          </span>
+        </div>
+
+        <h1 className="mt-5 text-xl font-black tracking-tight text-white">Juragan Ojol & Rental</h1>
+        <p className="mt-1 text-xs font-medium text-[#64F7B8]">
+          {bootProgress < 40
+            ? 'Menyiapkan peta satelit kota...'
+            : bootProgress < 80
+            ? 'Menghubungkan server dispatch...'
+            : 'Memuat data perusahaan...'}
+        </p>
+
+        <div className="mt-5 h-2 w-56 overflow-hidden rounded-full bg-[#0D2E35] ring-1 ring-[#164A52]">
+          <div
+            className="h-full rounded-full bg-[#64F7B8] transition-all duration-150"
+            style={{ width: `${bootProgress}%` }}
+          />
+        </div>
+        <span className="mt-2 text-[11px] font-bold text-zinc-400">{bootProgress}%</span>
+      </div>
+    );
+  }
+
+  // 2. LAYAR PENDIRIAN PT / PERUSAHAAN BARU
+  if (!state.isSetupComplete) {
+    return (
+      <div className="flex min-h-dvh flex-col justify-between bg-[#061417] p-5 text-zinc-100">
+        <div>
+          <button
+            onClick={() => {
+              sfx.playTap();
+              onExit();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2327] px-3 py-2 text-xs font-bold text-zinc-300 ring-1 ring-[#164A52]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Kembali ke Portal</span>
+          </button>
+
+          <div className="mt-6">
+            <span className="rounded-full bg-[#64F7B8]/15 px-3 py-1 text-[11px] font-extrabold text-[#64F7B8]">
+              Akta Pendirian Startup
+            </span>
+            <h1 className="mt-2.5 text-2xl font-black leading-tight text-white">
+              Dirikan Perusahaan Transportasimu
+            </h1>
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+              Modal awal <strong className="text-[#64F7B8]">Rp5.000.000</strong> siap digunakan untuk merintis aplikasi ojek online dan divisi rental kendaraan dari nol.
+            </p>
+          </div>
+
+          <div className="mt-6 space-y-4 rounded-3xl border border-[#164A52] bg-[#0B2327] p-4">
+            <div>
+              <label className="block text-xs font-bold text-zinc-300">Nama Badan Usaha (PT / CV)</label>
+              <input
+                type="text"
+                value={ptInput}
+                onChange={(e) => setPtInput(e.target.value)}
+                placeholder="Contoh: PT Nalar Trans Nusantara"
+                className="mt-1.5 w-full rounded-xl border border-[#164A52] bg-[#07191C] px-3.5 py-2.5 text-sm font-semibold text-white focus:border-[#64F7B8] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-zinc-300">Nama Aplikasi Layanan</label>
+              <input
+                type="text"
+                value={appInput}
+                onChange={(e) => setAppInput(e.target.value)}
+                placeholder="Contoh: NalarRide / GoNusa"
+                className="mt-1.5 w-full rounded-xl border border-[#164A52] bg-[#07191C] px-3.5 py-2.5 text-sm font-semibold text-white focus:border-[#64F7B8] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-zinc-300">Kota Kantor Pusat (Peta GPS Nyata)</label>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                {CITY_OPTIONS.map((c) => {
+                  const selected = cityInput === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        sfx.playTap();
+                        setCityInput(c.id);
+                      }}
+                      className={`rounded-xl border p-2.5 text-left transition ${
+                        selected
+                          ? 'border-[#64F7B8] bg-[#64F7B8]/15 text-white'
+                          : 'border-[#164A52] bg-[#07191C] text-zinc-400'
+                      }`}
+                    >
+                      <p className="text-xs font-extrabold">{c.region}</p>
+                      <p className="mt-0.5 truncate text-[10px] opacity-80">{c.label}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button
+          onClick={async () => {
+            const cleanPt = ptInput.trim() || 'PT Nalar Trans Nusantara';
+            const cleanApp = appInput.trim() || 'NalarRide';
+            sfx.playSuccess();
+            const nextState: OjolGameState = {
+              ...INITIAL_OJOL_STATE,
+              isSetupComplete: true,
+              ptName: cleanPt,
+              companyName: cleanApp,
+              cityId: cityInput,
+            };
+            setState(nextState);
+            await triggerCloudSave(nextState, true);
+          }}
+          className="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#64F7B8] py-3.5 text-sm font-black text-[#07191C] shadow-lg shadow-[#64F7B8]/20 transition active:scale-[0.98]"
+        >
+          <Rocket className="h-4 w-4" />
+          <span>Resmikan PT & Mulai Operasi</span>
+        </button>
+      </div>
+    );
+  }
+
+  const cityMeta = CITY_OPTIONS.find((c) => c.id === state.cityId) ?? CITY_OPTIONS[0];
   const officeTier = OFFICE_TIERS[state.officeLevel - 1] ?? OFFICE_TIERS[0];
   const nextOfficeTier = OFFICE_TIERS[state.officeLevel];
   const totalDrivers = state.motorDrivers + state.carDrivers;
   const isVacancyFull = totalDrivers >= officeTier.maxDrivers;
+  const currentZoneName = state.officeLevel === 1 ? cityMeta.label : `${cityMeta.region} • ${officeTier.zoneSuffix}`;
 
   const handleMitraDecision = (task: IncomingTask, approve: boolean) => {
     if (approve && isVacancyFull) {
+      sfx.playError();
       showToast('Lowongan penuh! Upgrade kantor untuk menambah kuota mitra.');
       return;
+    }
+
+    if (approve && !task.isValidDoc) {
+      sfx.playError();
+    } else {
+      sfx.playSuccess();
     }
 
     setState((prev) => {
@@ -563,7 +721,6 @@ export default function JuraganOjolGame({
         motorDrivers: prev.motorDrivers + motorAdd,
         carDrivers: prev.carDrivers + carAdd,
         dailyVerified: nextVerif,
-        // Jika baru saja penuh, langsung bersihkan lamaran mitra lainnya
         queue: prev.queue.filter((q) => q.id !== task.id && !(nowFull && q.kind === 'mitra')),
         targets: prev.targets.map((t) =>
           t.id === 't2' ? { ...t, current: Math.min(t.target, nextVerif) } : t
@@ -580,9 +737,11 @@ export default function JuraganOjolGame({
 
   const handleIncidentOption = (task: IncomingTask, opt: NonNullable<IncomingTask['options']>[number]) => {
     if (state.cash < opt.cost) {
+      sfx.playError();
       showToast('Kas perusahaan tidak mencukupi!');
       return;
     }
+    sfx.playTap();
     setState((prev) => ({
       ...prev,
       cash: prev.cash - opt.cost,
@@ -597,6 +756,7 @@ export default function JuraganOjolGame({
     const item = state.targets.find((t) => t.id === targetId);
     if (!item || item.claimed || item.current < item.target) return;
 
+    sfx.playCoinCash();
     setState((prev) => ({
       ...prev,
       cash: prev.cash + item.rewardCash,
@@ -608,14 +768,17 @@ export default function JuraganOjolGame({
 
   const handleLaunchCampaign = (camp: (typeof CAMPAIGN_CATALOG)[number]) => {
     if (state.activeCampaigns.some((c) => c.id === camp.id)) {
+      sfx.playError();
       showToast('Campaign ini sedang berjalan!');
       return;
     }
     if (state.cash < camp.dailyCost) {
-      showToast(`Kas kurang! Butuh minimal ${formatRp(camp.dailyCost)} untuk memulai.`);
+      sfx.playError();
+      showToast(`Kas kurang! Butuh minimal ${formatRp(camp.dailyCost)}.`);
       return;
     }
 
+    sfx.playSuccess();
     setState((prev) => ({
       ...prev,
       cash: prev.cash - camp.dailyCost,
@@ -636,17 +799,20 @@ export default function JuraganOjolGame({
 
   const handleBuyVehicle = (item: (typeof VEHICLE_CATALOG)[number], viaCredit: boolean) => {
     if (state.fleet.length >= state.garageSlots) {
+      sfx.playError();
       showToast('Garasi penuh! Tambah slot parkir di tab Kantor.');
       return;
     }
     const downPayment = viaCredit ? Math.round(item.cashPrice * 0.25) : item.cashPrice;
     if (state.cash < downPayment) {
+      sfx.playError();
       showToast(`Kas kurang! Butuh ${formatRp(downPayment)}.`);
       return;
     }
 
+    sfx.playCoinCash();
     const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    const plate = `DK ${2000 + Math.floor(Math.random() * 7999)} ${letters[Math.floor(Math.random() * letters.length)]}${letters[Math.floor(Math.random() * letters.length)]}`;
+    const plate = `${cityMeta.platePrefix} ${2000 + Math.floor(Math.random() * 7999)} ${letters[Math.floor(Math.random() * letters.length)]}${letters[Math.floor(Math.random() * letters.length)]}`;
     const unit: FleetUnit = {
       id: `flt-${Date.now()}`,
       plate,
@@ -678,10 +844,12 @@ export default function JuraganOjolGame({
   ) => {
     if (busy) return;
     if (portalCoins < cost) {
+      sfx.playError();
       showToast('Koin NalarPlay tidak cukup! Top-up di menu Dompet portal.');
       return;
     }
     if (key === 'rename') {
+      sfx.playTap();
       setShowRenameModal(true);
       return;
     }
@@ -694,6 +862,7 @@ export default function JuraganOjolGame({
         cashInject: 'Suntikan Pendanaan Seed Rp12 jt',
       };
       await onSpendPortalCoins(cost, reasons[key], 'juragan-ojol');
+      sfx.playCoinCash();
       setState((prev) => {
         if (key === 'autoAdmin') return { ...prev, perks: { ...prev.perks, autoAdmin: true } };
         if (key === 'gpsProAll') {
@@ -707,6 +876,7 @@ export default function JuraganOjolGame({
       });
       showToast('Upgrade premium berhasil diaktifkan!');
     } catch (e) {
+      sfx.playError();
       showToast(e instanceof Error ? e.message : 'Gagal transaksi koin');
     } finally {
       setBusy(false);
@@ -718,47 +888,68 @@ export default function JuraganOjolGame({
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#061417] pb-20 text-zinc-100">
-      {/* NALARPLAY COMMAND CENTER HEADER (IDENTITAS ASLI) */}
+      {/* HEADER COMMAND CENTER */}
       <header className="sticky top-0 z-30 border-b border-[#164A52] bg-[#081F24]/95 px-3.5 pt-2.5 pb-2.5 backdrop-blur">
-        {/* Baris 1: Navigasi Keluar, Nama Startup, Saldo Kas & Koin */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             <button
               onClick={async () => {
+                sfx.playTap();
                 await triggerCloudSave(state, true);
                 onExit();
               }}
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0F333A] text-zinc-200 ring-1 ring-[#1D5B65] hover:text-[#64F7B8]"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#0F333A] text-zinc-200 ring-1 ring-[#1D5B65] hover:text-[#64F7B8]"
               title="Kembali ke Portal"
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <h1 className="text-sm font-extrabold tracking-tight text-white">{state.companyName}</h1>
-                <span className="rounded bg-[#64F7B8]/15 px-1.5 py-0.5 text-[9px] font-bold text-[#64F7B8]">
+                <h1 className="truncate text-sm font-extrabold tracking-tight text-white">{state.companyName}</h1>
+                <span className="shrink-0 rounded bg-[#64F7B8]/15 px-1.5 py-0.5 text-[9px] font-bold text-[#64F7B8]">
                   Lv.{state.officeLevel}
                 </span>
               </div>
-              <p className="text-[11px] text-zinc-400">
-                Hari {state.day} • {hourStr}:{minStr} WITA
+              <p className="truncate text-[10px] text-zinc-400">
+                {state.ptName} • Hari {state.day} ({hourStr}:{minStr})
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              onClick={() => {
+                const next = !state.settings.soundEnabled;
+                sfx.enabled = next;
+                if (next) sfx.playTap();
+                setState((prev) => ({
+                  ...prev,
+                  settings: { ...prev.settings, soundEnabled: next },
+                }));
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0F333A] text-zinc-300 ring-1 ring-[#1D5B65]"
+              title="Suara Efek"
+            >
+              {state.settings.soundEnabled ? (
+                <Volume2 className="h-3.5 w-3.5 text-[#64F7B8]" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5 text-zinc-500" />
+              )}
+            </button>
+
             <div className="text-right">
-              <p className="text-sm font-black text-[#64F7B8]">{formatRp(state.cash)}</p>
-              <p className="text-[10px] text-zinc-400">Kas Operasional</p>
+              <p className="text-xs font-black text-[#64F7B8]">{formatRp(state.cash)}</p>
+              <p className="text-[9px] text-zinc-400">Kas PT</p>
             </div>
-            <div className="flex items-center gap-1 rounded-xl bg-amber-400/15 px-2.5 py-1.5 text-xs font-extrabold text-amber-300 ring-1 ring-amber-400/30">
+
+            <div className="flex items-center gap-1 rounded-xl bg-amber-400/15 px-2 py-1.5 text-xs font-extrabold text-amber-300 ring-1 ring-amber-400/30">
               <Coins className="h-3.5 w-3.5" />
               <span>{portalCoins}</span>
             </div>
           </div>
         </div>
 
-        {/* Baris 2: Strip Telemetri Utama & Kontrol Waktu */}
+        {/* Telemetri & Kecepatan Waktu */}
         <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-[#0B272D] px-2.5 py-1.5 ring-1 ring-[#164A52]">
           <div className="flex items-center gap-3 text-[11px]">
             <span className="flex items-center gap-1 font-bold text-amber-300">
@@ -779,7 +970,10 @@ export default function JuraganOjolGame({
             {([0, 1, 2, 4] as SimSpeed[]).map((spd) => (
               <button
                 key={spd}
-                onClick={() => setSpeed(spd)}
+                onClick={() => {
+                  sfx.playTap();
+                  setSpeed(spd);
+                }}
                 className={`rounded-lg px-2 py-1 text-[10px] font-extrabold transition ${
                   speed === spd
                     ? 'bg-[#64F7B8] text-[#07191C]'
@@ -792,7 +986,7 @@ export default function JuraganOjolGame({
           </div>
         </div>
 
-        {/* Baris 3: Kondisi Dunia & Event Dinamis */}
+        {/* Event Dunia */}
         <div
           className={`mt-2 flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] ${
             state.currentEvent.severity === 'danger'
@@ -811,20 +1005,19 @@ export default function JuraganOjolGame({
         </div>
       </header>
 
-      {/* TAB 1: RADAR (MAP NYATA, RINGKASAN HARI INI, & TIKET OPERASIONAL) */}
+      {/* TAB 1: RADAR */}
       {activeTab === 'radar' && (
         <main className="space-y-4 p-3.5">
-          {/* Peta Dunia Nyata OpenStreetMap */}
           <LiveCityMap
+            cityId={state.cityId}
             officeLevel={state.officeLevel}
-            zoneName={officeTier.zone}
+            zoneName={currentZoneName}
             activeDrivers={totalDrivers}
             completedOrders={state.completedOrders}
             minuteOfDay={state.minuteOfDay}
             hasActiveOrder={state.dailyOrders > 0}
           />
 
-          {/* Performa Hari Ini (Realistis) */}
           <section className="grid grid-cols-3 gap-2">
             <div className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3">
               <p className="text-[10px] font-semibold text-zinc-400">Trip Hari Ini</p>
@@ -845,7 +1038,6 @@ export default function JuraganOjolGame({
             </div>
           </section>
 
-          {/* Status Lowongan Mitra */}
           <div className="flex items-center justify-between rounded-2xl border border-[#164A52] bg-[#0B2327] px-3.5 py-2.5 text-xs">
             <div className="flex items-center gap-2">
               <UserCheck className={`h-4 w-4 ${isVacancyFull ? 'text-amber-400' : 'text-[#64F7B8]'}`} />
@@ -857,7 +1049,10 @@ export default function JuraganOjolGame({
             </div>
             {isVacancyFull && (
               <button
-                onClick={() => setActiveTab('kantor')}
+                onClick={() => {
+                  sfx.playTap();
+                  setActiveTab('kantor');
+                }}
                 className="rounded-lg bg-[#64F7B8]/15 px-2 py-1 text-[10px] font-extrabold text-[#64F7B8]"
               >
                 Perluas
@@ -865,7 +1060,6 @@ export default function JuraganOjolGame({
             )}
           </div>
 
-          {/* Target Harian (Hadiah Kas & Pengguna Baru — BUKAN Koin Portal) */}
           <section className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
             <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#64F7B8]">
               Target Pertumbuhan Startup
@@ -905,13 +1099,11 @@ export default function JuraganOjolGame({
             </div>
           </section>
 
-          {/* Meja Kerja & Tiket Masuk */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-300">
                 Meja Operasional ({state.queue.length})
               </h2>
-              <span className="text-[11px] text-zinc-400">{state.currentEvent.summary.slice(0, 34)}...</span>
             </div>
 
             {state.queue.length === 0 ? (
@@ -974,9 +1166,7 @@ export default function JuraganOjolGame({
                           key={idx}
                           onClick={() => handleIncidentOption(task, opt)}
                           className={`rounded-xl px-2.5 py-2 text-left ${
-                            idx === 0
-                              ? 'bg-[#64F7B8] text-[#07191C]'
-                              : 'bg-[#11373F] text-zinc-200'
+                            idx === 0 ? 'bg-[#64F7B8] text-[#07191C]' : 'bg-[#11373F] text-zinc-200'
                           }`}
                         >
                           <p className="text-xs font-extrabold">{opt.label}</p>
@@ -992,10 +1182,9 @@ export default function JuraganOjolGame({
         </main>
       )}
 
-      {/* TAB 2: PASAR (CAMPAIGN PROMOSI, KOMISI & TIM KANTOR) */}
+      {/* TAB 2: PASAR */}
       {activeTab === 'pasar' && (
         <main className="space-y-4 p-3.5">
-          {/* Campaign Akuisisi Pengguna */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#64F7B8]">
@@ -1007,10 +1196,7 @@ export default function JuraganOjolGame({
             {CAMPAIGN_CATALOG.map((camp) => {
               const running = state.activeCampaigns.find((c) => c.id === camp.id);
               return (
-                <div
-                  key={camp.id}
-                  className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5"
-                >
+                <div key={camp.id} className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <h3 className="text-xs font-extrabold text-white">{camp.name}</h3>
@@ -1046,7 +1232,6 @@ export default function JuraganOjolGame({
             })}
           </section>
 
-          {/* Pengaturan Potongan Komisi */}
           <section className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-extrabold text-white">Potongan Komisi Mitra: {state.commissionRate}%</h2>
@@ -1058,11 +1243,12 @@ export default function JuraganOjolGame({
               {[10, 15, 20, 25].map((rate) => (
                 <button
                   key={rate}
-                  onClick={() => setState((prev) => ({ ...prev, commissionRate: rate }))}
+                  onClick={() => {
+                    sfx.playTap();
+                    setState((prev) => ({ ...prev, commissionRate: rate }));
+                  }}
                   className={`rounded-xl py-2 text-xs font-extrabold ${
-                    state.commissionRate === rate
-                      ? 'bg-[#64F7B8] text-[#07191C]'
-                      : 'bg-[#11373F] text-zinc-300'
+                    state.commissionRate === rate ? 'bg-[#64F7B8] text-[#07191C]' : 'bg-[#11373F] text-zinc-300'
                   }`}
                 >
                   {rate}%
@@ -1071,7 +1257,6 @@ export default function JuraganOjolGame({
             </div>
           </section>
 
-          {/* Rekrut Tim Operasional */}
           <section className="space-y-2.5">
             <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-300">
               Tim Operasional Kantor
@@ -1099,9 +1284,11 @@ export default function JuraganOjolGame({
                     onClick={() => {
                       if (lv >= 5) return;
                       if (state.cash < cost) {
+                        sfx.playError();
                         showToast(`Kas kurang! Butuh ${formatRp(cost)}.`);
                         return;
                       }
+                      sfx.playSuccess();
                       setState((prev) => ({
                         ...prev,
                         cash: prev.cash - cost,
@@ -1121,7 +1308,7 @@ export default function JuraganOjolGame({
         </main>
       )}
 
-      {/* TAB 3: ARMADA RENTAL */}
+      {/* TAB 3: ARMADA */}
       {activeTab === 'armada' && (
         <main className="space-y-4 p-3.5">
           <div className="flex items-center justify-between rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
@@ -1132,7 +1319,10 @@ export default function JuraganOjolGame({
               </p>
             </div>
             <button
-              onClick={() => setShowBuyModal(true)}
+              onClick={() => {
+                sfx.playTap();
+                setShowBuyModal(true);
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#64F7B8] px-3.5 py-2 text-xs font-extrabold text-[#07191C]"
             >
               <Plus className="h-4 w-4" />
@@ -1178,9 +1368,11 @@ export default function JuraganOjolGame({
                     <button
                       onClick={() => {
                         if (state.cash < 350000) {
+                          sfx.playError();
                           showToast('Kas kurang untuk servis (Rp350 rb).');
                           return;
                         }
+                        sfx.playSuccess();
                         setState((prev) => ({
                           ...prev,
                           cash: prev.cash - 350000,
@@ -1200,7 +1392,7 @@ export default function JuraganOjolGame({
         </main>
       )}
 
-      {/* TAB 4: KANTOR & EKSPANSI */}
+      {/* TAB 4: KANTOR */}
       {activeTab === 'kantor' && (
         <main className="space-y-4 p-3.5">
           <div className="rounded-2xl border border-[#64F7B8]/30 bg-gradient-to-br from-[#0D3840] to-[#081F24] p-4">
@@ -1209,16 +1401,18 @@ export default function JuraganOjolGame({
             </span>
             <h2 className="mt-1.5 text-lg font-black text-white">{officeTier.name}</h2>
             <p className="text-xs text-zinc-300">
-              Wilayah Operasi: <strong>{officeTier.zone}</strong> • Maks <strong>{officeTier.maxDrivers} mitra</strong>
+              Wilayah: <strong>{currentZoneName}</strong> • Maks <strong>{officeTier.maxDrivers} mitra</strong>
             </p>
 
             {nextOfficeTier ? (
               <button
                 onClick={() => {
                   if (state.cash < nextOfficeTier.upgradeCost) {
+                    sfx.playError();
                     showToast(`Kas kurang! Butuh ${formatRp(nextOfficeTier.upgradeCost)}.`);
                     return;
                   }
+                  sfx.playSuccess();
                   setState((prev) => ({
                     ...prev,
                     cash: prev.cash - nextOfficeTier.upgradeCost,
@@ -1245,9 +1439,11 @@ export default function JuraganOjolGame({
               onClick={() => {
                 const cost = state.garageSlots * 3500000;
                 if (state.cash < cost) {
+                  sfx.playError();
                   showToast(`Kas kurang! Butuh ${formatRp(cost)}.`);
                   return;
                 }
+                sfx.playSuccess();
                 setState((prev) => ({ ...prev, cash: prev.cash - cost, garageSlots: prev.garageSlots + 1 }));
                 showToast('+1 Slot garasi ditambahkan!');
               }}
@@ -1257,7 +1453,6 @@ export default function JuraganOjolGame({
             </button>
           </div>
 
-          {/* Pencapaian */}
           <section>
             <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-300">
               Pencapaian ({state.unlockedAchievements.length}/{ACHIEVEMENTS.length})
@@ -1284,7 +1479,7 @@ export default function JuraganOjolGame({
         </main>
       )}
 
-      {/* TAB 5: AKUN & TOKO PREMIUM */}
+      {/* TAB 5: AKUN */}
       {activeTab === 'akun' && (
         <main className="space-y-4 p-3.5">
           <section className="space-y-2.5">
@@ -1320,7 +1515,7 @@ export default function JuraganOjolGame({
               {
                 key: 'rename' as const,
                 title: 'Rebranding Nama Aplikasi',
-                desc: 'Ganti nama perusahaan ride-hailing milikmu.',
+                desc: 'Ganti nama aplikasi layanan milikmu.',
                 cost: 30,
                 owned: false,
               },
@@ -1358,12 +1553,13 @@ export default function JuraganOjolGame({
                 <p className="text-[11px] text-zinc-400">Servis otomatis saat kondisi &lt; 45%</p>
               </div>
               <button
-                onClick={() =>
+                onClick={() => {
+                  sfx.playTap();
                   setState((prev) => ({
                     ...prev,
                     settings: { ...prev.settings, autoService: !prev.settings.autoService },
-                  }))
-                }
+                  }));
+                }}
                 className={`h-6 w-11 rounded-full p-0.5 transition ${
                   state.settings.autoService ? 'bg-[#64F7B8]' : 'bg-zinc-700'
                 }`}
@@ -1384,7 +1580,10 @@ export default function JuraganOjolGame({
                 </p>
               </div>
               <button
-                onClick={() => triggerCloudSave(state, false)}
+                onClick={() => {
+                  sfx.playTap();
+                  triggerCloudSave(state, false);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#64F7B8] px-3.5 py-2 text-xs font-extrabold text-[#07191C]"
               >
                 <Save className="h-3.5 w-3.5" />
@@ -1394,13 +1593,14 @@ export default function JuraganOjolGame({
 
             <div className="flex items-center justify-between rounded-2xl border border-rose-500/30 bg-rose-950/20 p-3.5">
               <div>
-                <h3 className="text-xs font-extrabold text-rose-300">Mulai Ulang dari Hari 1</h3>
-                <p className="text-[11px] text-zinc-400">Reset progres game (koin portal tetap aman)</p>
+                <h3 className="text-xs font-extrabold text-rose-300">Dirikan Ulang PT dari Nol</h3>
+                <p className="text-[11px] text-zinc-400">Reset progres game & buat nama PT baru</p>
               </div>
               <button
                 onClick={async () => {
+                  sfx.playTap();
                   await triggerCloudSave(INITIAL_OJOL_STATE, false);
-                  showToast('Simulasi dimulai ulang dari Hari 1.');
+                  showToast('Silakan dirikan PT baru!');
                 }}
                 className="rounded-xl bg-rose-500/20 px-3 py-2 text-xs font-extrabold text-rose-300"
               >
@@ -1483,11 +1683,13 @@ export default function JuraganOjolGame({
                   setBusy(true);
                   try {
                     await onSpendPortalCoins(30, `Rebranding: ${clean}`, 'juragan-ojol');
+                    sfx.playSuccess();
                     setState((prev) => ({ ...prev, companyName: clean }));
                     setRenameInput('');
                     setShowRenameModal(false);
-                    showToast('Nama perusahaan diperbarui!');
+                    showToast('Nama aplikasi diperbarui!');
                   } catch (e) {
+                    sfx.playError();
                     showToast(e instanceof Error ? e.message : 'Gagal');
                   } finally {
                     setBusy(false);
@@ -1502,14 +1704,13 @@ export default function JuraganOjolGame({
         </div>
       )}
 
-      {/* TOAST */}
       {toast && (
         <div className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full bg-[#0A353B] px-4 py-2 text-xs font-bold text-white shadow-lg ring-1 ring-[#64F7B8]/40">
           {toast}
         </div>
       )}
 
-      {/* NALARPLAY 5-TAB COMMAND NAV */}
+      {/* BOTTOM NAV */}
       <nav className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-[480px] -translate-x-1/2 items-center justify-around border-t border-[#164A52] bg-[#081F24]/95 px-1.5 py-2 backdrop-blur">
         {[
           { key: 'radar' as const, label: 'Radar', icon: Compass, badge: state.queue.length },
@@ -1523,7 +1724,10 @@ export default function JuraganOjolGame({
           return (
             <button
               key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() => {
+                sfx.playTap();
+                setActiveTab(tab.key);
+              }}
               className={`relative flex flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[10px] font-bold transition ${
                 active ? 'bg-[#64F7B8]/15 text-[#64F7B8]' : 'text-zinc-400 hover:text-zinc-200'
               }`}
