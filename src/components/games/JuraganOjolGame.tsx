@@ -26,7 +26,6 @@ import {
   type SimSpeed,
 } from '@/types/ojol-game';
 import {
-  CAMPAIGN_CATALOG,
   CITY_OPTIONS,
   OFFICE_TIERS,
   RENTER_NAMES,

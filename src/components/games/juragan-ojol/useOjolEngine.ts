@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sfx } from '@/lib/soundEffects';
-import type { OjolGameState, SimSpeed } from '@/types/ojol-game';
-import { OFFICE_TIERS, WORLD_EVENTS, buildScenarioTask, hydrateState } from './constants';
+import { WORLD_EVENTS, type OjolGameState, type SimSpeed } from '@/types/ojol-game';
+import { OFFICE_TIERS, buildScenarioTask, hydrateState } from './constants';
 
 export function useOjolEngine(
   initialSaveData: Record<string, unknown> | null | undefined,
