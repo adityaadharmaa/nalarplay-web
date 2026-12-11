@@ -4,12 +4,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import type { CoinTransaction, GameItem, GameSave, Profile } from '@/types/portal';
 
-function detectGoogleLinked(u: {
-  email?: string | null;
-  is_anonymous?: boolean;
-  identities?: Array<{ provider?: string }>;
-  user_metadata?: Record<string, unknown>;
-} | null | undefined): { linked: boolean; email: string | null } {
+const PENDING_MERGE_KEY = 'nalarplay_pending_merge_guest_id';
+
+function detectGoogleLinked(
+  u: {
+    email?: string | null;
+    is_anonymous?: boolean;
+    identities?: Array<{ provider?: string }>;
+    user_metadata?: Record<string, unknown>;
+  } | null | undefined
+): { linked: boolean; email: string | null } {
   if (!u) return { linked: false, email: null };
   const metaEmail = typeof u.user_metadata?.email === 'string' ? u.user_metadata.email : null;
   const resolvedEmail = (u.email && u.email.trim()) || metaEmail || null;
@@ -28,6 +32,67 @@ export function usePortal() {
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const syncGoogleProfileRow = useCallback(
+    async (u: {
+      id: string;
+      email?: string | null;
+      user_metadata?: Record<string, unknown>;
+    }) => {
+      try {
+        const metaEmail = typeof u.user_metadata?.email === 'string' ? u.user_metadata.email : null;
+        const resolvedEmail = (u.email && u.email.trim()) || metaEmail || null;
+        const googleName =
+          (typeof u.user_metadata?.full_name === 'string' && u.user_metadata.full_name.trim()) ||
+          (typeof u.user_metadata?.name === 'string' && u.user_metadata.name.trim()) ||
+          (resolvedEmail ? resolvedEmail.split('@')[0] : '');
+
+        // Jika sebelumnya berpindah dari akun tamu lain karena akun Google sudah ada, gabungkan & hapus baris tamu
+        if (typeof window !== 'undefined') {
+          const pendingGuestId = window.localStorage.getItem(PENDING_MERGE_KEY);
+          if (pendingGuestId && pendingGuestId !== u.id) {
+            window.localStorage.removeItem(PENDING_MERGE_KEY);
+            await supabase.rpc('merge_guest_into_user', { p_guest_id: pendingGuestId });
+          } else if (pendingGuestId === u.id) {
+            window.localStorage.removeItem(PENDING_MERGE_KEY);
+          }
+        }
+
+        // Perbarui baris profil yang sama (in-place update) dengan email & username Google
+        const { data: existing } = await supabase
+          .from('profiles')
+          .select('id, username, email')
+          .eq('id', u.id)
+          .maybeSingle();
+
+        if (!existing) {
+          await supabase.rpc('ensure_my_profile');
+        } else {
+          const curName = String(existing.username || '').trim();
+          const isDefaultGuestName =
+            !curName ||
+            /^pemain\b/i.test(curName) ||
+            /^juragan\s*#/i.test(curName) ||
+            curName === 'Juragan Nalar';
+
+          const patch: Record<string, string> = {};
+          if (resolvedEmail && !existing.email) {
+            patch.email = resolvedEmail;
+          }
+          if (isDefaultGuestName && googleName) {
+            patch.username = googleName;
+          }
+
+          if (Object.keys(patch).length > 0) {
+            await supabase.from('profiles').update(patch).eq('id', u.id);
+          }
+        }
+      } catch {
+        // Tetap aman jika kolom email atau RPC belum aktif
+      }
+    },
+    []
+  );
+
   const fetchPortalData = useCallback(async (userId: string) => {
     let [profileRes, gamesRes, txRes] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
@@ -40,14 +105,11 @@ export function usePortal() {
         .limit(25),
     ]);
 
-    // Auto-heal jika baris profiles sempat terhapus di database
     if (!profileRes.data) {
       try {
         await supabase.rpc('ensure_my_profile');
         profileRes = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
-      } catch {
-        // Abaikan jika RPC belum dibuat
-      }
+      } catch {}
     }
 
     const firstError = profileRes.error || gamesRes.error || txRes.error;
@@ -67,12 +129,19 @@ export function usePortal() {
 
     async function init() {
       try {
-        // Tangkap pesan error OAuth jika ada di URL callback
+        // Jika linkIdentity ditolak karena email Google sudah terdaftar di akun lama, otomatis lanjutkan login OAuth + merge
         if (typeof window !== 'undefined') {
-          const params = new URLSearchParams(window.location.search);
-          const oauthErr = params.get('error_description') || params.get('error');
-          if (oauthErr && active) {
-            setAuthError(decodeURIComponent(oauthErr.replace(/\+/g, ' ')));
+          const fullQuery = `${window.location.search}&${window.location.hash.replace(/^#/, '')}`;
+          const params = new URLSearchParams(fullQuery);
+          const errDesc = `${params.get('error_description') || ''} ${params.get('error_code') || ''}`.toLowerCase();
+
+          if (errDesc.includes('already') || errDesc.includes('identity_already_exists')) {
+            window.history.replaceState({}, '', window.location.pathname);
+            await supabase.auth.signInWithOAuth({
+              provider: 'google',
+              options: { redirectTo: window.location.origin },
+            });
+            return;
           }
         }
 
@@ -94,6 +163,9 @@ export function usePortal() {
           const { linked, email } = detectGoogleLinked(user);
           setUserEmail(email);
           setIsAnonymous(!linked);
+          if (linked) {
+            await syncGoogleProfileRow(user);
+          }
           await fetchPortalData(user.id);
         }
       } catch (err) {
@@ -113,7 +185,11 @@ export function usePortal() {
         const { linked, email } = detectGoogleLinked(u);
         setUserEmail(email);
         setIsAnonymous(!linked);
-        void fetchPortalData(u.id);
+        if (linked) {
+          void syncGoogleProfileRow(u).then(() => fetchPortalData(u.id));
+        } else {
+          void fetchPortalData(u.id);
+        }
       }
     });
 
@@ -121,12 +197,30 @@ export function usePortal() {
       active = false;
       authListener.subscription.unsubscribe();
     };
-  }, [fetchPortalData]);
+  }, [fetchPortalData, syncGoogleProfileRow]);
 
   const signInWithGoogle = async () => {
     const redirectUrl = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const { data: sessionData } = await supabase.auth.getSession();
+    const currentUser = sessionData.session?.user;
 
-    // Gunakan signInWithOAuth langsung agar tidak gagal jika akun Google sudah pernah terdaftar di auth.users
+    if (currentUser && typeof window !== 'undefined') {
+      window.localStorage.setItem(PENDING_MERGE_KEY, currentUser.id);
+    }
+
+    // Prioritas 1: Ubah baris akun tamu aktif langsung menjadi akun Google (UUID & progres tetap sama, tanpa baris baru)
+    if (currentUser && isAnonymous) {
+      const { error: linkError } = await supabase.auth.linkIdentity({
+        provider: 'google',
+        options: {
+          redirectTo: redirectUrl,
+          queryParams: { prompt: 'select_account' },
+        },
+      });
+      if (!linkError) return;
+    }
+
+    // Prioritas 2: Login OAuth langsung + auto-merge & hapus baris tamu sementara
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
