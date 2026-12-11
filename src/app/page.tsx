@@ -36,15 +36,26 @@ export default function NalarPlayPortal() {
   const [detailGame, setDetailGame] = useState<PortalGameMeta | null>(null);
 
   useEffect(() => {
-    const sb = getSupabaseBrowser();
-    void sb
-      .from('portal_games')
-      .select('*')
-      .then(({ data }) => {
-        if (!Array.isArray(data)) return;
+    let active = true;
+    const loadGames = async () => {
+      try {
+        const sb = getSupabaseBrowser();
+        const { data, error } = await sb.from('portal_games').select('*');
+        let rows = Array.isArray(data) ? data : [];
+        if ((error || rows.length === 0) && process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+          const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/portal_games?select=*`, {
+            headers: {
+              apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+              Authorization: `Bearer ${process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY}`,
+            },
+          });
+          if (res.ok) rows = await res.json();
+        }
+        if (!active || !Array.isArray(rows)) return;
         const map: Record<string, PortalGameMeta> = {};
-        for (const row of data) {
-          map[row.slug] = {
+        for (const row of rows) {
+          if (!row?.slug) continue;
+          map[String(row.slug).trim().toLowerCase()] = {
             slug: row.slug,
             title: row.title,
             tagline: row.tagline || '',
@@ -57,7 +68,12 @@ export default function NalarPlayPortal() {
           };
         }
         setRemoteGames(map);
-      });
+      } catch {
+        // Abaikan
+      }
+    };
+    void loadGames();
+    return () => { active = false; };
   }, []);
 
   const {

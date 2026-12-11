@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
+import { resolveGameAssetUrl } from '@/components/portal/GameDetailModal';
 
 type AdminTab = 'gateway' | 'games' | 'users' | 'topup';
 
@@ -791,7 +792,7 @@ export default function NalarPlayAdminPage() {
                     <p className="text-[11px] font-extrabold text-white">Foto Thumbnail Card</p>
                     {editingGame.thumbnail_url && (
                       <img
-                        src={editingGame.thumbnail_url}
+                        src={resolveGameAssetUrl(editingGame.thumbnail_url)}
                         alt="Thumbnail"
                         className="mt-2 h-28 w-full rounded-lg object-cover"
                       />
@@ -815,7 +816,7 @@ export default function NalarPlayAdminPage() {
                     <p className="text-[11px] font-extrabold text-white">Banner Halaman Game</p>
                     {editingGame.banner_url && (
                       <img
-                        src={editingGame.banner_url}
+                        src={resolveGameAssetUrl(editingGame.banner_url)}
                         alt="Banner"
                         className="mt-2 h-28 w-full rounded-lg object-cover"
                       />
@@ -858,7 +859,7 @@ export default function NalarPlayAdminPage() {
                   <div className="mt-2 grid grid-cols-3 gap-2">
                     {(editingGame.screenshots || []).map((url, i) => (
                       <div key={url + i} className="relative">
-                        <img src={url} alt={`SS ${i + 1}`} className="h-24 w-full rounded-lg object-cover" />
+                        <img src={resolveGameAssetUrl(url)} alt={`SS ${i + 1}`} className="h-24 w-full rounded-lg object-cover" />
                         <button
                           type="button"
                           onClick={() =>
@@ -959,7 +960,7 @@ export default function NalarPlayAdminPage() {
                   <div className="flex min-w-0 items-center gap-3">
                     {g.thumbnail_url ? (
                       <img
-                        src={g.thumbnail_url}
+                        src={resolveGameAssetUrl(g.thumbnail_url)}
                         alt={g.title}
                         className="h-14 w-14 shrink-0 rounded-xl object-cover"
                       />
