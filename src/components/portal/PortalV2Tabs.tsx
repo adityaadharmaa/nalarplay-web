@@ -1365,6 +1365,42 @@ export function DompetTabView({
 }) {
   const [sectionOpen, setSectionOpen] = useState<'none' | 'convert' | 'topup' | 'history' | 'pass'>('topup');
   const [convertAmount, setConvertAmount] = useState(5);
+  const [qrisModal, setQrisModal] = useState<{ title: string; amount: string; qrUrl: string; payUrl?: string } | null>(null);
+  const [creatingOrder, setCreatingOrder] = useState(false);
+
+  const startQrisCheckout = async (pkgId: string, label: string, priceLabel: string, coinsAmt: number) => {
+    if (creatingOrder) return;
+    setCreatingOrder(true);
+    try {
+      const sb = getSupabaseBrowser();
+      const { data: { user } } = await sb.auth.getUser();
+      const res = await fetch('/api/topup/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: user?.id,
+          packageId: pkgId,
+          coins: coinsAmt,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'Gagal membuat transaksi QRIS');
+      const qrRaw = json.qr_string || json.qr_url || json.payment_url || json.redirect_url || '';
+      const qrImg = String(qrRaw).startsWith('http') && /.(png|jpg|svg)/i.test(String(qrRaw))
+        ? String(qrRaw)
+        : `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(String(qrRaw || 'NALARPLAY-QRIS'))}`;
+      setQrisModal({
+        title: label,
+        amount: priceLabel,
+        qrUrl: qrImg,
+        payUrl: json.redirect_url || json.payment_url,
+      });
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Gagal membuat kode QRIS');
+    } finally {
+      setCreatingOrder(false);
+    }
+  };
 
   return (
     <main className="space-y-4 px-4 pb-28 pt-4">
@@ -1484,7 +1520,7 @@ export function DompetTabView({
             </ul>
             <button
               type="button"
-              onClick={() => showToast('Paket NalarPass VIP siap dihubungkan ke QRIS Midtrans/Xendit!')}
+              onClick={() => void startQrisCheckout('nalarpass-vip', 'NalarPass VIP (Promo)', 'Rp19.000', 3000)}
               className="mt-3 w-full rounded-xl bg-amber-300 py-2.5 font-black text-[#05181B]"
             >
               Aktifkan NalarPass (Rp19.000 Promo Pertama)
@@ -1517,9 +1553,7 @@ export function DompetTabView({
               <button
                 key={pkg.id}
                 type="button"
-                onClick={() =>
-                  showToast(`Paket ${pkg.coins} Koin (${pkg.price}) — Pembayaran QRIS siap diproses!`)
-                }
+                onClick={() => void startQrisCheckout(pkg.id, `Top-Up ${pkg.coins} Koin`, pkg.price, pkg.coins + pkg.bonus)}
                 className="flex flex-col items-center rounded-2xl border border-[#1B525C] bg-[#092227] p-2.5 text-center transition hover:border-[#64F7B8]"
               >
                 <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-extrabold text-[#64F7B8]">
@@ -1569,6 +1603,36 @@ export function DompetTabView({
           </div>
         )}
       </div>
+
+      {qrisModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-[380px] rounded-3xl border border-[#1E5964] bg-[#081E22] p-5 text-center text-white">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-[#64F7B8]">{qrisModal.title}</span>
+              <button onClick={() => setQrisModal(null)} className="rounded-lg bg-[#11373F] p-1.5">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-lg font-black text-amber-300">{qrisModal.amount}</p>
+            <div className="mx-auto mt-3 flex h-52 w-52 items-center justify-center rounded-2xl bg-white p-2">
+              <img src={qrisModal.qrUrl} alt="QRIS NalarPlay" className="h-full w-full object-contain" />
+            </div>
+            <p className="mt-2.5 text-[11px] text-zinc-300">
+              Scan kode QRIS di atas melalui GoPay, OVO, DANA, ShopeePay, atau Mobile Banking. Koin masuk otomatis setelah terbayar.
+            </p>
+            {qrisModal.payUrl && (
+              <a
+                href={qrisModal.payUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-3 block w-full rounded-xl bg-[#64F7B8] py-2.5 text-xs font-black text-[#05181B]"
+              >
+                Buka Halaman Pembayaran
+              </a>
+            )}
+          </div>
+        </div>
+      )}
     </main>
   );
 }

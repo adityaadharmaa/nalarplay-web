@@ -1,3 +1,4 @@
+import { AppResilienceGuard } from '@/components/portal/AppResilienceGuard';
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="id" className="dark">
       <body className="min-h-dvh bg-[#07191C] text-zinc-100 antialiased selection:bg-[#64F7B8] selection:text-[#0A353B]">
+        <AppResilienceGuard />
         <div className="mx-auto min-h-dvh max-w-[480px] bg-[#07191C] shadow-2xl shadow-black/80">
           {children}
         </div>

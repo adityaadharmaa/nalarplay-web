@@ -410,7 +410,7 @@ export default function NalarPlayAdminPage() {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#07191C] p-6 text-center text-white">
         <Shield className="h-12 w-12 text-[#64F7B8]" />
-        <h1 className="mt-3 text-lg font-black">NalarPlay Admin Console</h1>
+        <h1 className="mt-3 text-lg font-black">NalarPlay Admin Console · <a href="/admin/moderasi" className="underline text-[#64F7B8]">Moderasi Kreator & Forum</a></h1>
         <p className="mt-1 max-w-xs text-xs text-zinc-400">
           {adminEmail
             ? `Akun ${adminEmail} tidak terdaftar sebagai administrator.`
