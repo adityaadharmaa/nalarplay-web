@@ -1,5 +1,5 @@
+import { createClient } from '@supabase/supabase-js';
 import { NextResponse, type NextRequest } from 'next/server';
-import { getSupabaseAdmin } from '@/lib/supabaseServer';
 
 export async function POST(req: NextRequest) {
   try {
@@ -9,18 +9,32 @@ export async function POST(req: NextRequest) {
     };
 
     if (!orderId) {
-      return NextResponse.json({ ok: false, error: 'orderId wajib diisi' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Order ID wajib diisi.' }, { status: 400 });
     }
 
-    const supabase = getSupabaseAdmin();
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+    const authHeader = req.headers.get('authorization') || '';
+
+    const supabase = serviceKey
+      ? createClient(url, serviceKey, { auth: { persistSession: false } })
+      : createClient(url, anonKey, {
+          auth: { persistSession: false },
+          global: { headers: authHeader ? { Authorization: authHeader } : {} },
+        });
+
     const { data: tx, error: txErr } = await supabase
       .from('topup_transactions')
       .select('*')
       .eq('order_id', orderId)
-      .single();
+      .maybeSingle();
 
     if (txErr || !tx) {
-      return NextResponse.json({ ok: false, error: 'Transaksi tidak ditemukan' }, { status: 404 });
+      return NextResponse.json(
+        { ok: false, error: txErr?.message || 'Transaksi tidak ditemukan di database.' },
+        { status: 404 }
+      );
     }
 
     if (tx.status === 'credited') {
@@ -36,14 +50,17 @@ export async function POST(req: NextRequest) {
     if (tx.provider === 'midtrans') {
       const serverKey = process.env.MIDTRANS_SERVER_KEY || '';
       if (!serverKey) {
-        return NextResponse.json({ ok: false, error: 'MIDTRANS_SERVER_KEY belum diatur.' }, { status: 500 });
+        return NextResponse.json(
+          { ok: false, error: 'MIDTRANS_SERVER_KEY belum diisi di Vercel. Gunakan tombol Kreditkan Manual untuk pencairan.' },
+          { status: 400 }
+        );
       }
       const isProd = Boolean(gwCfg?.midtrans_is_production);
       const baseUrl = isProd ? 'https://api.midtrans.com' : 'https://api.sandbox.midtrans.com';
-      const authHeader = Buffer.from(`${serverKey}:`).toString('base64');
+      const auth = Buffer.from(`${serverKey}:`).toString('base64');
 
       const res = await fetch(`${baseUrl}/v2/${encodeURIComponent(orderId)}/status`, {
-        headers: { Authorization: `Basic ${authHeader}`, Accept: 'application/json' },
+        headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
       });
       const data = await res.json();
       const st = String(data.transaction_status || '');
@@ -56,26 +73,32 @@ export async function POST(req: NextRequest) {
           p_actor_email: adminEmail,
           p_admin_note: `Rekonsiliasi Live Midtrans (${st})`,
         });
-        return NextResponse.json({ ok: true, credited: true, message: `Lunas di Midtrans (${st})! Koin berhasil dikirim.` });
+        return NextResponse.json({
+          ok: true,
+          credited: true,
+          message: `Lunas di Midtrans (${st})! Koin berhasil dikirim.`,
+        });
       }
 
       return NextResponse.json({
         ok: true,
         credited: false,
-        message: `Status di Midtrans saat ini masih: ${st || data.status_message || 'pending'}.`,
+        message: `Status Midtrans saat ini: ${st || data.status_message || 'belum dibayar / pending'}.`,
       });
     }
 
     if (tx.provider === 'xendit') {
       const secretKey = process.env.XENDIT_SECRET_KEY || '';
       if (!secretKey) {
-        return NextResponse.json({ ok: false, error: 'XENDIT_SECRET_KEY belum diatur.' }, { status: 500 });
+        return NextResponse.json(
+          { ok: false, error: 'XENDIT_SECRET_KEY belum diisi di Vercel. Gunakan tombol Kreditkan Manual.' },
+          { status: 400 }
+        );
       }
-      const authHeader = Buffer.from(`${secretKey}:`).toString('base64');
-
+      const auth = Buffer.from(`${secretKey}:`).toString('base64');
       const res = await fetch(
         `https://api.xendit.co/v2/invoices?external_id=${encodeURIComponent(orderId)}`,
-        { headers: { Authorization: `Basic ${authHeader}` } }
+        { headers: { Authorization: `Basic ${auth}` } }
       );
       const list = await res.json();
       const inv = Array.isArray(list) ? list[0] : null;
@@ -89,20 +112,24 @@ export async function POST(req: NextRequest) {
           p_actor_email: adminEmail,
           p_admin_note: `Rekonsiliasi Live Xendit (${st})`,
         });
-        return NextResponse.json({ ok: true, credited: true, message: `Lunas di Xendit (${st})! Koin berhasil dikirim.` });
+        return NextResponse.json({
+          ok: true,
+          credited: true,
+          message: `Lunas di Xendit (${st})! Koin berhasil dikirim.`,
+        });
       }
 
       return NextResponse.json({
         ok: true,
         credited: false,
-        message: `Status di Xendit saat ini masih: ${st || 'PENDING'}.`,
+        message: `Status Xendit saat ini: ${st || 'PENDING'}.`,
       });
     }
 
     return NextResponse.json({ ok: false, error: 'Provider tidak mendukung cek live otomatis.' }, { status: 400 });
   } catch (err) {
     return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : 'Gagal cek gateway' },
+      { ok: false, error: err instanceof Error ? err.message : 'Gagal menghubungi server gateway.' },
       { status: 500 }
     );
   }

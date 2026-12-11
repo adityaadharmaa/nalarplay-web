@@ -1,5 +1,7 @@
 'use client';
 
+import { GameDetailModal, type PortalGameMeta } from '@/components/portal/GameDetailModal';
+import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { useState, useEffect } from "react";
 import {
   CalendarCheck,
@@ -30,6 +32,34 @@ const TOPUP_PACKAGES = [
 ];
 
 export default function NalarPlayPortal() {
+  const [remoteGames, setRemoteGames] = useState<Record<string, PortalGameMeta>>({});
+  const [detailGame, setDetailGame] = useState<PortalGameMeta | null>(null);
+
+  useEffect(() => {
+    const sb = getSupabaseBrowser();
+    void sb
+      .from('portal_games')
+      .select('*')
+      .then(({ data }) => {
+        if (!Array.isArray(data)) return;
+        const map: Record<string, PortalGameMeta> = {};
+        for (const row of data) {
+          map[row.slug] = {
+            slug: row.slug,
+            title: row.title,
+            tagline: row.tagline || '',
+            description: row.description || '',
+            how_to_play: Array.isArray(row.how_to_play) ? row.how_to_play : [],
+            thumbnail_url: row.thumbnail_url || '',
+            banner_url: row.banner_url || '',
+            screenshots: Array.isArray(row.screenshots) ? row.screenshots : [],
+            status: row.status || 'active',
+          };
+        }
+        setRemoteGames(map);
+      });
+  }, []);
+
   const {
     profile,
     games,
@@ -258,7 +288,7 @@ export default function NalarPlayPortal() {
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="truncate text-base font-bold text-white">{game.title}</h3>
+                        <h3 className="truncate text-base font-bold text-white">{remoteGames[game.id]?.title || game.title}</h3>
                         <span
                           className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
                             isReady
@@ -271,19 +301,38 @@ export default function NalarPlayPortal() {
                       </div>
                       <p className="mt-0.5 text-xs font-medium text-[#64F7B8]/80">{game.category}</p>
                       <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-300">
-                        {game.description}
+                        {remoteGames[game.id]?.description || game.description}
                       </p>
                     </div>
                   </div>
 
-                  {isReady && (
-                    <div className="mt-3.5 flex items-center justify-end border-t border-[#13464E]/80 pt-3">
+                  <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-[#13464E]/80 pt-3">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDetailGame(
+                          remoteGames[game.id] || {
+                            slug: game.id,
+                            title: game.title,
+                            description: game.description,
+                            how_to_play: [],
+                            screenshots: [],
+                            status: isReady ? "active" : "coming_soon",
+                          }
+                        );
+                      }}
+                      className="rounded-full bg-[#11373F] px-3.5 py-1.5 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30"
+                    >
+                      Cara Main
+                    </button>
+                    {isReady && (
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-[#64F7B8] px-3.5 py-1.5 text-xs font-extrabold text-[#0A353B] transition group-hover:brightness-105">
                         <Play className="h-3.5 w-3.5 fill-current" />
                         <span>Buka Simulasi</span>
                       </span>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -523,6 +572,15 @@ export default function NalarPlayPortal() {
           <span>Profil</span>
         </button>
       </nav>
+          <GameDetailModal
+        game={detailGame}
+        onClose={() => setDetailGame(null)}
+        onPlay={(slug) => {
+          const url = new URL(window.location.href);
+          url.searchParams.set("game", slug);
+          window.location.href = url.toString();
+        }}
+      />
     </div>
   );
 }

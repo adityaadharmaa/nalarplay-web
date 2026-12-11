@@ -20,6 +20,7 @@ import {
   Trash2,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 
@@ -77,18 +78,24 @@ interface TopupTxRow {
   created_at: string;
 }
 
+type AdminActionModal =
+  | { kind: 'credit_topup'; tx: TopupTxRow; note: string }
+  | { kind: 'ban_user'; user: AdminUserRow; reason: string }
+  | { kind: 'adjust_coins'; user: AdminUserRow; delta: string; note: string };
+
 export default function NalarPlayAdminPage() {
-  const supabase = getSupabaseBrowser();
+  
   const [authLoading, setAuthLoading] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminEmail, setAdminEmail] = useState('');
   const [adminUserId, setAdminUserId] = useState('');
+  const [accessToken, setAccessToken] = useState('');
 
   const [tab, setTab] = useState<AdminTab>('topup');
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [actionModal, setActionModal] = useState<AdminActionModal | null>(null);
 
-  // Gateway state
   const [gwConfig, setGwConfig] = useState<GatewayConfig>({
     id: 1,
     active_mode: 'hybrid',
@@ -98,18 +105,15 @@ export default function NalarPlayAdminPage() {
     xendit_is_production: false,
   });
 
-  // Games state
   const [games, setGames] = useState<PortalGame[]>([]);
   const [editingGame, setEditingGame] = useState<Partial<PortalGame> | null>(null);
   const [newStepText, setNewStepText] = useState('');
   const [uploadingAsset, setUploadingAsset] = useState(false);
 
-  // Users state
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<'all' | 'active24h' | 'banned'>('all');
 
-  // Topup state
   const [txList, setTxList] = useState<TopupTxRow[]>([]);
   const [txSearch, setTxSearch] = useState('');
   const [txStatusFilter, setTxStatusFilter] = useState<'all' | 'pending' | 'credited'>('all');
@@ -117,10 +121,11 @@ export default function NalarPlayAdminPage() {
 
   const notify = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3500);
+    setTimeout(() => setToast(null), 4000);
   };
 
   const loadAllAdminData = useCallback(async () => {
+    const supabase = getSupabaseBrowser();
     setBusy(true);
     try {
       const [gwRes, gamesRes, usersRes, txRes] = await Promise.all([
@@ -149,9 +154,10 @@ export default function NalarPlayAdminPage() {
     } finally {
       setBusy(false);
     }
-  }, [supabase]);
+  }, []);
 
   useEffect(() => {
+    const supabase = getSupabaseBrowser();
     void supabase.auth.getSession().then(async ({ data }) => {
       const session = data.session;
       if (!session?.user) {
@@ -160,6 +166,7 @@ export default function NalarPlayAdminPage() {
       }
       setAdminEmail(session.user.email || '');
       setAdminUserId(session.user.id);
+      setAccessToken(session.access_token || '');
       const { data: adminCheck } = await supabase.rpc('is_nalarplay_admin');
       if (adminCheck) {
         setIsAdmin(true);
@@ -167,17 +174,18 @@ export default function NalarPlayAdminPage() {
       }
       setAuthLoading(false);
     });
-  }, [supabase, loadAllAdminData]);
+  }, [loadAllAdminData]);
 
   const handleGoogleLogin = async () => {
+    const supabase = getSupabaseBrowser();
     await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: `${window.location.origin}/admin` },
     });
   };
 
-  // === HANDLERS GATEWAY HYBRID ===
   const handleSaveGateway = async (next: GatewayConfig) => {
+    const supabase = getSupabaseBrowser();
     setGwConfig(next);
     const { error } = await supabase
       .from('payment_gateway_configs')
@@ -190,6 +198,7 @@ export default function NalarPlayAdminPage() {
   };
 
   const handleCreateTestTopup = async (provider: 'midtrans' | 'xendit') => {
+    const supabase = getSupabaseBrowser();
     if (!adminUserId) return;
     setBusy(true);
     const orderId = `${provider === 'xendit' ? 'NP-XND' : 'NP-MID'}-TEST-${Date.now()}`;
@@ -215,11 +224,11 @@ export default function NalarPlayAdminPage() {
     }
   };
 
-  // === HANDLERS GAME & STORAGE ===
   const handleUploadImage = async (
     file: File,
     target: 'thumbnail' | 'banner' | 'screenshot'
   ) => {
+    const supabase = getSupabaseBrowser();
     if (!editingGame) return;
     setUploadingAsset(true);
     try {
@@ -249,13 +258,25 @@ export default function NalarPlayAdminPage() {
           screenshots: [...(prev?.screenshots || []), publicUrl],
         }));
       }
-      notify('Gambar berhasil diunggah!');
+
+      if (editingGame.id) {
+        const patch =
+          target === 'thumbnail'
+            ? { thumbnail_url: publicUrl }
+            : target === 'banner'
+            ? { banner_url: publicUrl }
+            : { screenshots: [...(editingGame.screenshots || []), publicUrl] };
+        await supabase.from('portal_games').update(patch).eq('id', editingGame.id);
+        await loadAllAdminData();
+      }
+      notify('Gambar berhasil diunggah & tersimpan!');
     } finally {
       setUploadingAsset(false);
     }
   };
 
   const handleSaveGame = async () => {
+    const supabase = getSupabaseBrowser();
     if (!editingGame?.slug || !editingGame?.title) {
       notify('Slug dan Judul Game wajib diisi.');
       return;
@@ -289,98 +310,90 @@ export default function NalarPlayAdminPage() {
     }
   };
 
-  // === HANDLERS USER & BAN ===
-  const handleToggleBan = async (u: AdminUserRow) => {
-    const nextBan = !u.is_banned;
-    const reason = nextBan
-      ? window.prompt('Masukkan alasan pemblokiran (ban) akun ini:', 'Pelanggaran ketentuan layanan') ||
-        'Pelanggaran ketentuan layanan'
-      : '';
-    if (nextBan && !reason) return;
-
-    setBusy(true);
-    const { error } = await supabase.rpc('admin_set_user_ban', {
-      p_user_id: u.id,
-      p_is_banned: nextBan,
-      p_reason: reason,
-    });
-    setBusy(false);
-    if (error) {
-      notify(`Gagal mengubah status ban: ${error.message}`);
-    } else {
-      notify(nextBan ? `Akun ${u.email} diblokir.` : `Ban untuk ${u.email} dicabut.`);
-      await loadAllAdminData();
-    }
-  };
-
-  const handleAdjustUserCoins = async (u: AdminUserRow) => {
-    const raw = window.prompt(
-      `Masukkan jumlah koin untuk ${u.email} (gunakan tanda minus untuk mengurangi, contoh: 100 atau -50):`,
-      '100'
-    );
-    if (!raw) return;
-    const delta = parseInt(raw, 10);
-    if (Number.isNaN(delta) || delta === 0) return;
-    const note = window.prompt('Catatan audit penyesuaian koin:', 'Kompensasi kendala top-up') || 'Penyesuaian admin';
-
-    setBusy(true);
-    const { error } = await supabase.rpc('admin_adjust_coins', {
-      p_user_id: u.id,
-      p_delta_coins: delta,
-      p_note: note,
-    });
-    setBusy(false);
-    if (error) {
-      notify(`Gagal menyesuaikan koin: ${error.message}`);
-    } else {
-      notify(`Berhasil mengubah ${delta > 0 ? `+${delta}` : delta} koin untuk ${u.email}.`);
-      await loadAllAdminData();
-    }
-  };
-
-  // === HANDLERS RESOLUSI TOP-UP ===
   const handleCheckGatewayLive = async (tx: TopupTxRow) => {
     setBusy(true);
     try {
       const res = await fetch('/api/admin/topup/verify-gateway', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
         body: JSON.stringify({ orderId: tx.order_id, adminEmail }),
       });
       const json = await res.json();
-      notify(json.message || json.error || 'Selesai mengecek gateway.');
+      notify(json.message || json.error || 'Selesai mengecek status gateway.');
       await loadAllAdminData();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal terhubung ke API verifikasi.');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleManualCreditTopup = async (tx: TopupTxRow) => {
-    const note = window.prompt(
-      `Konfirmasi kirim ${tx.coins_amount + tx.bonus_coins} koin ke ${tx.user_email} (${tx.order_id}). Masukkan catatan verifikasi mutasi:`,
-      'Dana terkonfirmasi masuk di mutasi Midtrans/Xendit'
-    );
-    if (!note) return;
-
+  const executeConfirmModal = async () => {
+    const supabase = getSupabaseBrowser();
+    if (!actionModal) return;
     setBusy(true);
-    const { data, error } = await supabase.rpc('credit_topup_by_order_id', {
-      p_order_id: tx.order_id,
-      p_gateway_ref: tx.gateway_ref_id || 'MANUAL-ADMIN',
-      p_raw_webhook: {},
-      p_actor_email: adminEmail || 'admin',
-      p_admin_note: note,
-    });
-    setBusy(false);
-    if (error) {
-      notify(`Gagal mengkreditkan koin: ${error.message}`);
-    } else {
-      const res = data as { already_credited?: boolean; credited_coins?: number };
-      notify(
-        res?.already_credited
-          ? 'Koin order ini sudah dikreditkan sebelumnya.'
-          : `Sukses! ${res?.credited_coins} koin dikirim ke ${tx.user_email}.`
-      );
-      await loadAllAdminData();
+    try {
+      if (actionModal.kind === 'credit_topup') {
+        const { tx, note } = actionModal;
+        const { data, error } = await supabase.rpc('credit_topup_by_order_id', {
+          p_order_id: tx.order_id,
+          p_gateway_ref: tx.gateway_ref_id || 'MANUAL-ADMIN',
+          p_raw_webhook: {},
+          p_actor_email: adminEmail || 'admin',
+          p_admin_note: note.trim() || 'Dana terkonfirmasi masuk oleh Admin',
+        });
+        if (error) {
+          notify(`Gagal mengkreditkan koin: ${error.message}`);
+        } else {
+          const res = data as { already_credited?: boolean; credited_coins?: number };
+          notify(
+            res?.already_credited
+              ? 'Koin order ini sudah dikreditkan sebelumnya.'
+              : `Sukses! ${res?.credited_coins} koin dikirim ke ${tx.user_email}.`
+          );
+          setActionModal(null);
+          await loadAllAdminData();
+        }
+      } else if (actionModal.kind === 'ban_user') {
+        const { user, reason } = actionModal;
+        const nextBan = !user.is_banned;
+        const { error } = await supabase.rpc('admin_set_user_ban', {
+          p_user_id: user.id,
+          p_is_banned: nextBan,
+          p_reason: nextBan ? reason.trim() || 'Pelanggaran ketentuan layanan' : '',
+        });
+        if (error) {
+          notify(`Gagal mengubah status ban: ${error.message}`);
+        } else {
+          notify(nextBan ? `Akun ${user.email} diblokir.` : `Ban untuk ${user.email} dicabut.`);
+          setActionModal(null);
+          await loadAllAdminData();
+        }
+      } else if (actionModal.kind === 'adjust_coins') {
+        const { user, delta, note } = actionModal;
+        const num = parseInt(delta, 10);
+        if (Number.isNaN(num) || num === 0) {
+          notify('Masukkan angka koin yang valid (contoh: 100 atau -50).');
+          return;
+        }
+        const { error } = await supabase.rpc('admin_adjust_coins', {
+          p_user_id: user.id,
+          p_delta_coins: num,
+          p_note: note.trim() || 'Penyesuaian manual oleh Admin',
+        });
+        if (error) {
+          notify(`Gagal menyesuaikan koin: ${error.message}`);
+        } else {
+          notify(`Berhasil mengubah ${num > 0 ? `+${num}` : num} koin untuk ${user.email}.`);
+          setActionModal(null);
+          await loadAllAdminData();
+        }
+      }
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -452,7 +465,6 @@ export default function NalarPlayAdminPage() {
 
   return (
     <div className="min-h-screen bg-[#07191C] pb-20 text-white">
-      {/* Header */}
       <header className="sticky top-0 z-30 border-b border-[#164A52] bg-[#0B2327]/95 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -480,13 +492,12 @@ export default function NalarPlayAdminPage() {
       </header>
 
       {toast && (
-        <div className="fixed bottom-5 left-1/2 z-50 w-[90%] max-w-md -translate-x-1/2 rounded-xl border border-[#64F7B8]/40 bg-[#0B2327] px-4 py-3 text-center text-xs font-extrabold text-[#64F7B8] shadow-xl">
+        <div className="fixed bottom-5 left-1/2 z-50 w-[92%] max-w-md -translate-x-1/2 rounded-xl border border-[#64F7B8]/50 bg-[#0B2327] px-4 py-3 text-center text-xs font-extrabold text-[#64F7B8] shadow-2xl">
           {toast}
         </div>
       )}
 
       <div className="mx-auto max-w-4xl space-y-4 p-4">
-        {/* Ringkasan KPI */}
         <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           <div className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3">
             <p className="text-[10px] text-zinc-400">Total User</p>
@@ -508,13 +519,10 @@ export default function NalarPlayAdminPage() {
           <div className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3">
             <p className="text-[10px] text-zinc-400">Katalog Game</p>
             <p className="mt-1 text-lg font-black text-white">{games.length}</p>
-            <p className="text-[10px] text-sky-300">
-              Mode: {gwConfig.active_mode.toUpperCase()}
-            </p>
+            <p className="text-[10px] text-sky-300">Mode: {gwConfig.active_mode.toUpperCase()}</p>
           </div>
         </section>
 
-        {/* Navigasi Tab */}
         <nav className="grid grid-cols-4 gap-1.5 rounded-2xl border border-[#164A52] bg-[#0B2327] p-1.5">
           {[
             { id: 'topup' as AdminTab, label: 'Top-Up', icon: CreditCard },
@@ -539,13 +547,13 @@ export default function NalarPlayAdminPage() {
           })}
         </nav>
 
-        {/* TAB 1: TOP-UP & RESOLUSI KOMPLAIN */}
+        {/* TAB 1: TOP-UP */}
         {tab === 'topup' && (
           <section className="space-y-3">
             <div className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-4">
               <h2 className="text-sm font-black">Pusat Resolusi Top-Up (Midtrans & Xendit)</h2>
               <p className="mt-0.5 text-[11px] text-zinc-400">
-                Jika uang pemain sudah terkirim tapi koin belum masuk, gunakan <strong>Cek Live Gateway</strong> atau <strong>Kreditkan Manual</strong> (aman dari dobel koin).
+                Gunakan <strong>Cek Live Gateway</strong> atau <strong>Kreditkan Manual</strong> saat dana pemain sudah masuk tetapi koin belum bertambah.
               </p>
 
               <div className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -637,18 +645,26 @@ export default function NalarPlayAdminPage() {
                       {tx.status !== 'credited' && (
                         <div className="mt-3 flex flex-wrap gap-2 border-t border-[#164A52] pt-2.5">
                           <button
+                            type="button"
                             onClick={() => void handleCheckGatewayLive(tx)}
                             disabled={busy}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400/20 px-3 py-1.5 text-[11px] font-extrabold text-sky-300"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400/20 px-3 py-2 text-[11px] font-extrabold text-sky-300 active:scale-95"
                           >
                             <RefreshCw className="h-3.5 w-3.5" />
                             <span>Cek Live {tx.provider === 'xendit' ? 'Xendit' : 'Midtrans'}</span>
                           </button>
 
                           <button
-                            onClick={() => void handleManualCreditTopup(tx)}
+                            type="button"
+                            onClick={() =>
+                              setActionModal({
+                                kind: 'credit_topup',
+                                tx,
+                                note: 'Dana terkonfirmasi masuk di mutasi rekening/gateway',
+                              })
+                            }
                             disabled={busy}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#64F7B8] px-3 py-1.5 text-[11px] font-black text-[#07191C]"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#64F7B8] px-3 py-2 text-[11px] font-black text-[#07191C] active:scale-95"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             <span>Kreditkan {totalCoins} Koin Manual</span>
@@ -663,7 +679,7 @@ export default function NalarPlayAdminPage() {
           </section>
         )}
 
-        {/* TAB 2: MANAJEMEN GAME, THUMBNAIL, SCREENSHOT & CARA BERMAIN */}
+        {/* TAB 2: GAME & MEDIA */}
         {tab === 'games' && (
           <section className="space-y-3">
             <div className="flex items-center justify-between rounded-2xl border border-[#164A52] bg-[#0B2327] p-4">
@@ -674,6 +690,7 @@ export default function NalarPlayAdminPage() {
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() =>
                   setEditingGame({
                     slug: '',
@@ -769,7 +786,6 @@ export default function NalarPlayAdminPage() {
                   />
                 </div>
 
-                {/* Upload Thumbnail & Banner */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-xl bg-[#07191C] p-3 ring-1 ring-[#164A52]">
                     <p className="text-[11px] font-extrabold text-white">Foto Thumbnail Card</p>
@@ -820,7 +836,6 @@ export default function NalarPlayAdminPage() {
                   </div>
                 </div>
 
-                {/* Galeri Screenshot */}
                 <div className="rounded-xl bg-[#07191C] p-3 ring-1 ring-[#164A52]">
                   <div className="flex items-center justify-between">
                     <p className="text-[11px] font-extrabold text-white">
@@ -845,6 +860,7 @@ export default function NalarPlayAdminPage() {
                       <div key={url + i} className="relative">
                         <img src={url} alt={`SS ${i + 1}`} className="h-24 w-full rounded-lg object-cover" />
                         <button
+                          type="button"
                           onClick={() =>
                             setEditingGame({
                               ...editingGame,
@@ -860,7 +876,6 @@ export default function NalarPlayAdminPage() {
                   </div>
                 </div>
 
-                {/* Keterangan Cara Bermain */}
                 <div className="rounded-xl bg-[#07191C] p-3 ring-1 ring-[#164A52]">
                   <p className="text-[11px] font-extrabold text-white">Keterangan Cara Bermain</p>
                   <div className="mt-2 space-y-1.5">
@@ -877,6 +892,7 @@ export default function NalarPlayAdminPage() {
                           className="flex-1 rounded-lg border border-[#164A52] bg-[#0B2327] px-2.5 py-1.5 text-xs"
                         />
                         <button
+                          type="button"
                           onClick={() =>
                             setEditingGame({
                               ...editingGame,
@@ -898,6 +914,7 @@ export default function NalarPlayAdminPage() {
                       className="flex-1 rounded-lg border border-[#164A52] bg-[#0B2327] px-2.5 py-1.5 text-xs"
                     />
                     <button
+                      type="button"
                       onClick={() => {
                         if (!newStepText.trim()) return;
                         setEditingGame({
@@ -915,6 +932,7 @@ export default function NalarPlayAdminPage() {
 
                 <div className="flex gap-2">
                   <button
+                    type="button"
                     onClick={() => void handleSaveGame()}
                     disabled={busy}
                     className="flex-1 rounded-xl bg-[#64F7B8] py-2.5 text-xs font-black text-[#07191C]"
@@ -922,6 +940,7 @@ export default function NalarPlayAdminPage() {
                     Simpan Perubahan Game
                   </button>
                   <button
+                    type="button"
                     onClick={() => setEditingGame(null)}
                     className="rounded-xl bg-[#11373F] px-4 py-2.5 text-xs font-bold text-zinc-300"
                   >
@@ -937,7 +956,7 @@ export default function NalarPlayAdminPage() {
                   key={g.id}
                   className="flex items-center justify-between gap-3 rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex min-w-0 items-center gap-3">
                     {g.thumbnail_url ? (
                       <img
                         src={g.thumbnail_url}
@@ -962,6 +981,7 @@ export default function NalarPlayAdminPage() {
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => setEditingGame(g)}
                     className="shrink-0 rounded-xl bg-[#11373F] px-3 py-2 text-xs font-extrabold text-[#64F7B8]"
                   >
@@ -1035,7 +1055,15 @@ export default function NalarPlayAdminPage() {
 
                   <div className="mt-2.5 flex flex-wrap gap-2 border-t border-[#164A52] pt-2.5">
                     <button
-                      onClick={() => void handleAdjustUserCoins(u)}
+                      type="button"
+                      onClick={() =>
+                        setActionModal({
+                          kind: 'adjust_coins',
+                          user: u,
+                          delta: '100',
+                          note: 'Kompensasi / penyesuaian admin',
+                        })
+                      }
                       className="inline-flex items-center gap-1 rounded-xl bg-[#11373F] px-3 py-1.5 text-[11px] font-extrabold text-[#64F7B8]"
                     >
                       <Coins className="h-3.5 w-3.5" />
@@ -1043,7 +1071,14 @@ export default function NalarPlayAdminPage() {
                     </button>
 
                     <button
-                      onClick={() => void handleToggleBan(u)}
+                      type="button"
+                      onClick={() =>
+                        setActionModal({
+                          kind: 'ban_user',
+                          user: u,
+                          reason: u.ban_reason || 'Pelanggaran ketentuan layanan',
+                        })
+                      }
                       className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-extrabold ${
                         u.is_banned
                           ? 'bg-emerald-500/20 text-[#64F7B8]'
@@ -1060,7 +1095,7 @@ export default function NalarPlayAdminPage() {
           </section>
         )}
 
-        {/* TAB 4: PENGATURAN HYBRID PAYMENT GATEWAY */}
+        {/* TAB 4: HYBRID PAYMENT GATEWAY */}
         {tab === 'gateway' && (
           <section className="space-y-3 rounded-2xl border border-[#164A52] bg-[#0B2327] p-4">
             <h2 className="text-sm font-black">Konfigurasi Hybrid Payment (Midtrans + Xendit)</h2>
@@ -1071,6 +1106,7 @@ export default function NalarPlayAdminPage() {
             <div className="grid grid-cols-3 gap-2">
               {(['hybrid', 'midtrans', 'xendit'] as const).map((mode) => (
                 <button
+                  type="button"
                   key={mode}
                   onClick={() =>
                     void handleSaveGateway({
@@ -1096,6 +1132,7 @@ export default function NalarPlayAdminPage() {
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-black text-sky-300">Midtrans Snap / QRIS</p>
                   <button
+                    type="button"
                     onClick={() =>
                       void handleSaveGateway({
                         ...gwConfig,
@@ -1116,6 +1153,7 @@ export default function NalarPlayAdminPage() {
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-black text-[#64F7B8]">Xendit Invoice / E-Wallet</p>
                   <button
+                    type="button"
                     onClick={() =>
                       void handleSaveGateway({
                         ...gwConfig,
@@ -1143,12 +1181,14 @@ export default function NalarPlayAdminPage() {
               </p>
               <div className="mt-2.5 flex gap-2">
                 <button
+                  type="button"
                   onClick={() => void handleCreateTestTopup('midtrans')}
                   className="rounded-xl bg-sky-400/20 px-3 py-2 text-[11px] font-extrabold text-sky-300"
                 >
                   + Simulasi Order Midtrans
                 </button>
                 <button
+                  type="button"
                   onClick={() => void handleCreateTestTopup('xendit')}
                   className="rounded-xl bg-emerald-500/20 px-3 py-2 text-[11px] font-extrabold text-[#64F7B8]"
                 >
@@ -1159,6 +1199,115 @@ export default function NalarPlayAdminPage() {
           </section>
         )}
       </div>
+
+      {/* Modal Konfirmasi Aksi Admin (Pengganti window.prompt) */}
+      {actionModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 sm:items-center">
+          <div className="w-full max-w-[420px] rounded-2xl border border-[#164A52] bg-[#0B2327] p-4 text-white shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-[#64F7B8]">
+                {actionModal.kind === 'credit_topup'
+                  ? 'Konfirmasi Kredit Koin Manual'
+                  : actionModal.kind === 'ban_user'
+                  ? actionModal.user.is_banned
+                    ? 'Cabut Blokir (Unban) Akun'
+                    : 'Blokir (Ban) Akun Pemain'
+                  : 'Penyesuaian Koin Pemain'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActionModal(null)}
+                className="rounded-lg bg-[#11373F] p-1.5 text-zinc-300"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {actionModal.kind === 'credit_topup' && (
+              <div className="mt-3 space-y-2.5">
+                <p className="text-xs text-zinc-300">
+                  Kirim{' '}
+                  <strong className="text-[#64F7B8]">
+                    {actionModal.tx.coins_amount + actionModal.tx.bonus_coins} Koin
+                  </strong>{' '}
+                  ke <strong>{actionModal.tx.user_email}</strong> ({actionModal.tx.order_id})?
+                </p>
+                <div>
+                  <label className="text-[10px] font-bold text-zinc-400">Catatan Audit Mutasi</label>
+                  <input
+                    value={actionModal.note}
+                    onChange={(e) => setActionModal({ ...actionModal, note: e.target.value })}
+                    className="mt-1 w-full rounded-xl border border-[#164A52] bg-[#07191C] px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+            )}
+
+            {actionModal.kind === 'ban_user' && (
+              <div className="mt-3 space-y-2.5">
+                <p className="text-xs text-zinc-300">
+                  Target Akun: <strong>{actionModal.user.email}</strong>
+                </p>
+                {!actionModal.user.is_banned && (
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-400">Alasan Pemblokiran</label>
+                    <input
+                      value={actionModal.reason}
+                      onChange={(e) => setActionModal({ ...actionModal, reason: e.target.value })}
+                      className="mt-1 w-full rounded-xl border border-[#164A52] bg-[#07191C] px-3 py-2 text-xs"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {actionModal.kind === 'adjust_coins' && (
+              <div className="mt-3 space-y-2.5">
+                <p className="text-xs text-zinc-300">
+                  Akun: <strong>{actionModal.user.email}</strong>
+                </p>
+                <div>
+                  <label className="text-[10px] font-bold text-zinc-400">
+                    Jumlah Koin (+ untuk tambah, - untuk kurangi)
+                  </label>
+                  <input
+                    type="number"
+                    value={actionModal.delta}
+                    onChange={(e) => setActionModal({ ...actionModal, delta: e.target.value })}
+                    className="mt-1 w-full rounded-xl border border-[#164A52] bg-[#07191C] px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-zinc-400">Catatan Audit</label>
+                  <input
+                    value={actionModal.note}
+                    onChange={(e) => setActionModal({ ...actionModal, note: e.target.value })}
+                    className="mt-1 w-full rounded-xl border border-[#164A52] bg-[#07191C] px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => void executeConfirmModal()}
+                disabled={busy}
+                className="flex-1 rounded-xl bg-[#64F7B8] py-2.5 text-xs font-black text-[#07191C] disabled:opacity-50"
+              >
+                {busy ? 'Memproses...' : 'Konfirmasi'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActionModal(null)}
+                className="rounded-xl bg-[#11373F] px-4 py-2.5 text-xs font-bold text-zinc-300"
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

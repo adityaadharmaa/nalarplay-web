@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sfx } from '@/lib/soundEffects';
+import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { WORLD_EVENTS, type FleetUnit, type IncomingTask, type OjolGameState, type SimSpeed } from '@/types/ojol-game';
 import {
   SERVER_TIERS,
@@ -12,18 +13,54 @@ import {
   hydrateState,
 } from './constants';
 
-const LOCAL_BACKUP_KEY = 'nalarplay_ojol_local_backup';
+const LEGACY_BACKUP_KEY = 'nalarplay_ojol_local_backup';
+const getScopedBackupKey = (uid: string) => `nalarplay_ojol_local_backup_${uid}`;
 
 export function useOjolEngine(
   initialSaveData: Record<string, unknown> | null | undefined,
   onSaveProgress: (saveData: Record<string, unknown>, highScore: number) => Promise<void>,
   isReady: boolean
 ) {
-  const [state, setState] = useState<OjolGameState>(() => {
+  const [activeUid, setActiveUid] = useState<string | null>(null);
+  const [state, setState] = useState<OjolGameState>(() => hydrateState(initialSaveData));
+  const [speed, setSpeed] = useState<SimSpeed>(1);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const tickRef = useRef(0);
+  const latestRef = useRef(state);
+  latestRef.current = state;
+  const uidRef = useRef<string | null>(null);
+  uidRef.current = activeUid;
+
+  // Deteksi user aktif agar backup lokal terisolasi ketat per akun
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(LEGACY_BACKUP_KEY);
+      } catch {
+        // Abaikan
+      }
+    }
+    const supabase = getSupabaseBrowser();
+    void supabase.auth.getSession().then(({ data }) => {
+      const uid = data.session?.user?.id || 'guest';
+      setActiveUid(uid);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_evt, session) => {
+      setActiveUid(session?.user?.id || 'guest');
+    });
+    return () => {
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Sinkronkan ulang save data saat user berganti atau initialSaveData dari cloud tiba
+  useEffect(() => {
+    if (!activeUid) return;
     const cloudHydrated = hydrateState(initialSaveData);
     if (typeof window !== 'undefined') {
       try {
-        const rawLocal = window.localStorage.getItem(LOCAL_BACKUP_KEY);
+        const rawLocal = window.localStorage.getItem(getScopedBackupKey(activeUid));
         if (rawLocal) {
           const parsedLocal = JSON.parse(rawLocal) as Record<string, unknown>;
           const localHydrated = hydrateState(parsedLocal);
@@ -33,22 +70,16 @@ export function useOjolEngine(
               (localHydrated.day === cloudHydrated.day &&
                 localHydrated.minuteOfDay > cloudHydrated.minuteOfDay))
           ) {
-            return localHydrated;
+            setState(localHydrated);
+            return;
           }
         }
       } catch {
-        // Abaikan jika localStorage diblokir
+        // Abaikan
       }
     }
-    return cloudHydrated;
-  });
-
-  const [speed, setSpeed] = useState<SimSpeed>(1);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const tickRef = useRef(0);
-  const latestRef = useRef(state);
-  latestRef.current = state;
+    setState(cloudHydrated);
+  }, [activeUid, initialSaveData]);
 
   useEffect(() => {
     sfx.enabled = state.settings.soundEnabled;
@@ -60,9 +91,10 @@ export function useOjolEngine(
   }, []);
 
   const persistLocalBackup = useCallback((target: OjolGameState) => {
-    if (typeof window === 'undefined' || !target.isSetupComplete) return;
+    const uid = uidRef.current;
+    if (typeof window === 'undefined' || !uid || !target.isSetupComplete) return;
     try {
-      window.localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(target));
+      window.localStorage.setItem(getScopedBackupKey(uid), JSON.stringify(target));
     } catch {
       // Abaikan
     }
@@ -110,7 +142,7 @@ export function useOjolEngine(
   }, [onSaveProgress, persistLocalBackup]);
 
   useEffect(() => {
-    if (!isReady || !state.isSetupComplete || speed === 0) return;
+    if (!isReady || !activeUid || !state.isSetupComplete || speed === 0) return;
 
     const intervalMs = Math.round(1200 / speed);
 
@@ -152,7 +184,6 @@ export function useOjolEngine(
         const strikePenalty = prev.currentEvent.id === 'fuel_hike' && prev.commissionRate > 15 ? 0.5 : 1.0;
         const commSupplyPenalty = prev.commissionRate > 20 ? 0.75 : 1.0;
 
-        // Efisiensi mitra berdasarkan Tier, Armada Sewa (+20%), & Armada Hak Milik Lunas (+35%)
         const fleetDriverIds = new Set(prev.fleet.map((f) => f.renterId).filter(Boolean));
         const weightedDriverUnits = prev.drivers.reduce((sum, drv) => {
           const tierMult = drv.tier === 'prioritas' ? 1.5 : drv.tier === 'andalan' ? 1.25 : 1.0;
@@ -167,7 +198,6 @@ export function useOjolEngine(
           commSupplyPenalty;
         const driverCapacityThisTick = effectiveDriverUnits * 0.16;
 
-        // Efek Tim IT (memperhitungkan stamina & skillLevel)
         const activeItStaff = prev.staffRoster.filter((s) => s.role === 'itServer' && s.assignment !== 'rest');
         const itEffectiveCapacity = activeItStaff.reduce((sum, s) => {
           const fatigueMult = s.stamina < 30 ? 0.5 : 1.0;
@@ -181,7 +211,6 @@ export function useOjolEngine(
         let serverMaxPerTick = currentSrvCfg.capacityBonus + itEffectiveCapacity;
         let loadPct = Math.min(100, Math.round((demandThisTick / Math.max(0.5, serverMaxPerTick)) * 100));
 
-        // Fitur Auto-Scaling Tim IT saat beban >= 75%
         if (
           loadPct >= 75 &&
           prev.autoScaleServer &&
@@ -211,13 +240,11 @@ export function useOjolEngine(
           sfx.playOrderPing();
         }
 
-        // Dynamic Surge Pricing saat permintaan melampaui suplai
         const surgeRatio = demandThisTick / Math.max(0.5, driverCapacityThisTick);
         const dynamicSurgeMult = surgeRatio > 1.35 ? 1.3 : surgeRatio > 1.05 ? 1.15 : 1.0;
         const avgFare = Math.round(18000 * prev.currentEvent.tariffMult * dynamicSurgeMult);
         const commissionEarned = Math.round(wholeOrders * avgFare * (prev.commissionRate / 100));
 
-        // Pendapatan & Keausan Armada Sewaan (+ SPKLU EV + Bengkel Rekanan + Rent-to-Own)
         const evChargerBonus = (prev.garageUpgrades?.evChargerLevel || 0) * 40000;
         const workshopLevel = prev.garageUpgrades?.partnerWorkshopLevel || 0;
         const workshopWearMult = Math.max(0.65, 1 - workshopLevel * 0.1);
@@ -241,7 +268,8 @@ export function useOjolEngine(
           rentalEarned += earn;
           if (u.hasDashcam && step % 36 === 0) dashcamRatingBonus += 0.01;
 
-          const disciplineMult = (u.driverDiscipline ?? 88) >= 90 ? 0.65 : (u.driverDiscipline ?? 88) >= 80 ? 0.85 : 1.0;
+          const discipline = u.driverDiscipline ?? 88;
+          const disciplineMult = discipline >= 90 ? 0.65 : discipline >= 80 ? 0.85 : 1.0;
           const baseWear = u.hasGps ? 0.025 : 0.04;
           const wearRate = baseWear * workshopWearMult * disciplineMult;
           const nextCond = Math.max(15, Number((u.condition - wearRate).toFixed(2)));
@@ -252,7 +280,7 @@ export function useOjolEngine(
             nextDaysLeft -= 1;
             if (nextDaysLeft <= 0) {
               if (u.renterId) graduatedDriverIds.add(u.renterId);
-              continue; // Unit lunas dan menjadi milik mitra
+              continue;
             }
           }
 
@@ -305,7 +333,6 @@ export function useOjolEngine(
           };
         });
 
-        // Update Stamina & KPI Karyawan Internal
         const isHighStress =
           loadPct >= 70 ||
           prev.currentEvent.id === 'rain_storm' ||
@@ -340,7 +367,6 @@ export function useOjolEngine(
           .map((item) => ({ ...item, timeLeft: item.timeLeft - 1.3 }))
           .filter((item) => {
             if (item.kind === 'mitra' && (prev.perks.autoAdmin || activeKyc.length > 0)) {
-              // Jika stamina tim KYC rendah (<30%), 50% peluang menunda pemeriksaan ke tick berikutnya
               if (!prev.perks.autoAdmin && kycAvgStamina < 30 && Math.random() < 0.5 && item.timeLeft > 15) {
                 return true;
               }
@@ -507,7 +533,6 @@ export function useOjolEngine(
           ? commissionEarned + rentalEarned + kycOnboardingBonus
           : prev.dailyRevenue + commissionEarned + rentalEarned + kycOnboardingBonus;
 
-        // Proposal Scaling Server dari Tim IT saat beban >= 75%
         const hasItProposal = nextQueue.some((q) => q.kind === 'it_proposal');
         if (
           loadPct >= 75 &&
@@ -635,7 +660,7 @@ export function useOjolEngine(
     }, intervalMs);
 
     return () => clearInterval(interval);
-  }, [isReady, state.isSetupComplete, speed, persistLocalBackup]);
+  }, [isReady, activeUid, state.isSetupComplete, speed, persistLocalBackup]);
 
   useEffect(() => {
     if (state.isSetupComplete && state.day > 1 && state.minuteOfDay === 0) {
