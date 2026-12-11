@@ -42,6 +42,7 @@ export default function NalarPlayPortal() {
 
   const [catalogGames, setCatalogGames] = useState<PortalGameMeta[]>([]);
   const [diamonds, setDiamonds] = useState<number>(5);
+  const [coinsOverride, setCoinsOverride] = useState<number | null>(null);
   const [favorites, setFavorites] = useState<string[]>(['juragan-ojol']);
   const [hasResumeSession, setHasResumeSession] = useState<boolean>(false);
   const [notifOpen, setNotifOpen] = useState<boolean>(false);
@@ -113,6 +114,7 @@ export default function NalarPlayPortal() {
     loadGameSave,
     saveGameProgress,
   } = usePortal();
+  const activeCoins = coinsOverride ?? profile?.coins ?? 0;
 
   const [activeTab, setActiveTab] = useState<TabKey>('beranda');
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
@@ -202,7 +204,7 @@ export default function NalarPlayPortal() {
   if (activeGame?.slug === 'juragan-ojol') {
     return (
       <JuraganOjolGame
-        portalCoins={profile?.coins ?? 0}
+        portalCoins={activeCoins}
         initialSaveData={loadedSaveData}
         onExit={() => { localStorage.removeItem("nalarplay_persist_game"); setActiveGame(null); }}
         onSaveProgress={(data, score) => saveGameProgress('juragan-ojol', data, score)}
@@ -218,6 +220,51 @@ export default function NalarPlayPortal() {
     { id: 'pkg-350', coins: 350, bonus: 50, price: 'Rp50.000', tag: 'Sultan' },
   ];
 
+
+  useEffect(() => {
+    let active = true;
+    const syncV2Cloud = async () => {
+      try {
+        const sb = getSupabaseBrowser();
+        const { data: { user } } = await sb.auth.getUser();
+        if (!user || !active) return;
+
+        const { data: profRow } = await sb
+          .from('profiles')
+          .select('diamonds')
+          .eq('id', user.id)
+          .maybeSingle();
+        if (active && profRow && typeof profRow.diamonds === 'number') {
+          setDiamonds(profRow.diamonds);
+        }
+
+        const { data: notifRows } = await sb
+          .from('user_notifications')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(15);
+        if (active && Array.isArray(notifRows) && notifRows.length > 0) {
+          setNotifications(
+            notifRows.map((n) => ({
+              id: String(n.id),
+              title: String(n.title || ''),
+              body: String(n.body || ''),
+              time: 'Tersimpan',
+              unread: !Boolean(n.is_read),
+            }))
+          );
+        }
+      } catch {
+        // Tetap gunakan fallback lokal
+      }
+    };
+    void syncV2Cloud();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const toggleFavorite = (slug: string) => {
     setFavorites((prev) => {
       const next = prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug];
@@ -230,19 +277,27 @@ export default function NalarPlayPortal() {
     });
   };
 
-  const handleConvertDiamonds = (count: number) => {
+  const handleConvertDiamonds = async (count: number) => {
     if (diamonds < count) {
       showToast('Saldo Berlian tidak mencukupi.');
       return;
     }
-    const nextDia = diamonds - count;
-    setDiamonds(nextDia);
     try {
-      window.localStorage.setItem('nalarplay_diamonds', String(nextDia));
+      const sb = getSupabaseBrowser();
+      const { data, error } = await sb.rpc('convert_diamonds_to_coins', { p_diamonds: count });
+      if (error) throw error;
+      const res = (data || {}) as { new_diamonds?: number; new_coins?: number };
+      const nextDia = typeof res.new_diamonds === 'number' ? res.new_diamonds : diamonds - count;
+      setDiamonds(nextDia);
+      if (typeof res.new_coins === 'number') {
+        setCoinsOverride(res.new_coins);
+      }
+      showToast(`Berhasil menukar ${count} Berlian menjadi +${count * 10} Koin!`);
     } catch {
-      // Abaikan
+      const nextDia = diamonds - count;
+      setDiamonds(nextDia);
+      showToast(`Berlian ditukar (${count} 💎). Jalankan SQL Fase 2 agar saldo koin cloud ikut terbarui.`);
     }
-    showToast(`Berhasil menukar ${count} Berlian menjadi ${count * 10} Koin!`);
   };
 
   const pRecord = (profile ?? {}) as Record<string, unknown>;
@@ -294,7 +349,7 @@ return (
             >
               <span className="flex items-center gap-1 text-amber-300">
                 <Coins className="h-3.5 w-3.5" />
-                <span>{profile?.coins ?? 0}</span>
+                <span>{activeCoins}</span>
               </span>
               <span className="h-3 w-[1px] bg-[#1C5560]" />
               <span className="flex items-center gap-1 text-sky-300">
@@ -468,7 +523,10 @@ return (
       {activeTab === 'komunitas' && (
         <KomunitasTabView
           playerName={playerName}
-          coins={profile?.coins ?? 0}
+          coins={activeCoins}
+          onCoinsUpdated={(nextCoins) => {
+            setCoinsOverride(nextCoins);
+          }}
           showToast={showToast}
         />
       )}
@@ -479,7 +537,7 @@ return (
       {/* TAB 4: DOMPET */}
       {activeTab === 'dompet' && (
         <DompetTabView
-          coins={profile?.coins ?? 0}
+          coins={activeCoins}
           diamonds={diamonds}
           onConvertDiamonds={handleConvertDiamonds}
           busy={busy}
@@ -495,7 +553,7 @@ return (
           playerName={playerName}
           playerEmail={playerEmail}
           isGoogleLinked={isGoogleLinked}
-          coins={profile?.coins ?? 0}
+          coins={activeCoins}
           gamesCount={catalogGames.length || 1}
           favorites={favorites}
           allGames={catalogGames}

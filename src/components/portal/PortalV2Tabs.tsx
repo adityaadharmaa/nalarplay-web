@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Award,
   Bell,
@@ -9,13 +9,11 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
-  Clock,
   Coins,
   Copy,
   Crown,
   Film,
   Flame,
-  Gamepad2,
   Gem,
   Gift,
   Heart,
@@ -29,15 +27,13 @@ import {
   Search,
   Send,
   Settings,
-  ShieldCheck,
   Sparkles,
   Trophy,
   UserPlus,
-  Users,
   Video,
   X,
-  Zap,
 } from 'lucide-react';
+import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import type { PortalGameMeta } from './GameDetailModal';
 
 export interface TopupPkg {
@@ -56,6 +52,34 @@ export interface PortalNotificationItem {
   unread: boolean;
 }
 
+interface CommunityPostRow {
+  id: string;
+  is_pinned: boolean;
+  author_name: string;
+  category: 'Umum' | 'Saran Fitur' | 'Lapor Bug';
+  title: string;
+  body: string;
+  likes_count: number;
+  comments_count: number;
+  created_at: string;
+}
+
+interface CommunityCommentRow {
+  id: string;
+  author_name: string;
+  body: string;
+  created_at: string;
+}
+
+interface CreatorClipRow {
+  id: string;
+  game_title: string;
+  video_url: string;
+  views_count: number;
+  reward_coins: number;
+  status: string;
+}
+
 const AVATAR_PRESETS = [
   { id: 'cyber-n', label: 'Nalar Mint', bg: 'from-[#64F7B8] to-[#0D9488]', icon: '⚡' },
   { id: 'ojol-pro', label: 'Juragan EV', bg: 'from-sky-400 to-cyan-700', icon: '🛵' },
@@ -68,6 +92,16 @@ const COVER_PRESETS = [
   { id: 'mint-aurora', label: 'Mint Aurora', cls: 'from-[#114B46] via-[#0B2E34] to-[#06181C]' },
   { id: 'sunset-gold', label: 'Nusantara Gold', cls: 'from-[#3F2E14] via-[#132E33] to-[#061619]' },
 ];
+
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return 'Baru saja';
+  const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  if (diffMin < 1) return 'Baru saja';
+  if (diffMin < 60) return `${diffMin} mnt lalu`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} jam lalu`;
+  return `${Math.floor(diffHr / 24)} hr lalu`;
+}
 
 export function NotificationDrawer({
   open,
@@ -134,61 +168,285 @@ export function NotificationDrawer({
 export function KomunitasTabView({
   playerName,
   coins,
+  onCoinsUpdated,
   showToast,
 }: {
   playerName: string;
   coins: number;
+  onCoinsUpdated?: (nextCoins: number) => void;
   showToast: (msg: string) => void;
 }) {
   const [topicFilter, setTopicFilter] = useState<'Semua' | 'Umum' | 'Saran Fitur' | 'Lapor Bug'>('Semua');
   const [sortBy, setSortBy] = useState<'Terbaru' | 'Populer'>('Terbaru');
   const [searchTopic, setSearchTopic] = useState('');
   const [likedIds, setLikedIds] = useState<string[]>([]);
+  const [posts, setPosts] = useState<CommunityPostRow[]>([]);
+  const [loadingPosts, setLoadingPosts] = useState(true);
+
+  // Server Crowdfunding State
+  const [totalServerIdr, setTotalServerIdr] = useState(850000);
+  const [supporterCount, setSupporterCount] = useState(52);
+  const [donateModalOpen, setDonateModalOpen] = useState(false);
+  const [donateCoins, setDonateCoins] = useState(10);
+  const [donateMsg, setDonateMsg] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  // Creator Clip State
   const [clipModalOpen, setClipModalOpen] = useState(false);
   const [clipUrl, setClipUrl] = useState('');
   const [clipGame, setClipGame] = useState('Juragan Ojol & Rental');
-  const [submittedClips, setSubmittedClips] = useState<
-    { id: string; url: string; game: string; status: string }[]
-  >([]);
+  const [myClips, setMyClips] = useState<CreatorClipRow[]>([]);
+
+  // New Post & Comments State
   const [postModalOpen, setPostModalOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newBody, setNewBody] = useState('');
   const [newCat, setNewCat] = useState<'Umum' | 'Saran Fitur' | 'Lapor Bug'>('Umum');
-  const [posts, setPosts] = useState<{ id: string; pinned: boolean; author: string; category: "Umum" | "Saran Fitur" | "Lapor Bug"; title: string; body: string; likes: number; comments: number; time: string }[]>([
-    {
-      id: 'pin-1',
-      pinned: true,
-      author: 'Tim NalarPlay',
-      category: 'Umum' as const,
-      title: 'Posting diskusi bermanfaat & pamer rekor armada bisa dapat bonus Koin!',
-      body: 'Bagikan strategi efisiensi server, rasio mitra cabang regional, atau masukan fitur baru untuk Juragan Ojol & Rental.',
-      likes: 28,
-      comments: 9,
-      time: 'Disematkan',
-    },
-    {
-      id: 'post-2',
-      pinned: false,
-      author: 'Raka Pratama',
-      category: 'Saran Fitur' as const,
-      title: 'Tambahkan leaderboard mingguan omzet bersih antar cabang regional',
-      body: 'Seru kalau ada papan peringkat juragan dengan rasio user/mitra paling sehat tanpa server overload.',
-      likes: 19,
-      comments: 6,
-      time: '2 jam lalu',
-    },
-    {
-      id: 'post-3',
-      pinned: false,
-      author: 'Dina Ayu',
-      category: 'Umum' as const,
-      title: 'Tips tembus 120+ mitra dengan 2 Cabang Regional & Auto-Scale Tier 3',
-      body: 'Rekrut 2 staf IT Server sebelum buka cabang ke-2 supaya beban server tetap di bawah 70%.',
-      likes: 14,
-      comments: 4,
-      time: '5 jam lalu',
-    },
-  ]);
+  const [activeCommentsPost, setActiveCommentsPost] = useState<CommunityPostRow | null>(null);
+  const [commentsList, setCommentsList] = useState<CommunityCommentRow[]>([]);
+  const [commentDraft, setCommentDraft] = useState('');
+
+  const loadCommunityData = useCallback(async () => {
+    try {
+      const sb = getSupabaseBrowser();
+      const { data: postRows } = await sb
+        .from('community_posts')
+        .select('*')
+        .order('is_pinned', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(40);
+
+      if (Array.isArray(postRows)) {
+        setPosts(
+          postRows.map((r) => ({
+            id: String(r.id),
+            is_pinned: Boolean(r.is_pinned),
+            author_name: String(r.author_name || 'Juragan Nalar'),
+            category: (['Umum', 'Saran Fitur', 'Lapor Bug'].includes(String(r.category))
+              ? String(r.category)
+              : 'Umum') as CommunityPostRow['category'],
+            title: String(r.title || ''),
+            body: String(r.body || ''),
+            likes_count: Number(r.likes_count || 0),
+            comments_count: Number(r.comments_count || 0),
+            created_at: String(r.created_at || ''),
+          }))
+        );
+      }
+
+      const { data: donRows } = await sb.from('server_donations').select('amount_idr');
+      if (Array.isArray(donRows) && donRows.length > 0) {
+        const sum = donRows.reduce((acc, row) => acc + Number(row.amount_idr || 0), 0);
+        setTotalServerIdr(sum);
+        setSupporterCount(51 + donRows.length);
+      }
+
+      const {
+        data: { user },
+      } = await sb.auth.getUser();
+      if (user) {
+        const { data: likeRows } = await sb
+          .from('community_post_likes')
+          .select('post_id')
+          .eq('user_id', user.id);
+        if (Array.isArray(likeRows)) {
+          setLikedIds(likeRows.map((l) => String(l.post_id)));
+        }
+
+        const { data: clipRows } = await sb
+          .from('creator_clips')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false });
+        if (Array.isArray(clipRows)) {
+          setMyClips(
+            clipRows.map((c) => ({
+              id: String(c.id),
+              game_title: String(c.game_title || ''),
+              video_url: String(c.video_url || ''),
+              views_count: Number(c.views_count || 0),
+              reward_coins: Number(c.reward_coins || 0),
+              status: String(c.status || 'pending'),
+            }))
+          );
+        }
+      }
+    } catch {
+      // Tetap aman jika tabel belum dimigrasi
+    } finally {
+      setLoadingPosts(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCommunityData();
+  }, [loadCommunityData]);
+
+  const openPostComments = async (post: CommunityPostRow) => {
+    setActiveCommentsPost(post);
+    setCommentsList([]);
+    try {
+      const sb = getSupabaseBrowser();
+      const { data } = await sb
+        .from('community_comments')
+        .select('*')
+        .eq('post_id', post.id)
+        .order('created_at', { ascending: true });
+      if (Array.isArray(data)) {
+        setCommentsList(
+          data.map((c) => ({
+            id: String(c.id),
+            author_name: String(c.author_name || 'Juragan Nalar'),
+            body: String(c.body || ''),
+            created_at: String(c.created_at || ''),
+          }))
+        );
+      }
+    } catch {
+      // Abaikan
+    }
+  };
+
+  const submitComment = async () => {
+    if (!activeCommentsPost || !commentDraft.trim() || submitting) return;
+    setSubmitting(true);
+    try {
+      const sb = getSupabaseBrowser();
+      const {
+        data: { user },
+      } = await sb.auth.getUser();
+      const bodyText = commentDraft.trim();
+      const { error } = await sb.from('community_comments').insert({
+        post_id: activeCommentsPost.id,
+        user_id: user?.id ?? null,
+        author_name: playerName,
+        body: bodyText,
+      });
+      if (error) throw error;
+      setCommentDraft('');
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === activeCommentsPost.id ? { ...p, comments_count: p.comments_count + 1 } : p
+        )
+      );
+      await openPostComments(activeCommentsPost);
+      showToast('Balasan diskusi terkirim!');
+    } catch {
+      showToast('Gagal mengirim komentar. Pastikan SQL Fase 2 sudah dijalankan.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleToggleLike = async (postId: string) => {
+    const already = likedIds.includes(postId);
+    setLikedIds((prev) => (already ? prev.filter((x) => x !== postId) : [...prev, postId]));
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId ? { ...p, likes_count: Math.max(0, p.likes_count + (already ? -1 : 1)) } : p
+      )
+    );
+
+    try {
+      const sb = getSupabaseBrowser();
+      const { data, error } = await sb.rpc('toggle_community_like', { p_post_id: postId });
+      if (!error && typeof data === 'number') {
+        setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, likes_count: data } : p)));
+      }
+    } catch {
+      // Abaikan
+    }
+  };
+
+  const handleCreatePost = async () => {
+    if (!newTitle.trim() || !newBody.trim() || submitting) {
+      showToast('Judul dan isi diskusi wajib diisi.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const sb = getSupabaseBrowser();
+      const {
+        data: { user },
+      } = await sb.auth.getUser();
+      const { error } = await sb.from('community_posts').insert({
+        user_id: user?.id ?? null,
+        author_name: playerName,
+        category: newCat,
+        title: newTitle.trim(),
+        body: newBody.trim(),
+      });
+      if (error) throw error;
+      setNewTitle('');
+      setNewBody('');
+      setPostModalOpen(false);
+      showToast('Topik diskusi berhasil dipublikasikan!');
+      await loadCommunityData();
+    } catch {
+      showToast('Gagal menyimpan topik. Pastikan skema SQL Fase 2 sudah dijalankan.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmitClip = async () => {
+    if (!clipUrl.trim() || submitting) {
+      showToast('Masukkan tautan video klip terlebih dahulu.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const sb = getSupabaseBrowser();
+      const {
+        data: { user },
+      } = await sb.auth.getUser();
+      if (!user) throw new Error('Sesi tidak ditemukan');
+      const { error } = await sb.from('creator_clips').insert({
+        user_id: user.id,
+        author_name: playerName,
+        game_title: clipGame.trim() || 'Juragan Ojol & Rental',
+        video_url: clipUrl.trim(),
+      });
+      if (error) throw error;
+      setClipUrl('');
+      setClipModalOpen(false);
+      showToast('Link klip berhasil dikirim ke database untuk ditinjau!');
+      await loadCommunityData();
+    } catch {
+      showToast('Gagal mengirim klip. Pastikan SQL Fase 2 sudah dijalankan di Supabase.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleServerDonation = async () => {
+    if (coins < donateCoins || submitting) {
+      showToast('Saldo koin tidak mencukupi untuk nominal donasi ini.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const sb = getSupabaseBrowser();
+      const { data, error } = await sb.rpc('donate_coins_to_server', {
+        p_coins: donateCoins,
+        p_donor_name: playerName,
+        p_message: donateMsg.trim(),
+      });
+      if (error) throw error;
+      const res = (data || {}) as { new_coins?: number; amount_idr?: number };
+      if (typeof res.new_coins === 'number') {
+        onCoinsUpdated?.(res.new_coins);
+      }
+      setDonateMsg('');
+      setDonateModalOpen(false);
+      showToast(`Terima kasih! Donasi ${donateCoins} Koin untuk server berhasil dicatat.`);
+      await loadCommunityData();
+    } catch {
+      showToast('Donasi gagal diproses. Pastikan RPC Fase 2 sudah aktif di Supabase.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const filteredPosts = posts
     .filter((p) => {
@@ -198,10 +456,12 @@ export function KomunitasTabView({
       return matchCat && matchQ;
     })
     .sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      if (sortBy === 'Populer') return b.likes - a.likes;
+      if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+      if (sortBy === 'Populer') return b.likes_count - a.likes_count;
       return 0;
     });
+
+  const serverProgressPct = Math.min(100, Math.max(8, Math.round((totalServerIdr / 6000000) * 100)));
 
   return (
     <main className="space-y-4 px-4 pb-28 pt-4">
@@ -238,8 +498,8 @@ export function KomunitasTabView({
 
         <div className="mt-3.5 flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-zinc-300">
-            {submittedClips.length > 0
-              ? `${submittedClips.length} klip terkirim menunggu review`
+            {myClips.length > 0
+              ? `${myClips.length} klip kamu tercatat di sistem`
               : 'Gratis diikuti semua pemain'}
           </span>
           <button
@@ -261,29 +521,27 @@ export function KomunitasTabView({
             </p>
             <h3 className="mt-0.5 text-sm font-black text-white">Dukung Biaya Server</h3>
             <p className="mt-0.5 text-xs text-zinc-300">
-              <span className="font-extrabold text-[#64F7B8]">Rp850.000</span> dari Rp6.000.000 · 52
-              pendukung
+              <span className="font-extrabold text-[#64F7B8]">
+                Rp{totalServerIdr.toLocaleString('id-ID')}
+              </span>{' '}
+              dari Rp6.000.000 · {supporterCount} pendukung
             </p>
           </div>
           <button
             type="button"
-            onClick={() =>
-              showToast(
-                coins >= 10
-                  ? 'Terima kasih! Fitur donasi Koin & QRIS aktif di pembaruan sinkronisasi server.'
-                  : 'Saldo koin minimal 10 Koin atau gunakan QRIS untuk mendukung server.'
-              )
-            }
+            onClick={() => setDonateModalOpen(true)}
             className="rounded-xl bg-[#113A42] px-3.5 py-2 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/40"
           >
             Donasi
           </button>
         </div>
 
-        {/* Segmented Progress Bar */}
         <div className="mt-3.5">
           <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#051316] p-0.5 ring-1 ring-[#184B54]">
-            <div className="h-full w-[22%] rounded-full bg-gradient-to-r from-[#64F7B8] to-sky-400" />
+            <div
+              style={{ width: `${serverProgressPct}%` }}
+              className="h-full rounded-full bg-gradient-to-r from-[#64F7B8] to-sky-400 transition-all"
+            />
           </div>
           <div className="mt-2.5 space-y-1.5 text-[11px]">
             <div className="flex items-center justify-between text-[#64F7B8]">
@@ -295,11 +553,11 @@ export function KomunitasTabView({
             </div>
             <div className="flex items-center justify-between text-zinc-400">
               <span>Rp1.500.000 · Server 3 Bulan</span>
-              <span>Target Berikutnya</span>
+              <span>{totalServerIdr >= 1500000 ? 'Tercapai' : 'Target Berikutnya'}</span>
             </div>
             <div className="flex items-center justify-between text-zinc-500">
               <span>Rp6.000.000 · Server 1 Tahun</span>
-              <span>Terkunci</span>
+              <span>{totalServerIdr >= 6000000 ? 'Tercapai' : 'Terkunci'}</span>
             </div>
           </div>
         </div>
@@ -356,52 +614,64 @@ export function KomunitasTabView({
 
       {/* Post List */}
       <div className="space-y-2.5">
-        {filteredPosts.map((post) => {
-          const isLiked = likedIds.includes(post.id);
-          return (
-            <div
-              key={post.id}
-              className="rounded-2xl border border-[#184B54] bg-[#092024]/90 p-3.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#13424B] text-[11px] font-black text-[#64F7B8]">
-                    {post.author.slice(0, 1).toUpperCase()}
-                  </span>
-                  <span className="text-xs font-bold text-zinc-200">{post.author}</span>
-                  <span className="rounded-md bg-[#0F3138] px-2 py-0.5 text-[10px] font-semibold text-sky-300">
-                    {post.category}
+        {loadingPosts && posts.length === 0 ? (
+          <div className="rounded-2xl border border-[#184B54] bg-[#092024] p-6 text-center text-xs text-zinc-400">
+            Memuat diskusi komunitas...
+          </div>
+        ) : filteredPosts.length === 0 ? (
+          <div className="rounded-2xl border border-[#184B54] bg-[#092024] p-6 text-center text-xs text-zinc-400">
+            Belum ada topik pada kategori ini. Jadilah yang pertama membuat diskusi!
+          </div>
+        ) : (
+          filteredPosts.map((post) => {
+            const isLiked = likedIds.includes(post.id);
+            return (
+              <div
+                key={post.id}
+                className="rounded-2xl border border-[#184B54] bg-[#092024]/90 p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#13424B] text-[11px] font-black text-[#64F7B8]">
+                      {post.author_name.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="text-xs font-bold text-zinc-200">{post.author_name}</span>
+                    <span className="rounded-md bg-[#0F3138] px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                      {post.category}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-zinc-400">
+                    {post.is_pinned ? 'Disematkan' : formatRelativeTime(post.created_at)}
                   </span>
                 </div>
-                <span className="text-[10px] text-zinc-400">{post.time}</span>
-              </div>
 
-              <h4 className="mt-2 text-sm font-extrabold leading-snug text-white">{post.title}</h4>
-              <p className="mt-1 text-xs leading-relaxed text-zinc-300">{post.body}</p>
+                <h4 className="mt-2 text-sm font-extrabold leading-snug text-white">{post.title}</h4>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-300">{post.body}</p>
 
-              <div className="mt-3 flex items-center gap-3 border-t border-[#143E46] pt-2.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLikedIds((prev) =>
-                      prev.includes(post.id) ? prev.filter((x) => x !== post.id) : [...prev, post.id]
-                    )
-                  }
-                  className={`flex items-center gap-1 rounded-lg px-2 py-1 font-bold ${
-                    isLiked ? 'bg-[#64F7B8]/15 text-[#64F7B8]' : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  <Heart className={`h-3.5 w-3.5 ${isLiked ? 'fill-current' : ''}`} />
-                  <span>{post.likes + (isLiked ? 1 : 0)}</span>
-                </button>
-                <span className="flex items-center gap-1 text-zinc-400">
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  <span>{post.comments} balasan</span>
-                </span>
+                <div className="mt-3 flex items-center gap-3 border-t border-[#143E46] pt-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleLike(post.id)}
+                    className={`flex items-center gap-1 rounded-lg px-2 py-1 font-bold ${
+                      isLiked ? 'bg-[#64F7B8]/15 text-[#64F7B8]' : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <Heart className={`h-3.5 w-3.5 ${isLiked ? 'fill-current' : ''}`} />
+                    <span>{post.likes_count}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openPostComments(post)}
+                    className="flex items-center gap-1 rounded-lg px-2 py-1 text-zinc-300 hover:bg-[#10343B]"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5 text-sky-300" />
+                    <span>{post.comments_count} balasan</span>
+                  </button>
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
 
       {/* Floating New Topic Button */}
@@ -415,6 +685,59 @@ export function KomunitasTabView({
           <span>Postingan Baru</span>
         </button>
       </div>
+
+      {/* Modal Donasi Server via Koin */}
+      {donateModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-[420px] rounded-3xl border border-[#1E5964] bg-[#081E22] p-4 text-white">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-[#64F7B8]">Dukung Server dengan Koin</h3>
+              <button onClick={() => setDonateModalOpen(false)} className="rounded-lg bg-[#11373F] p-1.5">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 space-y-3 text-xs">
+              <p className="text-zinc-300">
+                Saldo aktifmu: <span className="font-black text-amber-300">{coins} Koin</span> (1 Koin =
+                Rp200 dukungan server).
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {[10, 25, 50].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setDonateCoins(amt)}
+                    className={`rounded-xl py-2 font-black ${
+                      donateCoins === amt
+                        ? 'bg-[#64F7B8] text-[#05181B]'
+                        : 'bg-[#0F3138] text-zinc-200'
+                    }`}
+                  >
+                    {amt} Koin
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={donateMsg}
+                onChange={(e) => setDonateMsg(e.target.value)}
+                placeholder="Pesan dukungan singkat (opsional)..."
+                className="w-full rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
+              />
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleServerDonation()}
+                className="w-full rounded-xl bg-[#64F7B8] py-2.5 font-black text-[#05181B]"
+              >
+                {submitting
+                  ? 'Memproses...'
+                  : `Kirim Dukungan ${donateCoins} Koin (Rp${(donateCoins * 200).toLocaleString('id-ID')})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Submit Klip */}
       {clipModalOpen && (
@@ -448,23 +771,29 @@ export function KomunitasTabView({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  if (!clipUrl.trim()) {
-                    showToast('Masukkan tautan video klip terlebih dahulu.');
-                    return;
-                  }
-                  setSubmittedClips((prev) => [
-                    { id: String(Date.now()), url: clipUrl.trim(), game: clipGame, status: 'Menunggu Verifikasi' },
-                    ...prev,
-                  ]);
-                  setClipUrl('');
-                  setClipModalOpen(false);
-                  showToast('Link klip berhasil dikirim untuk ditinjau admin!');
-                }}
+                disabled={submitting}
+                onClick={() => void handleSubmitClip()}
                 className="w-full rounded-xl bg-[#64F7B8] py-2.5 font-black text-[#05181B]"
               >
-                Kirim Klip Sekarang
+                {submitting ? 'Mengirim...' : 'Kirim Klip Sekarang'}
               </button>
+
+              {myClips.length > 0 && (
+                <div className="border-t border-[#15424B] pt-2.5">
+                  <p className="font-bold text-zinc-300">Riwayat Klip Terkirim:</p>
+                  <div className="mt-1.5 max-h-28 space-y-1.5 overflow-y-auto">
+                    {myClips.map((c) => (
+                      <div
+                        key={c.id}
+                        className="flex items-center justify-between rounded-lg bg-[#061619] px-2.5 py-1.5 text-[11px]"
+                      >
+                        <span className="truncate pr-2 text-zinc-300">{c.video_url}</span>
+                        <span className="shrink-0 font-bold text-amber-300">{c.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -511,33 +840,69 @@ export function KomunitasTabView({
               />
               <button
                 type="button"
-                onClick={() => {
-                  if (!newTitle.trim() || !newBody.trim()) {
-                    showToast('Judul dan isi diskusi wajib diisi.');
-                    return;
-                  }
-                  setPosts((prev) => [
-                    {
-                      id: String(Date.now()),
-                      pinned: false,
-                      author: playerName,
-                      category: newCat,
-                      title: newTitle.trim(),
-                      body: newBody.trim(),
-                      likes: 1,
-                      comments: 0,
-                      time: 'Baru saja',
-                    },
-                    ...prev,
-                  ]);
-                  setNewTitle('');
-                  setNewBody('');
-                  setPostModalOpen(false);
-                  showToast('Topik baru berhasil dipublikasikan!');
-                }}
+                disabled={submitting}
+                onClick={() => void handleCreatePost()}
                 className="w-full rounded-xl bg-[#64F7B8] py-2.5 font-black text-[#05181B]"
               >
-                Publikasikan Topik
+                {submitting ? 'Menyimpan...' : 'Publikasikan Topik'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Komentar Diskusi */}
+      {activeCommentsPost && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center">
+          <div className="flex max-h-[82vh] w-full max-w-[440px] flex-col rounded-3xl border border-[#1E5964] bg-[#081E22] p-4 text-white">
+            <div className="flex items-center justify-between border-b border-[#15424B] pb-2.5">
+              <h3 className="line-clamp-1 pr-2 text-xs font-black text-[#64F7B8]">
+                {activeCommentsPost.title}
+              </h3>
+              <button
+                onClick={() => setActiveCommentsPost(null)}
+                className="rounded-lg bg-[#11373F] p-1.5"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="my-3 flex-1 space-y-2 overflow-y-auto text-xs">
+              {commentsList.length === 0 ? (
+                <p className="py-6 text-center text-zinc-400">Belum ada balasan. Tulis komentar pertama!</p>
+              ) : (
+                commentsList.map((cm) => (
+                  <div key={cm.id} className="rounded-2xl bg-[#061619] p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-extrabold text-[#64F7B8]">{cm.author_name}</span>
+                      <span className="text-[10px] text-zinc-500">
+                        {formatRelativeTime(cm.created_at)}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-zinc-200">{cm.body}</p>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={commentDraft}
+                onChange={(e) => setCommentDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void submitComment();
+                }}
+                placeholder="Tulis balasan diskusi..."
+                className="flex-1 rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-xs text-white"
+              />
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void submitComment()}
+                className="flex items-center justify-center rounded-xl bg-[#64F7B8] px-3.5 text-[#05181B]"
+              >
+                <Send className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -556,10 +921,10 @@ export function PesanTabView({ showToast }: { showToast: (msg: string) => void }
   >({});
 
   const onlinePlayers = [
-    { id: 'raka', name: 'Raka P.', role: 'Juragan Cabang 3', online: true },
-    { id: 'dina', name: 'Dina Ayu', role: 'Top Fleet EV', online: true },
-    { id: 'bima', name: 'Bima S.', role: 'Kreator Klip', online: false },
-    { id: 'admin', name: 'Support NalarPlay', role: 'Official', online: true },
+    { id: 'raka', name: 'Raka P.', online: true },
+    { id: 'dina', name: 'Dina Ayu', online: true },
+    { id: 'bima', name: 'Bima S.', online: false },
+    { id: 'admin', name: 'Support NalarPlay', online: true },
   ];
 
   const threadKeys = Object.keys(threads);
@@ -592,7 +957,6 @@ export function PesanTabView({ showToast }: { showToast: (msg: string) => void }
         </button>
       </div>
 
-      {/* Active Players Strip */}
       <div className="rounded-2xl border border-[#184B54] bg-[#081E22]/90 p-3">
         <p className="text-[11px] font-bold text-zinc-400">Pemain Aktif Sekarang</p>
         <div className="mt-2.5 flex gap-3 overflow-x-auto pb-1">
@@ -743,7 +1107,6 @@ export function DompetTabView({
 
   return (
     <main className="space-y-4 px-4 pb-28 pt-4">
-      {/* Holographic Dual-Currency Balance Card */}
       <div className="relative overflow-hidden rounded-3xl border border-[#64F7B8]/40 bg-gradient-to-br from-[#0F3F47] via-[#09262B] to-[#051417] p-5 shadow-[0_14px_34px_rgba(0,0,0,0.5)]">
         <div className="flex items-start justify-between gap-2">
           <div>
@@ -776,7 +1139,6 @@ export function DompetTabView({
         </p>
       </div>
 
-      {/* Tukar Berlian ke Koin */}
       <button
         type="button"
         onClick={() => setSectionOpen(sectionOpen === 'convert' ? 'none' : 'convert')}
@@ -788,7 +1150,7 @@ export function DompetTabView({
           </div>
           <div>
             <p className="text-xs font-extrabold text-white">Tukar Berlian ke Koin</p>
-            <p className="text-[11px] text-zinc-400">Kurs aktif: 1 Berlian = 10 Koin</p>
+            <p className="text-[11px] text-zinc-400">Kurs aktif: 1 Berlian = 10 Koin (Sync Supabase)</p>
           </div>
         </div>
         <ChevronRight className="h-4 w-4 text-zinc-400" />
@@ -826,7 +1188,6 @@ export function DompetTabView({
         </div>
       )}
 
-      {/* NalarPass Membership */}
       <div className="space-y-2">
         <h2 className="text-sm font-extrabold text-white">Membership</h2>
         <button
@@ -839,9 +1200,7 @@ export function DompetTabView({
               <Crown className="h-6 w-6" />
             </div>
             <div>
-              <div className="flex items-center gap-1.5">
-                <p className="text-xs font-black text-white">NalarPass VIP · Rp59.000</p>
-              </div>
+              <p className="text-xs font-black text-white">NalarPass VIP · Rp59.000</p>
               <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-300">
                 Diskon Rp40.000 member baru, +3.000 Koin bulanan, & diskon top-up 15%.
               </p>
@@ -873,7 +1232,6 @@ export function DompetTabView({
         )}
       </div>
 
-      {/* Beli Koin & Riwayat */}
       <div className="overflow-hidden rounded-3xl border border-[#184B54] bg-[#081E22]">
         <button
           type="button"
@@ -945,7 +1303,7 @@ export function DompetTabView({
               <span className="font-black text-[#64F7B8]">{coins} Koin</span>
             </div>
             <p className="mt-1 text-[11px] text-zinc-400">
-              Semua mutasi top-up QRIS & hadiah harian tercatat otomatis di server Supabase NalarPlay.
+              Semua mutasi top-up QRIS, konversi berlian, & donasi tercatat otomatis di server Supabase NalarPlay.
             </p>
           </div>
         )}
@@ -998,7 +1356,6 @@ export function ProfilTabView({
 
   return (
     <main className="space-y-4 px-4 pb-28 pt-4">
-      {/* Player Identity Banner Card */}
       <div className="overflow-hidden rounded-3xl border border-[#1E5964] bg-[#081E22] shadow-xl">
         <div className={`relative h-28 bg-gradient-to-r ${activeCover.cls} p-3`}>
           <button
@@ -1066,7 +1423,6 @@ export function ProfilTabView({
         </div>
       </div>
 
-      {/* 3-Column Player Stats */}
       <div className="grid grid-cols-3 divide-x divide-[#17464F] rounded-2xl border border-[#184B54] bg-[#081E22] py-3.5 text-center">
         <div>
           <p className="text-base font-black text-white">{Math.max(1, gamesCount)}</p>
@@ -1082,39 +1438,13 @@ export function ProfilTabView({
         </div>
       </div>
 
-      {/* Ecosystem Menu List */}
       <div className="divide-y divide-[#143D45] overflow-hidden rounded-3xl border border-[#184B54] bg-[#081E22]">
         {[
-          {
-            key: 'akun' as const,
-            title: 'Akun',
-            desc: 'Profil, keamanan, dan sinkronisasi Google.',
-            icon: Settings,
-          },
-          {
-            key: 'koleksi' as const,
-            title: 'Koleksi',
-            desc: `${favoriteGames.length} game favorit tersimpan siap dimainkan.`,
-            icon: Bookmark,
-          },
-          {
-            key: 'prestasi' as const,
-            title: 'Prestasi Pemain',
-            desc: 'Peringkat, rekor armada, dan lencana pencapaian.',
-            icon: Trophy,
-          },
-          {
-            key: 'misi' as const,
-            title: 'Misi & Undang Teman',
-            desc: 'Absen harian, misi koin, dan kode undangan teman.',
-            icon: Gift,
-          },
-          {
-            key: 'klip' as const,
-            title: 'Klip untuk NalarPlay',
-            desc: 'Unggah klip TikTok/Shorts game kami dan dapat koin.',
-            icon: Video,
-          },
+          { key: 'akun' as const, title: 'Akun', desc: 'Profil, keamanan, dan sinkronisasi Google.', icon: Settings },
+          { key: 'koleksi' as const, title: 'Koleksi', desc: `${favoriteGames.length} game favorit tersimpan.`, icon: Bookmark },
+          { key: 'prestasi' as const, title: 'Prestasi Pemain', desc: 'Peringkat, rekor armada, dan lencana.', icon: Trophy },
+          { key: 'misi' as const, title: 'Misi & Undang Teman', desc: 'Absen harian, misi koin, dan kode referral.', icon: Gift },
+          { key: 'klip' as const, title: 'Klip untuk NalarPlay', desc: 'Unggah klip TikTok/Shorts dan dapat koin.', icon: Video },
         ].map((item) => {
           const IconComp = item.icon;
           return (
@@ -1139,7 +1469,6 @@ export function ProfilTabView({
         })}
       </div>
 
-      {/* Sub-Menu Detail Modal */}
       {activeSubModal && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center">
           <div className="max-h-[82vh] w-full max-w-[450px] overflow-y-auto rounded-3xl border border-[#1E5964] bg-[#081E22] p-4 text-white">
@@ -1201,7 +1530,7 @@ export function ProfilTabView({
               <div className="mt-3 space-y-2.5 text-xs">
                 {favoriteGames.length === 0 ? (
                   <p className="py-6 text-center text-zinc-400">
-                    Belum ada game favorit. Tekan ikon hati di kartu game pada Beranda untuk menyimpannya di sini.
+                    Belum ada game favorit. Tekan ikon hati di kartu game pada Beranda untuk menyimpannya.
                   </p>
                 ) : (
                   favoriteGames.map((g) => (
