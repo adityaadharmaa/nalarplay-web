@@ -9,7 +9,7 @@ import {
   Coffee,
   Cpu,
   GraduationCap,
-  MapPinPlus,
+  MapPin,
   Plus,
   Server,
   Sparkles,
@@ -223,7 +223,7 @@ export function KantorTab({
         ) : (
           <div className="mt-3 rounded-xl border border-sky-400/30 bg-[#07191C] p-3">
             <div className="flex items-center gap-1.5">
-              <MapPinPlus className="h-4 w-4 text-sky-400" />
+              <MapPin className="h-4 w-4 text-sky-400" />
               <p className="text-xs font-extrabold text-white">Buka Cabang Regional (+30 Kuota Mitra)</p>
             </div>
             <p className="mt-1 text-[11px] text-zinc-400">

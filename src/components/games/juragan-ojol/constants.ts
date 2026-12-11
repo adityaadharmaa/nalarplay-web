@@ -610,3 +610,4 @@ export function buildScenarioTask(seed: number, forceMitra: boolean): IncomingTa
     timeLeft: 100,
   };
 }
+export { WORLD_EVENTS } from '@/types/ojol-game';
