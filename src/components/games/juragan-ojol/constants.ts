@@ -116,6 +116,11 @@ export function createStaffMember(role: StaffRole, level: number): StaffMember {
     level,
     dailySalary: 140000,
     specialty: dir.specialties[idx],
+    stamina: 100,
+    skillLevel: 1,
+    assignment: 'hq',
+    tasksHandled: 0,
+    valueSaved: 0,
   };
 }
 
@@ -370,7 +375,21 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
   const motorCount = typeof raw.motorDrivers === 'number' ? raw.motorDrivers : 1;
   const carCount = typeof raw.carDrivers === 'number' ? raw.carDrivers : 0;
 
-  let hydratedDrivers: DriverMember[] = Array.isArray(raw.drivers) ? (raw.drivers as DriverMember[]) : [];
+  let hydratedDrivers: DriverMember[] = Array.isArray(raw.drivers)
+    ? (raw.drivers as Partial<DriverMember>[]).map((d, idx) => ({
+        id: d.id || `drv-hyd-${idx}`,
+        name: d.name || APPLICANT_NAMES[idx % APPLICANT_NAMES.length],
+        vehicleType: d.vehicleType === 'Mobil' ? 'Mobil' : 'Motor',
+        tier: d.tier || 'reguler',
+        ordersCompleted: d.ordersCompleted || 0,
+        onlineHours: d.onlineHours || 0,
+        rating: typeof d.rating === 'number' ? d.rating : 4.6,
+        completionRate: typeof d.completionRate === 'number' ? d.completionRate : 95,
+        assignedFleetId: d.assignedFleetId,
+        ownedVehicleBonus: Boolean(d.ownedVehicleBonus),
+      }))
+    : [];
+
   if (hydratedDrivers.length === 0 && motorCount + carCount > 0) {
     for (let i = 0; i < motorCount; i++) {
       hydratedDrivers.push({
@@ -382,6 +401,7 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
         onlineHours: 10,
         rating: 4.6,
         completionRate: 94,
+        ownedVehicleBonus: false,
       });
     }
     for (let i = 0; i < carCount; i++) {
@@ -394,6 +414,7 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
         onlineHours: 12,
         rating: 4.65,
         completionRate: 95,
+        ownedVehicleBonus: false,
       });
     }
   }
@@ -415,16 +436,21 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
           .replace(/^Wuling\b/i, 'Wulang')
           .replace(/^BYD\b/i, 'BYO');
 
-        const matchedDriver = hydratedDrivers.find(
-          (d) =>
-            !usedDriverIds.has(d.id) &&
-            d.vehicleType === category &&
-            (tierReq === 'reguler'
-              ? true
-              : tierReq === 'andalan'
-              ? d.tier === 'andalan' || d.tier === 'prioritas'
-              : d.tier === 'prioritas')
-        );
+        const existingDriver = u.renterId
+          ? hydratedDrivers.find((d) => d.id === u.renterId && !usedDriverIds.has(d.id))
+          : undefined;
+        const matchedDriver =
+          existingDriver ||
+          hydratedDrivers.find(
+            (d) =>
+              !usedDriverIds.has(d.id) &&
+              d.vehicleType === category &&
+              (tierReq === 'reguler'
+                ? true
+                : tierReq === 'andalan'
+                ? d.tier === 'andalan' || d.tier === 'prioritas'
+                : d.tier === 'prioritas')
+          );
         if (matchedDriver) usedDriverIds.add(matchedDriver.id);
 
         return {
@@ -436,6 +462,13 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
           category,
           tierReq,
           status: u.status || 'rented',
+          contractType: u.contractType === 'rent_to_own' ? 'rent_to_own' : 'daily',
+          contractDaysLeft:
+            u.contractType === 'rent_to_own' ? (typeof u.contractDaysLeft === 'number' ? u.contractDaysLeft : 30) : undefined,
+          depositHeld:
+            typeof u.depositHeld === 'number' ? u.depositHeld : category === 'Mobil' ? 1000000 : 350000,
+          hasInsurance: Boolean(u.hasInsurance),
+          driverDiscipline: typeof u.driverDiscipline === 'number' ? u.driverDiscipline : 88 + (idx % 10),
           dailyRate: u.dailyRate || 85000,
           monthlyInstallment: u.monthlyInstallment || 0,
           remainingInstallment: u.remainingInstallment || 0,
@@ -451,7 +484,30 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
     : [];
 
   const mergedStaff = { ...INITIAL_OJOL_STATE.staff, ...((raw.staff as OjolGameState['staff']) || {}) };
-  let hydratedRoster: StaffMember[] = Array.isArray(raw.staffRoster) ? (raw.staffRoster as StaffMember[]) : [];
+  let hydratedRoster: StaffMember[] = Array.isArray(raw.staffRoster)
+    ? (raw.staffRoster as Partial<StaffMember>[]).map((stf, idx) => {
+        const role: StaffRole =
+          stf.role === 'adminVerif' || stf.role === 'csSupport' || stf.role === 'itServer'
+            ? stf.role
+            : 'itServer';
+        const level = typeof stf.level === 'number' ? stf.level : 1;
+        const fallback = createStaffMember(role, level);
+        return {
+          ...fallback,
+          ...stf,
+          id: stf.id || `stf-hyd-${idx}`,
+          role,
+          level,
+          stamina: typeof stf.stamina === 'number' ? stf.stamina : 100,
+          skillLevel: typeof stf.skillLevel === 'number' ? stf.skillLevel : 1,
+          assignment:
+            stf.assignment === 'regional_lead' || stf.assignment === 'rest' ? stf.assignment : 'hq',
+          tasksHandled: typeof stf.tasksHandled === 'number' ? stf.tasksHandled : level * 16,
+          valueSaved: typeof stf.valueSaved === 'number' ? stf.valueSaved : level * 4,
+        };
+      })
+    : [];
+
   if (hydratedRoster.length === 0) {
     (['itServer', 'adminVerif', 'csSupport'] as StaffRole[]).forEach((role) => {
       const count = mergedStaff[role] || 0;
@@ -469,6 +525,10 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
     rating: typeof raw.rating === 'number' ? raw.rating : 0,
     bonusDriverSlots: typeof raw.bonusDriverSlots === 'number' ? raw.bonusDriverSlots : 0,
     regionalBranches: typeof raw.regionalBranches === 'number' ? raw.regionalBranches : 0,
+    garageUpgrades: {
+      ...INITIAL_OJOL_STATE.garageUpgrades,
+      ...((raw.garageUpgrades as OjolGameState['garageUpgrades']) || {}),
+    },
     serverTier: typeof raw.serverTier === 'number' ? raw.serverTier : 1,
     autoScaleServer: Boolean(raw.autoScaleServer),
     autoScaleMaxTier: typeof raw.autoScaleMaxTier === 'number' ? raw.autoScaleMaxTier : 3,

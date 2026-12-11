@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sfx } from '@/lib/soundEffects';
-import { WORLD_EVENTS, type OjolGameState, type SimSpeed } from '@/types/ojol-game';
+import { WORLD_EVENTS, type FleetUnit, type IncomingTask, type OjolGameState, type SimSpeed } from '@/types/ojol-game';
 import {
   SERVER_TIERS,
   buildScenarioTask,
@@ -152,11 +152,11 @@ export function useOjolEngine(
         const strikePenalty = prev.currentEvent.id === 'fuel_hike' && prev.commissionRate > 15 ? 0.5 : 1.0;
         const commSupplyPenalty = prev.commissionRate > 20 ? 0.75 : 1.0;
 
-        // Efisiensi mitra berdasarkan Tier (Andalan +25%, Prioritas +50%) & Armada Sewa (+20%)
+        // Efisiensi mitra berdasarkan Tier, Armada Sewa (+20%), & Armada Hak Milik Lunas (+35%)
         const fleetDriverIds = new Set(prev.fleet.map((f) => f.renterId).filter(Boolean));
         const weightedDriverUnits = prev.drivers.reduce((sum, drv) => {
           const tierMult = drv.tier === 'prioritas' ? 1.5 : drv.tier === 'andalan' ? 1.25 : 1.0;
-          const fleetMult = fleetDriverIds.has(drv.id) ? 1.2 : 1.0;
+          const fleetMult = fleetDriverIds.has(drv.id) ? 1.2 : drv.ownedVehicleBonus ? 1.35 : 1.0;
           return sum + tierMult * fleetMult;
         }, 0);
 
@@ -167,11 +167,18 @@ export function useOjolEngine(
           commSupplyPenalty;
         const driverCapacityThisTick = effectiveDriverUnits * 0.16;
 
-        // Kapasitas server gabungan Paket Server + Skill Tim IT
+        // Efek Tim IT (memperhitungkan stamina & skillLevel)
+        const activeItStaff = prev.staffRoster.filter((s) => s.role === 'itServer' && s.assignment !== 'rest');
+        const itEffectiveCapacity = activeItStaff.reduce((sum, s) => {
+          const fatigueMult = s.stamina < 30 ? 0.5 : 1.0;
+          return sum + (2.4 + (s.skillLevel - 1) * 1.2) * fatigueMult;
+        }, 0);
+        const itCostDiscount = Math.min(0.3, activeItStaff.reduce((sum, s) => sum + (s.skillLevel - 1) * 0.05, 0));
+
         let activeServerTier = prev.serverTier;
         let autoScaleSpend = 0;
         const currentSrvCfg = SERVER_TIERS[activeServerTier - 1] ?? SERVER_TIERS[0];
-        let serverMaxPerTick = currentSrvCfg.capacityBonus + prev.staff.itServer * 2.4;
+        let serverMaxPerTick = currentSrvCfg.capacityBonus + itEffectiveCapacity;
         let loadPct = Math.min(100, Math.round((demandThisTick / Math.max(0.5, serverMaxPerTick)) * 100));
 
         // Fitur Auto-Scaling Tim IT saat beban >= 75%
@@ -182,10 +189,11 @@ export function useOjolEngine(
           activeServerTier < SERVER_TIERS.length
         ) {
           const nextSrv = SERVER_TIERS[activeServerTier];
-          if (nextSrv && prev.cash >= nextSrv.upgradeCost) {
+          const discountedCost = Math.round((nextSrv?.upgradeCost || 0) * (1 - itCostDiscount));
+          if (nextSrv && prev.cash >= discountedCost) {
             activeServerTier = nextSrv.tier;
-            autoScaleSpend = nextSrv.upgradeCost;
-            serverMaxPerTick = nextSrv.capacityBonus + prev.staff.itServer * 2.4;
+            autoScaleSpend = discountedCost;
+            serverMaxPerTick = nextSrv.capacityBonus + itEffectiveCapacity;
             loadPct = Math.min(100, Math.round((demandThisTick / Math.max(0.5, serverMaxPerTick)) * 100));
           }
         }
@@ -209,29 +217,59 @@ export function useOjolEngine(
         const avgFare = Math.round(18000 * prev.currentEvent.tariffMult * dynamicSurgeMult);
         const commissionEarned = Math.round(wholeOrders * avgFare * (prev.commissionRate / 100));
 
+        // Pendapatan & Keausan Armada Sewaan (+ SPKLU EV + Bengkel Rekanan + Rent-to-Own)
+        const evChargerBonus = (prev.garageUpgrades?.evChargerLevel || 0) * 40000;
+        const workshopLevel = prev.garageUpgrades?.partnerWorkshopLevel || 0;
+        const workshopWearMult = Math.max(0.65, 1 - workshopLevel * 0.1);
+        const workshopDiscountMult = Math.max(0.55, 1 - workshopLevel * 0.15);
+
         let rentalEarned = 0;
         let dashcamRatingBonus = 0;
-        const nextFleet = prev.fleet.map((u) => {
+        const graduatedDriverIds = new Set<string>();
+        const survivingFleet: FleetUnit[] = [];
+
+        for (const u of prev.fleet) {
+          const isEv = u.artId.includes('cloud') || u.artId.includes('byo') || u.artId.includes('zenix');
+          const contractMult = u.contractType === 'rent_to_own' ? 1.25 : 1.0;
           const gpsBonus = u.hasGps ? 15000 : 0;
           const dashBonus = u.hasDashcam ? 20000 : 0;
-          const earn = Math.round((u.dailyRate + gpsBonus + dashBonus) / 144);
+          const spkluBonus = isEv ? evChargerBonus : 0;
+          const insuranceFee = u.hasInsurance ? 20000 : 0;
+
+          const netDaily = Math.max(20000, Math.round(u.dailyRate * contractMult) + gpsBonus + dashBonus + spkluBonus - insuranceFee);
+          const earn = Math.round(netDaily / 144);
           rentalEarned += earn;
           if (u.hasDashcam && step % 36 === 0) dashcamRatingBonus += 0.01;
 
-          const wearRate = u.hasGps ? 0.025 : 0.04;
+          const disciplineMult = u.driverDiscipline >= 90 ? 0.65 : u.driverDiscipline >= 80 ? 0.85 : 1.0;
+          const baseWear = u.hasGps ? 0.025 : 0.04;
+          const wearRate = baseWear * workshopWearMult * disciplineMult;
           const nextCond = Math.max(15, Number((u.condition - wearRate).toFixed(2)));
           const autoFixed = prev.settings.autoService && nextCond < 45 && prev.cash > 400000;
-          return {
+
+          let nextDaysLeft = u.contractDaysLeft;
+          if (isNewDay && u.contractType === 'rent_to_own' && typeof nextDaysLeft === 'number') {
+            nextDaysLeft -= 1;
+            if (nextDaysLeft <= 0) {
+              if (u.renterId) graduatedDriverIds.add(u.renterId);
+              continue; // Unit lunas dan menjadi milik mitra
+            }
+          }
+
+          survivingFleet.push({
             ...u,
+            contractDaysLeft: nextDaysLeft,
             totalEarned: u.totalEarned + earn,
             odometer: u.odometer + 1,
             condition: autoFixed ? 100 : nextCond,
-          };
-        });
+          });
+        }
 
-        const autoServiceCost = nextFleet.reduce((acc, u, idx) => {
+        const autoServiceCost = survivingFleet.reduce((acc, u, idx) => {
           const old = prev.fleet[idx];
-          if (old && u.condition === 100 && old.condition < 45) return acc + 350000;
+          if (old && u.condition === 100 && old.condition < 45) {
+            return acc + Math.round(350000 * workshopDiscountMult);
+          }
           return acc;
         }, 0);
 
@@ -259,10 +297,120 @@ export function useOjolEngine(
             onlineHours: nextHours,
             rating: nextDrvRating,
             completionRate: nextCompletion,
+            ownedVehicleBonus: drv.ownedVehicleBonus || graduatedDriverIds.has(drv.id),
           };
           return {
             ...updated,
             tier: evaluateDriverTier(updated),
+          };
+        });
+
+        // Update Stamina & KPI Karyawan Internal
+        const isHighStress =
+          loadPct >= 70 ||
+          prev.currentEvent.id === 'rain_storm' ||
+          prev.currentEvent.id === 'weekend_fest' ||
+          prev.currentEvent.id === 'viral_story';
+        const staminaDrain = isHighStress ? 0.34 : 0.16;
+
+        let kycHandledTick = 0;
+        let kycBlockedTick = 0;
+        let csHandledTick = 0;
+        let csRatingSavedTick = 0;
+        let kycOnboardingBonus = 0;
+
+        let nextMotor = prev.motorDrivers;
+        let nextCar = prev.carDrivers;
+        let nextDailyVerif = isNewDay ? 0 : prev.dailyVerified;
+        const updatedDriversList = [...nextDrivers];
+
+        const activeKyc = prev.staffRoster.filter((s) => s.role === 'adminVerif' && s.assignment !== 'rest');
+        const activeCs = prev.staffRoster.filter((s) => s.role === 'csSupport' && s.assignment !== 'rest');
+        const kycAvgStamina =
+          activeKyc.length > 0 ? activeKyc.reduce((a, b) => a + b.stamina, 0) / activeKyc.length : 100;
+        const csAvgStamina =
+          activeCs.length > 0 ? activeCs.reduce((a, b) => a + b.stamina, 0) / activeCs.length : 100;
+        const kycSkillBonus = activeKyc.reduce((a, b) => a + (b.skillLevel - 1) * 15000, 0);
+        const csSkillRatingBonus = activeCs.reduce((a, b) => a + (b.skillLevel - 1) * 0.015, 0);
+
+        let nextRating = Math.min(5.0, Number((prev.rating + dashcamRatingBonus).toFixed(2)));
+
+        let nextQueue = prev.queue
+          .filter((item) => !(item.kind === 'mitra' && nextMotor + nextCar >= maxDrivers))
+          .map((item) => ({ ...item, timeLeft: item.timeLeft - 1.3 }))
+          .filter((item) => {
+            if (item.kind === 'mitra' && (prev.perks.autoAdmin || activeKyc.length > 0)) {
+              // Jika stamina tim KYC rendah (<30%), 50% peluang menunda pemeriksaan ke tick berikutnya
+              if (!prev.perks.autoAdmin && kycAvgStamina < 30 && Math.random() < 0.5 && item.timeLeft > 15) {
+                return true;
+              }
+              kycHandledTick += 1;
+              if (item.isValidDoc && nextMotor + nextCar < maxDrivers) {
+                const vType = item.vehicleType === 'Mobil' ? 'Mobil' : 'Motor';
+                if (vType === 'Mobil') nextCar += 1;
+                else nextMotor += 1;
+                nextDailyVerif += 1;
+                kycOnboardingBonus += kycSkillBonus;
+                updatedDriversList.push({
+                  id: `drv-${Date.now()}-${Math.random()}`,
+                  name: item.title,
+                  vehicleType: vType,
+                  tier: 'reguler',
+                  ordersCompleted: 0,
+                  onlineHours: 0,
+                  rating: 4.6,
+                  completionRate: 100,
+                  ownedVehicleBonus: false,
+                });
+              } else if (!item.isValidDoc) {
+                kycBlockedTick += 1;
+              }
+              return false;
+            }
+            if ((item.kind === 'komplain' || item.kind === 'insiden') && (prev.perks.autoAdmin || activeCs.length > 0)) {
+              if (!prev.perks.autoAdmin && csAvgStamina < 30 && Math.random() < 0.5 && item.timeLeft > 15) {
+                return true;
+              }
+              csHandledTick += 1;
+              csRatingSavedTick += 4;
+              nextRating = Math.min(5.0, Number((nextRating + 0.04 + csSkillRatingBonus).toFixed(2)));
+              return false;
+            }
+            if (item.timeLeft <= 0) {
+              if (item.kind !== 'mitra' && item.kind !== 'it_proposal' && nextRating > 0) {
+                nextRating = Math.max(0, Number((nextRating - 0.08).toFixed(2)));
+              }
+              return false;
+            }
+            return true;
+          });
+
+        const nextRoster = prev.staffRoster.map((stf, idx) => {
+          if (stf.assignment === 'rest') {
+            const recovered = Math.min(100, Number((stf.stamina + (isNewDay ? 35 : 1.6)).toFixed(1)));
+            return { ...stf, stamina: recovered };
+          }
+          const drained = Math.max(
+            5,
+            Number((stf.stamina - staminaDrain + (isNewDay ? 12 : 0)).toFixed(1))
+          );
+          let addTasks = 0;
+          let addSaved = 0;
+          if (stf.role === 'adminVerif' && kycHandledTick > 0 && idx % Math.max(1, activeKyc.length) === 0) {
+            addTasks = kycHandledTick;
+            addSaved = kycBlockedTick;
+          } else if (stf.role === 'csSupport' && csHandledTick > 0 && idx % Math.max(1, activeCs.length) === 0) {
+            addTasks = csHandledTick;
+            addSaved = csRatingSavedTick;
+          } else if (stf.role === 'itServer' && step % 6 === 0) {
+            addTasks = 1;
+            addSaved = Math.round((loadPct / 100) * 25000);
+          }
+          return {
+            ...stf,
+            stamina: drained,
+            tasksHandled: stf.tasksHandled + addTasks,
+            valueSaved: stf.valueSaved + addSaved,
           };
         });
 
@@ -271,7 +419,6 @@ export function useOjolEngine(
         let nextCampaigns = prev.activeCampaigns;
         let nextEvent = prev.currentEvent;
         let nextTargets = prev.targets;
-        let nextRating = Math.min(5.0, Number((prev.rating + dashcamRatingBonus).toFixed(2)));
 
         if (wholeMissed > 0 && nextRating > 0) {
           nextRating = Math.max(0, Number((nextRating - 0.02).toFixed(2)));
@@ -283,18 +430,18 @@ export function useOjolEngine(
         }
 
         if (isNewDay) {
-          const staffPayroll = (prev.staff.adminVerif + prev.staff.csSupport + prev.staff.itServer) * 140000;
+          const staffPayroll = prev.staffRoster.reduce((s, stf) => s + stf.dailySalary, 0);
           const serverDailyFee = (SERVER_TIERS[activeServerTier - 1] ?? SERVER_TIERS[0]).dailyCost;
-          const branchUpkeep = (prev.regionalBranches || 0) * 250000;
+          const hasRegionalLead = prev.staffRoster.some((s) => s.assignment === 'regional_lead');
+          const branchUpkeep = Math.round((prev.regionalBranches || 0) * 250000 * (hasRegionalLead ? 0.8 : 1.0));
           const campaignCost = prev.activeCampaigns.reduce((s, c) => s + c.dailyCost, 0);
           const installmentDue =
             nextDay % 15 === 0
-              ? nextFleet.reduce((s, u) => s + (u.remainingInstallment > 0 ? u.monthlyInstallment : 200000), 0)
+              ? survivingFleet.reduce((s, u) => s + (u.remainingInstallment > 0 ? u.monthlyInstallment : 200000), 0)
               : 0;
 
           dailyExpenses += staffPayroll + serverDailyFee + branchUpkeep + campaignCost + installmentDue;
 
-          // Penyeimbang pertumbuhan user berdasarkan rasio user per mitra
           const usersPerDriver = prev.activeUsers / Math.max(1, totalDrivers);
           const supplySaturationFactor =
             usersPerDriver > 55 ? 0.15 : usersPerDriver > 42 ? 0.45 : usersPerDriver > 32 ? 0.8 : 1.0;
@@ -326,7 +473,6 @@ export function useOjolEngine(
             nextEvent = candidates[(nextDay + totalDrivers) % candidates.length];
           }
 
-          // Target trip harian realistis terhadap kapasitas armada
           const maxRealizableTrips = Math.max(8, Math.round(effectiveDriverUnits * 0.16 * 144 * 0.75));
           const targetOrders = Math.max(5, Math.min(maxRealizableTrips, Math.round(nextUsers * 0.075)));
           nextTargets = [
@@ -351,54 +497,15 @@ export function useOjolEngine(
           ];
         }
 
-        const nextCash = Math.max(0, prev.cash + commissionEarned + rentalEarned - dailyExpenses);
-        const nextTotalRev = prev.totalRevenue + commissionEarned + rentalEarned;
+        const nextCash = Math.max(0, prev.cash + commissionEarned + rentalEarned + kycOnboardingBonus - dailyExpenses);
+        const nextTotalRev = prev.totalRevenue + commissionEarned + rentalEarned + kycOnboardingBonus;
         const nextCompleted = prev.completedOrders + wholeOrders;
         const nextMissed = prev.missedOrders + wholeMissed;
         const nextDailyOrders = isNewDay ? wholeOrders : prev.dailyOrders + wholeOrders;
         const nextDailyMissed = isNewDay ? wholeMissed : prev.dailyMissed + wholeMissed;
-        const nextDailyRev = isNewDay ? commissionEarned + rentalEarned : prev.dailyRevenue + commissionEarned + rentalEarned;
-
-        let nextMotor = prev.motorDrivers;
-        let nextCar = prev.carDrivers;
-        let nextDailyVerif = isNewDay ? 0 : prev.dailyVerified;
-        const updatedDriversList = [...nextDrivers];
-
-        let nextQueue = prev.queue
-          .filter((item) => !(item.kind === 'mitra' && nextMotor + nextCar >= maxDrivers))
-          .map((item) => ({ ...item, timeLeft: item.timeLeft - 1.3 }))
-          .filter((item) => {
-            if (item.kind === 'mitra' && (prev.perks.autoAdmin || prev.staff.adminVerif > 0)) {
-              if (item.isValidDoc && nextMotor + nextCar < maxDrivers) {
-                const vType = item.vehicleType === 'Mobil' ? 'Mobil' : 'Motor';
-                if (vType === 'Mobil') nextCar += 1;
-                else nextMotor += 1;
-                nextDailyVerif += 1;
-                updatedDriversList.push({
-                  id: `drv-${Date.now()}-${Math.random()}`,
-                  name: item.title,
-                  vehicleType: vType,
-                  tier: 'reguler',
-                  ordersCompleted: 0,
-                  onlineHours: 0,
-                  rating: 4.6,
-                  completionRate: 100,
-                });
-              }
-              return false;
-            }
-            if ((item.kind === 'komplain' || item.kind === 'insiden') && (prev.perks.autoAdmin || prev.staff.csSupport > 0)) {
-              nextRating = Math.min(5.0, Number((nextRating + 0.04).toFixed(2)));
-              return false;
-            }
-            if (item.timeLeft <= 0) {
-              if (item.kind !== 'mitra' && item.kind !== 'it_proposal' && nextRating > 0) {
-                nextRating = Math.max(0, Number((nextRating - 0.08).toFixed(2)));
-              }
-              return false;
-            }
-            return true;
-          });
+        const nextDailyRev = isNewDay
+          ? commissionEarned + rentalEarned + kycOnboardingBonus
+          : prev.dailyRevenue + commissionEarned + rentalEarned + kycOnboardingBonus;
 
         // Proposal Scaling Server dari Tim IT saat beban >= 75%
         const hasItProposal = nextQueue.some((q) => q.kind === 'it_proposal');
@@ -406,21 +513,22 @@ export function useOjolEngine(
           loadPct >= 75 &&
           !prev.autoScaleServer &&
           !hasItProposal &&
-          prev.staff.itServer > 0 &&
+          activeItStaff.length > 0 &&
           activeServerTier < SERVER_TIERS.length
         ) {
           const nextSrv = SERVER_TIERS[activeServerTier];
-          const itLead = prev.staffRoster.find((s) => s.role === 'itServer')?.name || 'Tim IT';
+          const itLead = activeItStaff[0]?.name || 'Tim IT';
+          const discountedCost = Math.round(nextSrv.upgradeCost * (1 - itCostDiscount));
           nextQueue = [
             {
               id: `it-prop-${Date.now()}`,
               kind: 'it_proposal',
               title: `Proposal ${nextSrv.name}`,
               subtitle: `Diajukan oleh ${itLead} • Beban Server ${loadPct}%`,
-              detail: `Trafik mendekati batas! Upgrade ke ${nextSrv.name} (${formatRp(nextSrv.upgradeCost)}) untuk mencegah server down.`,
+              detail: `Trafik mendekati batas! Upgrade ke ${nextSrv.name} (${formatRp(discountedCost)}) untuk mencegah server down.`,
               badge: 'Usulan Tim IT',
               targetServerTier: nextSrv.tier,
-              proposalCost: nextSrv.upgradeCost,
+              proposalCost: discountedCost,
               timeLeft: 100,
             },
             ...nextQueue,
@@ -435,6 +543,38 @@ export function useOjolEngine(
         if (nextQueue.length < 5 && step % spawnCadence === 0) {
           if (stillHasVacancy) {
             nextQueue = [...nextQueue, buildScenarioTask(step + nextDay, true)];
+          } else if (survivingFleet.some((f) => f.hasGps || f.hasDashcam) && step % 28 === 0) {
+            const teleUnit = survivingFleet.find((f) => f.hasGps || f.hasDashcam)!;
+            const teleTask: IncomingTask = teleUnit.hasInsurance
+              ? {
+                  id: `tele-${Date.now()}`,
+                  kind: 'insiden',
+                  title: `${teleUnit.model} (${teleUnit.plate})`,
+                  subtitle: `Klaim Asuransi All-Risk • Penyewa ${teleUnit.renterName}`,
+                  detail: 'Sensor telematik mendeteksi benturan ringan di persimpangan. Polis All-Risk siap dipakai.',
+                  badge: 'All-Risk Aktif',
+                  options: [
+                    { label: 'Klaim Polis All-Risk (Rp0)', cost: 0, ratingDelta: 0.06, desc: 'Perbaikan penuh ditanggung asuransi' },
+                    { label: 'Potong Deposit Rp250 rb', cost: 0, ratingDelta: -0.02, desc: 'Gunakan deposit penyewa' },
+                  ],
+                  timeLeft: 100,
+                }
+              : {
+                  id: `tele-${Date.now()}`,
+                  kind: 'insiden',
+                  title: `${teleUnit.model} (${teleUnit.plate})`,
+                  subtitle: `Alert Telematik • Penyewa ${teleUnit.renterName}`,
+                  detail: teleUnit.hasDashcam
+                    ? 'Dashcam AI mendeteksi indikasi kelelahan pengemudi setelah 7 jam on-bid.'
+                    : 'GPS mendeteksi unit bergerak mendekati batas luar zona layanan.',
+                  badge: teleUnit.hasDashcam ? 'Dashcam AI' : 'Telematik GPS',
+                  options: [
+                    { label: 'Kirim Alert Istirahat (Rp0)', cost: 0, ratingDelta: 0.08, desc: 'Jaga keselamatan & disiplin penyewa' },
+                    { label: 'Biarkan Lanjut Narik', cost: 0, ratingDelta: -0.05, desc: 'Risiko keausan unit meningkat' },
+                  ],
+                  timeLeft: 100,
+                };
+            nextQueue = [...nextQueue, teleTask];
           } else if (wholeOrders > 0 && Math.random() < prev.currentEvent.complaintChance) {
             nextQueue = [...nextQueue, buildScenarioTask(step + nextDay, false)];
             sfx.playAlert();
@@ -454,7 +594,7 @@ export function useOjolEngine(
         if (nextCompleted >= 50) ach.add('orders_50');
         if (nextCompleted >= 300) ach.add('orders_300');
         if (nextMotor + nextCar >= 15) ach.add('drivers_15');
-        if (nextFleet.length >= 1) ach.add('first_rental');
+        if (survivingFleet.length >= 1) ach.add('first_rental');
         if (prev.officeLevel >= 2) ach.add('office_2');
         if (nextRating >= 4.8) ach.add('rating_48');
 
@@ -479,7 +619,8 @@ export function useOjolEngine(
           currentEvent: nextEvent,
           serverLoad: loadPct,
           serverTier: activeServerTier,
-          fleet: nextFleet,
+          staffRoster: nextRoster,
+          fleet: survivingFleet,
           queue: nextQueue,
           targets: nextTargets,
           unlockedAchievements: Array.from(ach),

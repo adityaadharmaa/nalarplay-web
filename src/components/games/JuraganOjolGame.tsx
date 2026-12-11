@@ -574,7 +574,7 @@ export default function JuraganOjolGame({
       )}
 
       {activeTab === 'armada' && (
-        <ArmadaTab
+        <ArmadaTab setState={setState} showToast={showToast}
           state={state}
           onOpenBuyModal={() => setShowBuyModal(true)}
           onServiceVehicle={(unitId) => {
@@ -596,7 +596,7 @@ export default function JuraganOjolGame({
       )}
 
       {activeTab === 'kantor' && (
-        <KantorTab
+        <KantorTab setState={setState} showToast={showToast}
           state={state}
           currentZoneName={currentZoneName}
           onUpgradeOffice={(cost, nextName) => {

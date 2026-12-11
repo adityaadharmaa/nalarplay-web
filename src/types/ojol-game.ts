@@ -3,6 +3,8 @@ export type OjolTab = 'radar' | 'pasar' | 'armada' | 'kantor' | 'akun';
 export type CityId = 'bali' | 'jakarta' | 'bandung' | 'surabaya';
 export type DriverTier = 'reguler' | 'andalan' | 'prioritas';
 export type StaffRole = 'adminVerif' | 'csSupport' | 'itServer';
+export type StaffAssignment = 'hq' | 'regional_lead' | 'rest';
+export type RentalContractType = 'daily' | 'rent_to_own';
 
 export interface StaffMember {
   id: string;
@@ -12,6 +14,11 @@ export interface StaffMember {
   level: number;
   dailySalary: number;
   specialty: string;
+  stamina: number;
+  skillLevel: number;
+  assignment: StaffAssignment;
+  tasksHandled: number;
+  valueSaved: number;
 }
 
 export interface DriverMember {
@@ -24,6 +31,7 @@ export interface DriverMember {
   rating: number;
   completionRate: number;
   assignedFleetId?: string;
+  ownedVehicleBonus?: boolean;
 }
 
 export interface ActiveCampaign {
@@ -76,6 +84,11 @@ export interface FleetUnit {
   category: 'Motor' | 'Mobil';
   tierReq: DriverTier;
   status: 'rented' | 'maintenance';
+  contractType: RentalContractType;
+  contractDaysLeft?: number;
+  depositHeld: number;
+  hasInsurance: boolean;
+  driverDiscipline: number;
   dailyRate: number;
   monthlyInstallment: number;
   remainingInstallment: number;
@@ -86,6 +99,11 @@ export interface FleetUnit {
   hasDashcam: boolean;
   renterId?: string;
   renterName: string;
+}
+
+export interface GarageUpgrades {
+  evChargerLevel: number;
+  partnerWorkshopLevel: number;
 }
 
 export interface DailyTarget {
@@ -112,6 +130,7 @@ export interface OjolGameState {
   bonusDriverSlots: number;
   regionalBranches: number;
   garageSlots: number;
+  garageUpgrades: GarageUpgrades;
   motorDrivers: number;
   carDrivers: number;
   drivers: DriverMember[];
@@ -237,6 +256,10 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
   bonusDriverSlots: 0,
   regionalBranches: 0,
   garageSlots: 2,
+  garageUpgrades: {
+    evChargerLevel: 0,
+    partnerWorkshopLevel: 0,
+  },
   motorDrivers: 1,
   carDrivers: 0,
   drivers: [
@@ -249,6 +272,7 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
       onlineHours: 0,
       rating: 4.5,
       completionRate: 100,
+      ownedVehicleBonus: false,
     },
   ],
   activeUsers: 45,
@@ -279,6 +303,11 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
       level: 1,
       dailySalary: 140000,
       specialty: 'Arsitek Cloud & Pemantauan Beban Server',
+      stamina: 100,
+      skillLevel: 1,
+      assignment: 'hq',
+      tasksHandled: 0,
+      valueSaved: 0,
     },
   ],
   perks: {
