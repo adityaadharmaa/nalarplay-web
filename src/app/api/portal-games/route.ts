@@ -32,6 +32,7 @@ export async function GET() {
     slug: String(row.slug || '').trim().toLowerCase(),
     title: String(row.title || ''),
     tagline: String(row.tagline || ''),
+    category: String(row.category || ''),
     description: String(row.description || ''),
     how_to_play: Array.isArray(row.how_to_play) ? row.how_to_play.map(String) : [],
     thumbnail_url: toPublicAssetUrl(row.thumbnail_url, url),

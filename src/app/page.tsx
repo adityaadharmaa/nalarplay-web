@@ -1,6 +1,6 @@
 'use client';
 
-import { GameCardThumbnail, GameDetailModal, type PortalGameMeta } from '@/components/portal/GameDetailModal';
+import { GameDetailModal, PortalCatalogSection, type PortalGameMeta } from '@/components/portal/GameDetailModal';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { useState, useEffect } from "react";
 import {
@@ -248,86 +248,13 @@ export default function NalarPlayPortal() {
             ))}
           </div>
 
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-zinc-200">Katalog NalarPlay</h2>
-              <span className="text-xs text-zinc-400">{filteredGames.length} judul</span>
-            </div>
-
-            {filteredGames.map((game) => {
-              const isReady = game.status === 'published';
-              return (
-                <div
-                  key={game.id}
-                  onClick={() => handleOpenGame(game)}
-                  className="group cursor-pointer rounded-2xl border border-[#13464E] bg-[#0B2529]/80 p-4 transition hover:border-[#64F7B8]/50 hover:bg-[#0B2529]"
-                >
-                  <div className="flex items-start gap-3.5">
-                    <GameCardThumbnail meta={remoteGames[game.slug]} alt={remoteGames[game.slug]?.title || game.title} fallback={<div
-                      className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${
-                        isReady
-                          ? 'bg-gradient-to-br from-[#64F7B8] to-[#1E8E7E] text-[#0A353B]'
-                          : 'bg-[#103338] text-zinc-400'
-                      }`}
-                    >
-                      {game.slug === 'juragan-ojol' ? (
-                        <Car className="h-7 w-7" />
-                      ) : (
-                        <Gamepad2 className="h-7 w-7" />
-                      )}
-                    </div>} />
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="truncate text-base font-bold text-white">{remoteGames[game.slug]?.title || game.title}</h3>
-                        <span
-                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                            isReady
-                              ? 'bg-[#64F7B8]/15 text-[#64F7B8] ring-1 ring-[#64F7B8]/30'
-                              : 'bg-[#103338] text-zinc-400'
-                          }`}
-                        >
-                          {isReady ? 'Rilis' : 'Segera Hadir'}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-xs font-medium text-[#64F7B8]/80">{game.category}</p>
-                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-300">
-                        {remoteGames[game.slug]?.description || game.description}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-[#13464E]/80 pt-3">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDetailGame(
-                          remoteGames[game.slug] || {
-                            slug: game.slug,
-                            title: game.title,
-                            description: game.description,
-                            how_to_play: [],
-                            screenshots: [],
-                            status: isReady ? "active" : "coming_soon",
-                          }
-                        );
-                      }}
-                      className="rounded-full bg-[#11373F] px-3.5 py-1.5 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30"
-                    >
-                      Cara Main
-                    </button>
-                    {isReady && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#64F7B8] px-3.5 py-1.5 text-xs font-extrabold text-[#0A353B] transition group-hover:brightness-105">
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        <span>Buka Simulasi</span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </section>
+          <PortalCatalogSection
+            fallbackGames={filteredGames}
+            selectedCategory={selectedCategory}
+            searchQuery={searchQuery}
+            onOpenGame={handleOpenGame}
+            onOpenDetail={setDetailGame}
+          />
         </main>
       )}
 

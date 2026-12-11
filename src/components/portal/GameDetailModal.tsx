@@ -1,7 +1,8 @@
 'use client';
 
-import type { ReactNode } from 'react';
-import { BookOpen, Image as ImageIcon, Play, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { BookOpen, Car, Gamepad2, Image as ImageIcon, Play, X } from 'lucide-react';
+import type { GameItem } from '@/types/portal';
 
 const FALLBACK_SUPABASE_URL = 'https://srsbjqlgnyzotmllxohp.supabase.co';
 
@@ -9,6 +10,7 @@ export interface PortalGameMeta {
   slug: string;
   title: string;
   tagline?: string;
+  category?: string;
   description: string;
   how_to_play: string[];
   thumbnail_url?: string;
@@ -39,6 +41,158 @@ export function GameCardThumbnail({
     <div className="h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-[#164A52] bg-[#07191C]">
       <img src={thumb} alt={alt} className="h-full w-full object-cover" />
     </div>
+  );
+}
+
+interface PortalCatalogSectionProps {
+  fallbackGames: GameItem[];
+  selectedCategory: string;
+  searchQuery: string;
+  onOpenGame: (game: GameItem) => void;
+  onOpenDetail: (meta: PortalGameMeta) => void;
+}
+
+export function PortalCatalogSection({
+  fallbackGames,
+  selectedCategory,
+  searchQuery,
+  onOpenGame,
+  onOpenDetail,
+}: PortalCatalogSectionProps) {
+  const [remoteGames, setRemoteGames] = useState<PortalGameMeta[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void fetch('/api/portal-games', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json: { games?: PortalGameMeta[] }) => {
+        if (!alive) return;
+        if (Array.isArray(json?.games)) {
+          setRemoteGames(json.games);
+        }
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (alive) setLoaded(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const visibleEntries =
+    loaded && remoteGames.length > 0
+      ? remoteGames
+          .map((rg) => {
+            const base = fallbackGames.find((f) => f.slug === rg.slug);
+            const item = {
+              ...(base || {}),
+              id: base?.id || rg.slug,
+              slug: rg.slug,
+              title: rg.title || base?.title || rg.slug,
+              category: rg.category || base?.category || 'Simulasi Bisnis',
+              description: rg.description || base?.description || '',
+              status: (rg.status === 'active' ? 'published' : 'coming_soon') as GameItem['status'],
+            } as GameItem;
+            return { item, meta: rg };
+          })
+          .filter(({ item }) => {
+            const matchCat = selectedCategory === 'Semua' || item.category === selectedCategory;
+            const q = searchQuery.trim().toLowerCase();
+            const matchQ =
+              !q ||
+              item.title.toLowerCase().includes(q) ||
+              item.description.toLowerCase().includes(q);
+            return matchCat && matchQ;
+          })
+      : fallbackGames.map((item) => ({ item, meta: undefined as PortalGameMeta | undefined }));
+
+  return (
+    <section className="space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-bold text-zinc-200">Katalog NalarPlay</h2>
+        <span className="text-xs text-zinc-400">{visibleEntries.length} judul</span>
+      </div>
+
+      {visibleEntries.map(({ item: game, meta }) => {
+        const isReady = game.status === 'published';
+        const fallbackIcon = (
+          <div
+            className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${
+              isReady
+                ? 'bg-gradient-to-br from-[#64F7B8] to-[#1E8E7E] text-[#0A353B]'
+                : 'bg-[#103338] text-zinc-400'
+            }`}
+          >
+            {game.slug === 'juragan-ojol' ? (
+              <Car className="h-7 w-7" />
+            ) : (
+              <Gamepad2 className="h-7 w-7" />
+            )}
+          </div>
+        );
+
+        return (
+          <div
+            key={game.slug}
+            onClick={() => onOpenGame(game)}
+            className="group cursor-pointer rounded-2xl border border-[#13464E] bg-[#0B2529]/80 p-4 transition hover:border-[#64F7B8]/50 hover:bg-[#0B2529]"
+          >
+            <div className="flex items-start gap-3.5">
+              <GameCardThumbnail meta={meta} alt={game.title} fallback={fallbackIcon} />
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="truncate text-base font-bold text-white">{game.title}</h3>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                      isReady
+                        ? 'bg-[#64F7B8]/15 text-[#64F7B8] ring-1 ring-[#64F7B8]/30'
+                        : 'bg-[#103338] text-zinc-400'
+                    }`}
+                  >
+                    {isReady ? 'Rilis' : 'Segera Hadir'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs font-medium text-[#64F7B8]/80">{game.category}</p>
+                <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-300">
+                  {game.description}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-[#13464E]/80 pt-3">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenDetail(
+                    meta || {
+                      slug: game.slug,
+                      title: game.title,
+                      description: game.description,
+                      how_to_play: [],
+                      screenshots: [],
+                      status: isReady ? 'active' : 'coming_soon',
+                    }
+                  );
+                }}
+                className="rounded-full bg-[#11373F] px-3.5 py-1.5 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30"
+              >
+                Cara Main
+              </button>
+              {isReady && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#64F7B8] px-3.5 py-1.5 text-xs font-extrabold text-[#0A353B] transition group-hover:brightness-105">
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>Buka Simulasi</span>
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
