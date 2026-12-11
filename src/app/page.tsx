@@ -26,7 +26,8 @@ import {
   MessageSquare,
   Zap,
 } from 'lucide-react';
-import JuraganOjolGame from '@/components/games/JuraganOjolGame';
+import dynamic from 'next/dynamic';
+const JuraganOjolGame = dynamic(() => import('@/components/games/JuraganOjolGame'), { ssr: false });
 import { usePortal } from '@/hooks/usePortal';
 import type { GameItem } from '@/types/portal';
 
@@ -43,6 +44,8 @@ export default function NalarPlayPortal() {
   const [catalogGames, setCatalogGames] = useState<PortalGameMeta[]>([]);
   const [diamonds, setDiamonds] = useState<number>(5);
   const [coinsOverride, setCoinsOverride] = useState<number | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string>('');
+  const [unreadDmCount, setUnreadDmCount] = useState<number>(0);
   const [favorites, setFavorites] = useState<string[]>(['juragan-ojol']);
   const [hasResumeSession, setHasResumeSession] = useState<boolean>(false);
   const [notifOpen, setNotifOpen] = useState<boolean>(false);
@@ -97,6 +100,52 @@ export default function NalarPlayPortal() {
       .catch(() => {});
     return () => { alive = false; };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const syncV2Cloud = async () => {
+      try {
+        const sb = getSupabaseBrowser();
+        const { data: { user } } = await sb.auth.getUser();
+        if (!user || !active) return;
+        setCurrentUserId(user.id);
+
+        const { data: profRow } = await sb
+          .from('profiles')
+          .select('diamonds')
+          .eq('id', user.id)
+          .maybeSingle();
+        if (active && profRow && typeof profRow.diamonds === 'number') {
+          setDiamonds(profRow.diamonds);
+        }
+
+        const { data: notifRows } = await sb
+          .from('user_notifications')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(15);
+        if (active && Array.isArray(notifRows) && notifRows.length > 0) {
+          setNotifications(
+            notifRows.map((n) => ({
+              id: String(n.id),
+              title: String(n.title || ''),
+              body: String(n.body || ''),
+              time: 'Tersimpan',
+              unread: !Boolean(n.is_read),
+            }))
+          );
+        }
+      } catch {
+        // Tetap gunakan fallback lokal
+      }
+    };
+    void syncV2Cloud();
+    return () => {
+      active = false;
+    };
+  }, []);
+
 
   const {
     profile,
@@ -220,50 +269,6 @@ export default function NalarPlayPortal() {
     { id: 'pkg-350', coins: 350, bonus: 50, price: 'Rp50.000', tag: 'Sultan' },
   ];
 
-
-  useEffect(() => {
-    let active = true;
-    const syncV2Cloud = async () => {
-      try {
-        const sb = getSupabaseBrowser();
-        const { data: { user } } = await sb.auth.getUser();
-        if (!user || !active) return;
-
-        const { data: profRow } = await sb
-          .from('profiles')
-          .select('diamonds')
-          .eq('id', user.id)
-          .maybeSingle();
-        if (active && profRow && typeof profRow.diamonds === 'number') {
-          setDiamonds(profRow.diamonds);
-        }
-
-        const { data: notifRows } = await sb
-          .from('user_notifications')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('created_at', { ascending: false })
-          .limit(15);
-        if (active && Array.isArray(notifRows) && notifRows.length > 0) {
-          setNotifications(
-            notifRows.map((n) => ({
-              id: String(n.id),
-              title: String(n.title || ''),
-              body: String(n.body || ''),
-              time: 'Tersimpan',
-              unread: !Boolean(n.is_read),
-            }))
-          );
-        }
-      } catch {
-        // Tetap gunakan fallback lokal
-      }
-    };
-    void syncV2Cloud();
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const toggleFavorite = (slug: string) => {
     setFavorites((prev) => {
@@ -532,7 +537,12 @@ return (
       )}
 
       {/* TAB 3: PESAN */}
-      {activeTab === 'pesan' && <PesanTabView showToast={showToast} />}
+      {activeTab === 'pesan' && <PesanTabView
+          currentUserId={currentUserId}
+          playerName={playerName}
+          onUnreadCountChange={setUnreadDmCount}
+          showToast={showToast}
+        />}
 
       {/* TAB 4: DOMPET */}
       {activeTab === 'dompet' && (
@@ -595,7 +605,14 @@ return (
                     : 'text-zinc-400 hover:bg-[#0C2B31] hover:text-zinc-200'
                 }`}
               >
-                <Icon className="h-4 w-4" />
+                <div className="relative">
+                  <Icon className="h-4 w-4" />
+                  {tab.key === 'pesan' && unreadDmCount > 0 && (
+                    <span className="absolute -right-2 -top-1.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-rose-500 px-1 text-[8px] font-black text-white">
+                      {unreadDmCount}
+                    </span>
+                  )}
+                </div>
                 <span className="mt-1 tracking-tight">{tab.label}</span>
               </button>
             );

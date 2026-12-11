@@ -912,44 +912,237 @@ export function KomunitasTabView({
   );
 }
 
-export function PesanTabView({ showToast }: { showToast: (msg: string) => void }) {
+interface PlayerDirectoryItem {
+  id: string;
+  name: string;
+  coins: number;
+}
+
+interface DmMessageRow {
+  id: string;
+  sender_id: string;
+  sender_name: string;
+  recipient_id: string;
+  recipient_name: string;
+  body: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export function PesanTabView({
+  currentUserId,
+  playerName,
+  onUnreadCountChange,
+  showToast,
+}: {
+  currentUserId: string;
+  playerName: string;
+  onUnreadCountChange?: (count: number) => void;
+  showToast: (msg: string) => void;
+}) {
+  const [uid, setUid] = useState<string>(currentUserId);
   const [searchChat, setSearchChat] = useState('');
-  const [activePeer, setActivePeer] = useState<string | null>(null);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [players, setPlayers] = useState<PlayerDirectoryItem[]>([]);
+  const [messages, setMessages] = useState<DmMessageRow[]>([]);
+  const [activePeer, setActivePeer] = useState<{ id: string; name: string } | null>(null);
   const [draftMsg, setDraftMsg] = useState('');
-  const [threads, setThreads] = useState<
-    Record<string, { fromMe: boolean; text: string; time: string }[]>
-  >({});
+  const [sending, setSending] = useState(false);
 
-  const onlinePlayers = [
-    { id: 'raka', name: 'Raka P.', online: true },
-    { id: 'dina', name: 'Dina Ayu', online: true },
-    { id: 'bima', name: 'Bima S.', online: false },
-    { id: 'admin', name: 'Support NalarPlay', online: true },
-  ];
+  const loadPlayersAndMessages = useCallback(async () => {
+    try {
+      const sb = getSupabaseBrowser();
+      let resolvedUid = currentUserId;
+      if (!resolvedUid) {
+        const {
+          data: { user },
+        } = await sb.auth.getUser();
+        if (user?.id) {
+          resolvedUid = user.id;
+          setUid(user.id);
+        }
+      }
 
-  const threadKeys = Object.keys(threads);
+      const { data: profRows } = await sb
+        .from('profiles')
+        .select('id, display_name, full_name, username, email, coins')
+        .limit(30);
 
-  const sendMessage = () => {
-    if (!activePeer || !draftMsg.trim()) return;
-    const text = draftMsg.trim();
-    setThreads((prev) => ({
-      ...prev,
-      [activePeer]: [...(prev[activePeer] || []), { fromMe: true, text, time: 'Baru saja' }],
-    }));
-    setDraftMsg('');
-    showToast(`Pesan terkirim ke ${activePeer}`);
+      if (Array.isArray(profRows)) {
+        const mappedPlayers: PlayerDirectoryItem[] = profRows
+          .filter((r) => String(r.id || '') !== resolvedUid)
+          .map((r) => {
+            const email = typeof r.email === 'string' ? r.email : '';
+            const label =
+              (typeof r.display_name === 'string' && r.display_name) ||
+              (typeof r.full_name === 'string' && r.full_name) ||
+              (typeof r.username === 'string' && r.username) ||
+              (email ? email.split('@')[0] : `Juragan #${String(r.id).slice(0, 4).toUpperCase()}`);
+            return {
+              id: String(r.id),
+              name: label,
+              coins: Number(r.coins || 0),
+            };
+          });
+        setPlayers(mappedPlayers);
+      }
+
+      if (!resolvedUid) return;
+
+      const { data: msgRows } = await sb
+        .from('dm_messages')
+        .select('*')
+        .or(`sender_id.eq.${resolvedUid},recipient_id.eq.${resolvedUid}`)
+        .order('created_at', { ascending: true })
+        .limit(150);
+
+      if (Array.isArray(msgRows)) {
+        const typed: DmMessageRow[] = msgRows.map((m) => ({
+          id: String(m.id),
+          sender_id: String(m.sender_id),
+          sender_name: String(m.sender_name || 'Pemain'),
+          recipient_id: String(m.recipient_id),
+          recipient_name: String(m.recipient_name || 'Pemain'),
+          body: String(m.body || ''),
+          is_read: Boolean(m.is_read),
+          created_at: String(m.created_at || ''),
+        }));
+        setMessages(typed);
+        const unreadTotal = typed.filter(
+          (m) => m.recipient_id === resolvedUid && !m.is_read
+        ).length;
+        onUnreadCountChange?.(unreadTotal);
+      }
+    } catch {
+      // Aman jika tabel Fase 3 belum dibuat
+    }
+  }, [currentUserId, onUnreadCountChange]);
+
+  useEffect(() => {
+    void loadPlayersAndMessages();
+    const timer = window.setInterval(() => {
+      void loadPlayersAndMessages();
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [loadPlayersAndMessages]);
+
+  useEffect(() => {
+    if (!uid) return;
+    let channel: ReturnType<ReturnType<typeof getSupabaseBrowser>['channel']> | null = null;
+    try {
+      const sb = getSupabaseBrowser();
+      channel = sb
+        .channel(`nalarplay-dm-${uid}`)
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'dm_messages' },
+          () => {
+            void loadPlayersAndMessages();
+          }
+        )
+        .subscribe();
+    } catch {}
+    return () => {
+      if (channel) {
+        try {
+          void getSupabaseBrowser().removeChannel(channel);
+        } catch {}
+      }
+    };
+  }, [uid, loadPlayersAndMessages]);
+
+  const openChatWithPeer = async (peer: { id: string; name: string }) => {
+    setActivePeer(peer);
+    setDirectoryOpen(false);
+    if (!uid) return;
+    try {
+      const sb = getSupabaseBrowser();
+      await sb
+        .from('dm_messages')
+        .update({ is_read: true })
+        .eq('sender_id', peer.id)
+        .eq('recipient_id', uid)
+        .eq('is_read', false);
+      void loadPlayersAndMessages();
+    } catch {}
   };
+
+  const sendMessage = async () => {
+    if (!activePeer || !draftMsg.trim() || sending) return;
+    setSending(true);
+    try {
+      const sb = getSupabaseBrowser();
+      let senderUid = uid;
+      if (!senderUid) {
+        const {
+          data: { user },
+        } = await sb.auth.getUser();
+        if (user?.id) {
+          senderUid = user.id;
+          setUid(user.id);
+        }
+      }
+      if (!senderUid) throw new Error('Sesi belum siap');
+
+      const { error } = await sb.from('dm_messages').insert({
+        sender_id: senderUid,
+        sender_name: playerName,
+        recipient_id: activePeer.id,
+        recipient_name: activePeer.name,
+        body: draftMsg.trim(),
+      });
+      if (error) throw error;
+      setDraftMsg('');
+      await loadPlayersAndMessages();
+    } catch {
+      showToast('Gagal mengirim pesan. Jalankan SQL Fase 3 di Supabase terlebih dahulu.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const threadMap = new Map<
+    string,
+    { peerId: string; peerName: string; lastText: string; lastTime: string; unread: number }
+  >();
+
+  for (const m of messages) {
+    const isSender = m.sender_id === uid;
+    const peerId = isSender ? m.recipient_id : m.sender_id;
+    const peerName = isSender ? m.recipient_name : m.sender_name;
+    const prev = threadMap.get(peerId);
+    const unreadInc = !isSender && !m.is_read ? 1 : 0;
+    threadMap.set(peerId, {
+      peerId,
+      peerName,
+      lastText: m.body,
+      lastTime: formatRelativeTime(m.created_at),
+      unread: (prev?.unread || 0) + unreadInc,
+    });
+  }
+
+  const threadList = Array.from(threadMap.values()).filter((t) =>
+    t.peerName.toLowerCase().includes(searchChat.trim().toLowerCase())
+  );
+
+  const activeConversation = activePeer
+    ? messages.filter(
+        (m) =>
+          (m.sender_id === uid && m.recipient_id === activePeer.id) ||
+          (m.sender_id === activePeer.id && m.recipient_id === uid)
+      )
+    : [];
 
   return (
     <main className="space-y-4 px-4 pb-28 pt-4">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-black text-white">Pesan Pemain</h1>
-          <p className="text-xs text-zinc-400">Terhubung langsung dengan sesama pemain NalarPlay.</p>
+          <p className="text-xs text-zinc-400">Direct Message real-time antar pemain NalarPlay.</p>
         </div>
         <button
           type="button"
-          onClick={() => setActivePeer('Support NalarPlay')}
+          onClick={() => setDirectoryOpen(true)}
           className="flex items-center gap-1.5 rounded-xl bg-[#0F3138] px-3 py-2 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30"
         >
           <UserPlus className="h-3.5 w-3.5" />
@@ -958,24 +1151,41 @@ export function PesanTabView({ showToast }: { showToast: (msg: string) => void }
       </div>
 
       <div className="rounded-2xl border border-[#184B54] bg-[#081E22]/90 p-3">
-        <p className="text-[11px] font-bold text-zinc-400">Pemain Aktif Sekarang</p>
+        <div className="flex items-center justify-between">
+          <p className="text-[11px] font-bold text-zinc-400">
+            Pemain Terdaftar ({players.length})
+          </p>
+          <button
+            type="button"
+            onClick={() => setDirectoryOpen(true)}
+            className="text-[11px] font-bold text-[#64F7B8]"
+          >
+            Lihat Semua
+          </button>
+        </div>
         <div className="mt-2.5 flex gap-3 overflow-x-auto pb-1">
-          {onlinePlayers.map((pl) => (
-            <button
-              key={pl.id}
-              type="button"
-              onClick={() => setActivePeer(pl.name)}
-              className="flex shrink-0 flex-col items-center gap-1 text-center"
-            >
-              <div className="relative flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#164A54] to-[#0B262B] text-sm font-black text-[#64F7B8] ring-1 ring-[#256C79]">
-                <span>{pl.name.slice(0, 1)}</span>
-                {pl.online && (
+          {players.length === 0 ? (
+            <p className="text-xs text-zinc-400">
+              Belum ada pemain lain yang terdaftar.
+            </p>
+          ) : (
+            players.slice(0, 10).map((pl) => (
+              <button
+                key={pl.id}
+                type="button"
+                onClick={() => void openChatWithPeer({ id: pl.id, name: pl.name })}
+                className="flex shrink-0 flex-col items-center gap-1 text-center"
+              >
+                <div className="relative flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#164A54] to-[#0B262B] text-sm font-black text-[#64F7B8] ring-1 ring-[#256C79]">
+                  <span>{pl.name.slice(0, 1).toUpperCase()}</span>
                   <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#081E22] bg-[#64F7B8]" />
-                )}
-              </div>
-              <span className="text-[11px] font-bold text-zinc-200">{pl.name}</span>
-            </button>
-          ))}
+                </div>
+                <span className="max-w-[64px] truncate text-[11px] font-bold text-zinc-200">
+                  {pl.name}
+                </span>
+              </button>
+            ))
+          )}
         </div>
       </div>
 
@@ -985,7 +1195,7 @@ export function PesanTabView({ showToast }: { showToast: (msg: string) => void }
           type="text"
           value={searchChat}
           onChange={(e) => setSearchChat(e.target.value)}
-          placeholder="Cari percakapan atau username..."
+          placeholder="Cari percakapan atau nama pemain..."
           className="w-full rounded-2xl border border-[#194C56] bg-[#081E22] py-2.5 pl-10 pr-4 text-xs text-white placeholder:text-zinc-500 focus:border-[#64F7B8] focus:outline-none"
         />
       </div>
@@ -994,7 +1204,7 @@ export function PesanTabView({ showToast }: { showToast: (msg: string) => void }
         <div className="rounded-3xl border border-[#1E5964] bg-[#081E22] p-3.5">
           <div className="flex items-center justify-between border-b border-[#15424B] pb-2.5">
             <div>
-              <p className="text-xs font-black text-white">{activePeer}</p>
+              <p className="text-xs font-black text-white">{activePeer.name}</p>
               <p className="text-[10px] text-[#64F7B8]">Direct Message NalarPlay</p>
             </div>
             <button
@@ -1002,29 +1212,34 @@ export function PesanTabView({ showToast }: { showToast: (msg: string) => void }
               onClick={() => setActivePeer(null)}
               className="rounded-lg bg-[#10343B] px-2.5 py-1 text-[11px] font-bold text-zinc-300"
             >
-              Tutup
+              Kembali
             </button>
           </div>
 
-          <div className="my-3 max-h-56 space-y-2 overflow-y-auto">
-            {(threads[activePeer] || []).length === 0 ? (
+          <div className="my-3 max-h-64 space-y-2 overflow-y-auto">
+            {activeConversation.length === 0 ? (
               <p className="py-6 text-center text-xs text-zinc-400">
-                Mulai sapa {activePeer} untuk bertukar strategi atau mencari teman main.
+                Mulai sapa {activePeer.name} untuk bertukar strategi atau diskusi game.
               </p>
             ) : (
-              (threads[activePeer] || []).map((m, idx) => (
-                <div
-                  key={idx}
-                  className={`flex flex-col rounded-2xl px-3 py-2 text-xs ${
-                    m.fromMe
-                      ? 'ml-8 bg-[#64F7B8] font-semibold text-[#05181B]'
-                      : 'mr-8 bg-[#10343B] text-white'
-                  }`}
-                >
-                  <span>{m.text}</span>
-                  <span className="mt-0.5 text-[9px] opacity-70">{m.time}</span>
-                </div>
-              ))
+              activeConversation.map((m) => {
+                const isMine = m.sender_id === uid;
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex flex-col rounded-2xl px-3 py-2 text-xs ${
+                      isMine
+                        ? 'ml-8 bg-[#64F7B8] font-semibold text-[#05181B]'
+                        : 'mr-8 bg-[#10343B] text-white'
+                    }`}
+                  >
+                    <span>{m.body}</span>
+                    <span className="mt-0.5 text-[9px] opacity-70">
+                      {formatRelativeTime(m.created_at)}
+                    </span>
+                  </div>
+                );
+              })
             )}
           </div>
 
@@ -1034,41 +1249,44 @@ export function PesanTabView({ showToast }: { showToast: (msg: string) => void }
               value={draftMsg}
               onChange={(e) => setDraftMsg(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') sendMessage();
+                if (e.key === 'Enter') void sendMessage();
               }}
-              placeholder={`Tulis pesan ke ${activePeer}...`}
+              placeholder={`Tulis pesan ke ${activePeer.name}...`}
               className="flex-1 rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-xs text-white focus:border-[#64F7B8] focus:outline-none"
             />
             <button
               type="button"
-              onClick={sendMessage}
+              disabled={sending}
+              onClick={() => void sendMessage()}
               className="flex items-center justify-center rounded-xl bg-[#64F7B8] px-3.5 text-[#05181B]"
             >
               <Send className="h-4 w-4" />
             </button>
           </div>
         </div>
-      ) : threadKeys.length > 0 ? (
+      ) : threadList.length > 0 ? (
         <div className="space-y-2">
-          {threadKeys
-            .filter((k) => k.toLowerCase().includes(searchChat.toLowerCase()))
-            .map((peer) => {
-              const last = threads[peer][threads[peer].length - 1];
-              return (
-                <button
-                  key={peer}
-                  type="button"
-                  onClick={() => setActivePeer(peer)}
-                  className="flex w-full items-center justify-between rounded-2xl border border-[#184B54] bg-[#092024] p-3.5 text-left"
-                >
-                  <div>
-                    <p className="text-xs font-extrabold text-white">{peer}</p>
-                    <p className="mt-0.5 line-clamp-1 text-xs text-zinc-400">{last?.text}</p>
-                  </div>
-                  <span className="text-[10px] text-[#64F7B8]">{last?.time}</span>
-                </button>
-              );
-            })}
+          {threadList.map((t) => (
+            <button
+              key={t.peerId}
+              type="button"
+              onClick={() => void openChatWithPeer({ id: t.peerId, name: t.peerName })}
+              className="flex w-full items-center justify-between rounded-2xl border border-[#184B54] bg-[#092024] p-3.5 text-left"
+            >
+              <div className="min-w-0 pr-2">
+                <p className="text-xs font-extrabold text-white">{t.peerName}</p>
+                <p className="mt-0.5 line-clamp-1 text-xs text-zinc-400">{t.lastText}</p>
+              </div>
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                <span className="text-[10px] text-zinc-400">{t.lastTime}</span>
+                {t.unread > 0 && (
+                  <span className="rounded-full bg-[#64F7B8] px-2 py-0.5 text-[10px] font-black text-[#05181B]">
+                    {t.unread}
+                  </span>
+                )}
+              </div>
+            </button>
+          ))}
         </div>
       ) : (
         <div className="flex flex-col items-center rounded-3xl border border-[#184B54] bg-[#081E22]/70 px-6 py-12 text-center">
@@ -1077,13 +1295,56 @@ export function PesanTabView({ showToast }: { showToast: (msg: string) => void }
           </div>
           <h3 className="mt-4 text-sm font-black text-white">Belum Ada Percakapan</h3>
           <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-            Ketuk salah satu pemain aktif di atas atau buka profil pemain untuk mulai mengirim pesan.
+            Ketuk tombol <span className="font-bold text-[#64F7B8]">Chat Baru</span> atau pilih
+            pemain di atas untuk memulai obrolan.
           </p>
+        </div>
+      )}
+
+      {directoryOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center">
+          <div className="max-h-[80vh] w-full max-w-[440px] overflow-y-auto rounded-3xl border border-[#1E5964] bg-[#081E22] p-4 text-white">
+            <div className="flex items-center justify-between border-b border-[#15424B] pb-3">
+              <h3 className="text-sm font-black text-[#64F7B8]">Pilih Pemain Tujuan</h3>
+              <button
+                type="button"
+                onClick={() => setDirectoryOpen(false)}
+                className="rounded-lg bg-[#11373F] p-1.5"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 space-y-2 text-xs">
+              {players.length === 0 ? (
+                <p className="py-6 text-center text-zinc-400">
+                  Belum ada pemain lain yang terdaftar di database.
+                </p>
+              ) : (
+                players.map((pl) => (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onClick={() => void openChatWithPeer({ id: pl.id, name: pl.name })}
+                    className="flex w-full items-center justify-between rounded-2xl border border-[#184B54] bg-[#061619] p-3 text-left hover:border-[#64F7B8]"
+                  >
+                    <div>
+                      <p className="font-extrabold text-white">{pl.name}</p>
+                      <p className="text-[11px] text-zinc-400">Koleksi: {pl.coins} Koin</p>
+                    </div>
+                    <span className="rounded-xl bg-[#64F7B8] px-3 py-1.5 font-black text-[#05181B]">
+                      Kirim Pesan
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
         </div>
       )}
     </main>
   );
 }
+
 
 export function DompetTabView({
   coins,
