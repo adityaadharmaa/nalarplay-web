@@ -1,6 +1,6 @@
 'use client';
 
-import { GameDetailModal, resolveGameAssetUrl, type PortalGameMeta } from '@/components/portal/GameDetailModal';
+import { GameCardThumbnail, GameDetailModal, type PortalGameMeta } from '@/components/portal/GameDetailModal';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { useState, useEffect } from "react";
 import {
@@ -36,44 +36,19 @@ export default function NalarPlayPortal() {
   const [detailGame, setDetailGame] = useState<PortalGameMeta | null>(null);
 
   useEffect(() => {
-    let active = true;
-    const loadGames = async () => {
-      try {
-        const sb = getSupabaseBrowser();
-        const { data, error } = await sb.from('portal_games').select('*');
-        let rows = Array.isArray(data) ? data : [];
-        if ((error || rows.length === 0) && process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-          const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/portal_games?select=*`, {
-            headers: {
-              apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-              Authorization: `Bearer ${process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY}`,
-            },
-          });
-          if (res.ok) rows = await res.json();
-        }
-        if (!active || !Array.isArray(rows)) return;
+    let alive = true;
+    void fetch('/api/portal-games', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((json: { games?: PortalGameMeta[] }) => {
+        if (!alive || !Array.isArray(json?.games)) return;
         const map: Record<string, PortalGameMeta> = {};
-        for (const row of rows) {
-          if (!row?.slug) continue;
-          map[String(row.slug).trim().toLowerCase()] = {
-            slug: row.slug,
-            title: row.title,
-            tagline: row.tagline || '',
-            description: row.description || '',
-            how_to_play: Array.isArray(row.how_to_play) ? row.how_to_play : [],
-            thumbnail_url: row.thumbnail_url || '',
-            banner_url: row.banner_url || '',
-            screenshots: Array.isArray(row.screenshots) ? row.screenshots : [],
-            status: row.status || 'active',
-          };
+        for (const g of json.games) {
+          if (g.slug) map[g.slug] = g;
         }
         setRemoteGames(map);
-      } catch {
-        // Abaikan
-      }
-    };
-    void loadGames();
-    return () => { active = false; };
+      })
+      .catch(() => {});
+    return () => { alive = false; };
   }, []);
 
   const {
@@ -288,7 +263,7 @@ export default function NalarPlayPortal() {
                   className="group cursor-pointer rounded-2xl border border-[#13464E] bg-[#0B2529]/80 p-4 transition hover:border-[#64F7B8]/50 hover:bg-[#0B2529]"
                 >
                   <div className="flex items-start gap-3.5">
-                    <div
+                    <GameCardThumbnail meta={remoteGames[game.slug]} alt={remoteGames[game.slug]?.title || game.title} fallback={<div
                       className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${
                         isReady
                           ? 'bg-gradient-to-br from-[#64F7B8] to-[#1E8E7E] text-[#0A353B]'
@@ -300,11 +275,11 @@ export default function NalarPlayPortal() {
                       ) : (
                         <Gamepad2 className="h-7 w-7" />
                       )}
-                    </div>
+                    </div>} />
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="truncate text-base font-bold text-white">{remoteGames[game.id]?.title || game.title}</h3>
+                        <h3 className="truncate text-base font-bold text-white">{remoteGames[game.slug]?.title || game.title}</h3>
                         <span
                           className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
                             isReady
@@ -317,7 +292,7 @@ export default function NalarPlayPortal() {
                       </div>
                       <p className="mt-0.5 text-xs font-medium text-[#64F7B8]/80">{game.category}</p>
                       <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-300">
-                        {remoteGames[game.id]?.description || game.description}
+                        {remoteGames[game.slug]?.description || game.description}
                       </p>
                     </div>
                   </div>
@@ -328,8 +303,8 @@ export default function NalarPlayPortal() {
                       onClick={(e) => {
                         e.stopPropagation();
                         setDetailGame(
-                          remoteGames[game.id] || {
-                            slug: game.id,
+                          remoteGames[game.slug] || {
+                            slug: game.slug,
                             title: game.title,
                             description: game.description,
                             how_to_play: [],

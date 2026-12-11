@@ -1,6 +1,9 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { BookOpen, Image as ImageIcon, Play, X } from 'lucide-react';
+
+const FALLBACK_SUPABASE_URL = 'https://srsbjqlgnyzotmllxohp.supabase.co';
 
 export interface PortalGameMeta {
   slug: string;
@@ -17,8 +20,26 @@ export interface PortalGameMeta {
 export function resolveGameAssetUrl(raw?: string): string {
   if (!raw) return '';
   if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
-  const base = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '');
-  return base ? `${base}/storage/v1/object/public/game-assets/${raw.replace(/^\//, '')}` : raw;
+  const base = (process.env.NEXT_PUBLIC_SUPABASE_URL || FALLBACK_SUPABASE_URL).replace(/\/$/, '');
+  return `${base}/storage/v1/object/public/game-assets/${raw.replace(/^\//, '')}`;
+}
+
+export function GameCardThumbnail({
+  meta,
+  alt,
+  fallback,
+}: {
+  meta?: PortalGameMeta;
+  alt: string;
+  fallback: ReactNode;
+}) {
+  const thumb = resolveGameAssetUrl(meta?.thumbnail_url);
+  if (!thumb) return <>{fallback}</>;
+  return (
+    <div className="h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-[#164A52] bg-[#07191C]">
+      <img src={thumb} alt={alt} className="h-full w-full object-cover" />
+    </div>
+  );
 }
 
 interface GameDetailModalProps {
