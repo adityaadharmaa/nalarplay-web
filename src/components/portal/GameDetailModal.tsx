@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { BookOpen, Car, Gamepad2, Image as ImageIcon, Play, X } from 'lucide-react';
+import { BookOpen, Car, Gamepad2, Heart, Image as ImageIcon, Play, Sparkles, X } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import type { GameItem } from '@/types/portal';
 
@@ -40,7 +40,7 @@ function mapRowToMeta(row: Record<string, unknown>): PortalGameMeta {
     thumbnail_url: resolveGameAssetUrl(String(row.thumbnail_url || '')),
     banner_url: resolveGameAssetUrl(String(row.banner_url || '')),
     screenshots: rawShots.map((s) => resolveGameAssetUrl(String(s || ''))).filter(Boolean),
-    status: (String(row.status || 'active') as PortalGameMeta['status']),
+    status: String(row.status || 'active') as PortalGameMeta['status'],
   };
 }
 
@@ -56,7 +56,7 @@ export function GameCardThumbnail({
   const thumb = resolveGameAssetUrl(meta?.thumbnail_url);
   if (!thumb) return <>{fallback}</>;
   return (
-    <div className="h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-[#164A52] bg-[#07191C]">
+    <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl border border-[#246672] bg-[#06181B] shadow-[0_6px_18px_rgba(0,0,0,0.4)]">
       <img src={thumb} alt={alt} className="h-full w-full object-cover" />
     </div>
   );
@@ -66,6 +66,9 @@ interface PortalCatalogSectionProps {
   fallbackGames: GameItem[];
   selectedCategory: string;
   searchQuery: string;
+  favorites?: string[];
+  onToggleFavorite?: (slug: string) => void;
+  onGamesLoaded?: (games: PortalGameMeta[]) => void;
   onOpenGame: (game: GameItem) => void;
   onOpenDetail: (meta: PortalGameMeta) => void;
 }
@@ -74,6 +77,9 @@ export function PortalCatalogSection({
   fallbackGames,
   selectedCategory,
   searchQuery,
+  favorites = [],
+  onToggleFavorite,
+  onGamesLoaded,
   onOpenGame,
   onOpenDetail,
 }: PortalCatalogSectionProps) {
@@ -91,14 +97,16 @@ export function PortalCatalogSection({
           const sorted = [...data].sort(
             (a, b) => Number(a?.sort_order ?? 0) - Number(b?.sort_order ?? 0)
           );
+          const mapped = sorted.map((r) => mapRowToMeta(r as Record<string, unknown>));
           if (alive) {
-            setRemoteGames(sorted.map((r) => mapRowToMeta(r as Record<string, unknown>)));
+            setRemoteGames(mapped);
             setLoaded(true);
+            onGamesLoaded?.(mapped);
           }
           return;
         }
       } catch {
-        // Lanjut ke fallback API route
+        // Fallback ke API route
       }
 
       try {
@@ -106,6 +114,7 @@ export function PortalCatalogSection({
         const json = (await res.json()) as { games?: PortalGameMeta[] };
         if (alive && Array.isArray(json?.games) && json.games.length > 0) {
           setRemoteGames(json.games);
+          onGamesLoaded?.(json.games);
         }
       } catch {
         // Abaikan
@@ -118,7 +127,7 @@ export function PortalCatalogSection({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [onGamesLoaded]);
 
   const visibleEntries =
     loaded && remoteGames.length > 0
@@ -150,18 +159,24 @@ export function PortalCatalogSection({
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-bold text-zinc-200">Katalog NalarPlay</h2>
-        <span className="text-xs text-zinc-400">{visibleEntries.length} judul</span>
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-[#64F7B8]" />
+          <h2 className="text-sm font-extrabold tracking-wide text-white">Katalog Simulasi</h2>
+        </div>
+        <span className="rounded-full bg-[#0C2B30] px-2.5 py-0.5 text-[11px] font-bold text-[#64F7B8] ring-1 ring-[#1B525C]">
+          {visibleEntries.length} judul aktif
+        </span>
       </div>
 
       {visibleEntries.map(({ item: game, meta }) => {
         const isReady = game.status === 'published';
+        const isFav = favorites.includes(game.slug);
         const fallbackIcon = (
           <div
-            className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${
+            className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl ${
               isReady
-                ? 'bg-gradient-to-br from-[#64F7B8] to-[#1E8E7E] text-[#0A353B]'
-                : 'bg-[#103338] text-zinc-400'
+                ? 'bg-gradient-to-br from-[#64F7B8] to-[#178577] text-[#05181B]'
+                : 'bg-[#0F3137] text-zinc-400'
             }`}
           >
             {game.slug === 'juragan-ojol' ? (
@@ -176,57 +191,90 @@ export function PortalCatalogSection({
           <div
             key={game.slug}
             onClick={() => onOpenGame(game)}
-            className="group cursor-pointer rounded-2xl border border-[#13464E] bg-[#0B2529]/80 p-4 transition hover:border-[#64F7B8]/50 hover:bg-[#0B2529]"
+            className="group relative cursor-pointer overflow-hidden rounded-3xl border border-[#1B525C]/90 bg-gradient-to-br from-[#0D2B30]/95 via-[#091F23]/95 to-[#061518]/95 p-4 shadow-[0_10px_28px_rgba(0,0,0,0.4)] transition hover:border-[#64F7B8]/60"
           >
             <div className="flex items-start gap-3.5">
               <GameCardThumbnail meta={meta} alt={game.title} fallback={fallbackIcon} />
 
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="truncate text-base font-bold text-white">{game.title}</h3>
-                  <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                      isReady
-                        ? 'bg-[#64F7B8]/15 text-[#64F7B8] ring-1 ring-[#64F7B8]/30'
-                        : 'bg-[#103338] text-zinc-400'
-                    }`}
-                  >
-                    {isReady ? 'Rilis' : 'Segera Hadir'}
-                  </span>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="inline-block rounded-md bg-[#64F7B8]/10 px-2 py-0.5 text-[10px] font-bold text-[#64F7B8]">
+                      {game.category}
+                    </span>
+                    <h3 className="mt-1 truncate text-base font-black text-white">{game.title}</h3>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {onToggleFavorite && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavorite(game.slug);
+                        }}
+                        aria-label="Simpan ke Koleksi"
+                        className={`rounded-xl p-2 transition ${
+                          isFav
+                            ? 'bg-rose-500/20 text-rose-400 ring-1 ring-rose-400/40'
+                            : 'bg-[#0F2E34] text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        <Heart className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
+                      </button>
+                    )}
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider ${
+                        isReady
+                          ? 'bg-emerald-400/15 text-[#64F7B8] ring-1 ring-[#64F7B8]/35'
+                          : 'bg-[#103338] text-zinc-400'
+                      }`}
+                    >
+                      {isReady ? 'Rilis' : 'Segera'}
+                    </span>
+                  </div>
                 </div>
-                <p className="mt-0.5 text-xs font-medium text-[#64F7B8]/80">{game.category}</p>
+
                 <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-300">
                   {game.description}
                 </p>
               </div>
             </div>
 
-            <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-[#13464E]/80 pt-3">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenDetail(
-                    meta || {
-                      slug: game.slug,
-                      title: game.title,
-                      description: game.description,
-                      how_to_play: [],
-                      screenshots: [],
-                      status: isReady ? 'active' : 'coming_soon',
-                    }
-                  );
-                }}
-                className="rounded-full bg-[#11373F] px-3.5 py-1.5 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30"
-              >
-                Cara Main
-              </button>
-              {isReady && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#64F7B8] px-3.5 py-1.5 text-xs font-extrabold text-[#0A353B] transition group-hover:brightness-105">
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  <span>Buka Simulasi</span>
-                </span>
-              )}
+            <div className="mt-4 flex items-center justify-between border-t border-[#16444D]/80 pt-3">
+              <span className="text-[11px] font-semibold text-zinc-400">
+                {meta?.how_to_play?.length
+                  ? `${meta.how_to_play.length} langkah panduan`
+                  : 'Simulasi instan browser'}
+              </span>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenDetail(
+                      meta || {
+                        slug: game.slug,
+                        title: game.title,
+                        description: game.description,
+                        how_to_play: [],
+                        screenshots: [],
+                        status: isReady ? 'active' : 'coming_soon',
+                      }
+                    );
+                  }}
+                  className="rounded-xl bg-[#10343B] px-3.5 py-2 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30 transition hover:bg-[#15424B]"
+                >
+                  Cara Main
+                </button>
+                {isReady && (
+                  <span className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#64F7B8] to-[#34D399] px-4 py-2 text-xs font-black text-[#05181B] shadow-[0_0_16px_rgba(100,247,184,0.3)] transition group-hover:brightness-105">
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>Mainkan</span>
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         );
@@ -247,11 +295,12 @@ export function GameDetailModal({ game, onClose, onPlay }: GameDetailModalProps)
   const coverUrl = resolveGameAssetUrl(game.banner_url || game.thumbnail_url);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 sm:items-center">
-      <div className="max-h-[88vh] w-full max-w-[460px] overflow-y-auto rounded-2xl border border-[#164A52] bg-[#0B2327] text-white">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center">
+      <div className="max-h-[88vh] w-full max-w-[460px] overflow-y-auto rounded-3xl border border-[#1E5964] bg-[#081E22] text-white shadow-2xl">
         {coverUrl ? (
-          <div className="relative h-44 w-full overflow-hidden bg-[#07191C]">
+          <div className="relative h-44 w-full overflow-hidden bg-[#051417]">
             <img src={coverUrl} alt={game.title} className="h-full w-full object-cover" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#081E22] via-transparent to-black/30" />
             <button
               onClick={onClose}
               className="absolute right-3 top-3 rounded-xl bg-black/65 p-2 text-white backdrop-blur"
@@ -260,7 +309,7 @@ export function GameDetailModal({ game, onClose, onPlay }: GameDetailModalProps)
             </button>
           </div>
         ) : (
-          <div className="flex items-center justify-between border-b border-[#164A52] px-4 py-3">
+          <div className="flex items-center justify-between border-b border-[#164A52] px-4 py-3.5">
             <span className="text-xs font-extrabold text-[#64F7B8]">Panduan & Info Simulasi</span>
             <button onClick={onClose} className="rounded-lg bg-[#11373F] p-1.5 text-zinc-300">
               <X className="h-4 w-4" />
@@ -270,7 +319,7 @@ export function GameDetailModal({ game, onClose, onPlay }: GameDetailModalProps)
 
         <div className="space-y-4 p-4">
           <div>
-            <h3 className="text-base font-black text-white">{game.title}</h3>
+            <h3 className="text-lg font-black text-white">{game.title}</h3>
             {game.tagline && <p className="mt-0.5 text-xs font-bold text-[#64F7B8]">{game.tagline}</p>}
             <p className="mt-2 text-xs leading-relaxed text-zinc-300">{game.description}</p>
           </div>
@@ -287,7 +336,7 @@ export function GameDetailModal({ game, onClose, onPlay }: GameDetailModalProps)
                     key={src + i}
                     src={resolveGameAssetUrl(src)}
                     alt={`Screenshot ${i + 1}`}
-                    className="h-32 w-52 shrink-0 rounded-xl border border-[#164A52] object-cover"
+                    className="h-32 w-52 shrink-0 rounded-2xl border border-[#1E5964] object-cover"
                   />
                 ))}
               </div>
@@ -295,16 +344,18 @@ export function GameDetailModal({ game, onClose, onPlay }: GameDetailModalProps)
           )}
 
           {game.how_to_play.length > 0 && (
-            <div className="rounded-xl bg-[#07191C] p-3 ring-1 ring-[#164A52]">
+            <div className="rounded-2xl border border-[#184B54] bg-[#061619] p-3.5">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#64F7B8]">
                 <BookOpen className="h-3.5 w-3.5" />
                 <span>Cara Bermain</span>
               </div>
-              <ol className="mt-2 space-y-1.5 text-xs text-zinc-300">
+              <ol className="mt-2.5 space-y-2 text-xs text-zinc-300">
                 {game.how_to_play.map((step, idx) => (
-                  <li key={idx} className="flex gap-2">
-                    <span className="font-black text-[#64F7B8]">{idx + 1}.</span>
-                    <span>{step}</span>
+                  <li key={idx} className="flex gap-2.5">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#64F7B8]/15 text-[11px] font-black text-[#64F7B8]">
+                      {idx + 1}
+                    </span>
+                    <span className="pt-0.5 leading-relaxed">{step}</span>
                   </li>
                 ))}
               </ol>
@@ -317,7 +368,7 @@ export function GameDetailModal({ game, onClose, onPlay }: GameDetailModalProps)
                 onClose();
                 onPlay(game.slug);
               }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#64F7B8] py-3 text-xs font-black text-[#07191C]"
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#64F7B8] to-[#34D399] py-3.5 text-xs font-black text-[#05181B] shadow-[0_0_20px_rgba(100,247,184,0.3)]"
             >
               <Play className="h-4 w-4 fill-current" />
               <span>Buka Simulasi</span>

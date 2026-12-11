@@ -1,0 +1,1319 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  Award,
+  Bell,
+  Bookmark,
+  CalendarCheck,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Coins,
+  Copy,
+  Crown,
+  Film,
+  Flame,
+  Gamepad2,
+  Gem,
+  Gift,
+  Heart,
+  History,
+  LogIn,
+  LogOut,
+  MessageCircle,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Trophy,
+  UserPlus,
+  Users,
+  Video,
+  X,
+  Zap,
+} from 'lucide-react';
+import type { PortalGameMeta } from './GameDetailModal';
+
+export interface TopupPkg {
+  id: string;
+  coins: number;
+  bonus: number;
+  price: string;
+  tag: string;
+}
+
+export interface PortalNotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  time: string;
+  unread: boolean;
+}
+
+const AVATAR_PRESETS = [
+  { id: 'cyber-n', label: 'Nalar Mint', bg: 'from-[#64F7B8] to-[#0D9488]', icon: '⚡' },
+  { id: 'ojol-pro', label: 'Juragan EV', bg: 'from-sky-400 to-cyan-700', icon: '🛵' },
+  { id: 'gold-boss', label: 'Tycoon Gold', bg: 'from-amber-300 to-orange-600', icon: '👑' },
+  { id: 'night-ops', label: 'Cyber Ops', bg: 'from-emerald-400 to-teal-900', icon: '🎮' },
+];
+
+const COVER_PRESETS = [
+  { id: 'teal-grid', label: 'Abyssal Cyber', cls: 'from-[#0D3B43] via-[#09272D] to-[#051518]' },
+  { id: 'mint-aurora', label: 'Mint Aurora', cls: 'from-[#114B46] via-[#0B2E34] to-[#06181C]' },
+  { id: 'sunset-gold', label: 'Nusantara Gold', cls: 'from-[#3F2E14] via-[#132E33] to-[#061619]' },
+];
+
+export function NotificationDrawer({
+  open,
+  notifications,
+  onMarkAllRead,
+  onClose,
+}: {
+  open: boolean;
+  notifications: PortalNotificationItem[];
+  onMarkAllRead: () => void;
+  onClose: () => void;
+}) {
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-center bg-black/75 backdrop-blur-sm">
+      <div className="flex h-full w-full max-w-[480px] flex-col border-x border-[#1A4E58] bg-[#06181B] text-white">
+        <div className="flex items-center justify-between border-b border-[#16454E] px-4 py-3.5">
+          <div className="flex items-center gap-2">
+            <Bell className="h-4 w-4 text-[#64F7B8]" />
+            <h3 className="text-sm font-black">Pusat Notifikasi</h3>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onMarkAllRead}
+              className="rounded-lg bg-[#0E2F35] px-2.5 py-1 text-[11px] font-bold text-[#64F7B8]"
+            >
+              Tandai Dibaca
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg bg-[#0E2F35] p-1.5 text-zinc-300"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+          {notifications.map((n) => (
+            <div
+              key={n.id}
+              className={`rounded-2xl border p-3.5 ${
+                n.unread
+                  ? 'border-[#64F7B8]/40 bg-[#0B292E]'
+                  : 'border-[#15414A] bg-[#081D21]/80'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-white">{n.title}</span>
+                <span className="text-[10px] text-zinc-400">{n.time}</span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-zinc-300">{n.body}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function KomunitasTabView({
+  playerName,
+  coins,
+  showToast,
+}: {
+  playerName: string;
+  coins: number;
+  showToast: (msg: string) => void;
+}) {
+  const [topicFilter, setTopicFilter] = useState<'Semua' | 'Umum' | 'Saran Fitur' | 'Lapor Bug'>('Semua');
+  const [sortBy, setSortBy] = useState<'Terbaru' | 'Populer'>('Terbaru');
+  const [searchTopic, setSearchTopic] = useState('');
+  const [likedIds, setLikedIds] = useState<string[]>([]);
+  const [clipModalOpen, setClipModalOpen] = useState(false);
+  const [clipUrl, setClipUrl] = useState('');
+  const [clipGame, setClipGame] = useState('Juragan Ojol & Rental');
+  const [submittedClips, setSubmittedClips] = useState<
+    { id: string; url: string; game: string; status: string }[]
+  >([]);
+  const [postModalOpen, setPostModalOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newBody, setNewBody] = useState('');
+  const [newCat, setNewCat] = useState<'Umum' | 'Saran Fitur' | 'Lapor Bug'>('Umum');
+  const [posts, setPosts] = useState<{ id: string; pinned: boolean; author: string; category: "Umum" | "Saran Fitur" | "Lapor Bug"; title: string; body: string; likes: number; comments: number; time: string }[]>([
+    {
+      id: 'pin-1',
+      pinned: true,
+      author: 'Tim NalarPlay',
+      category: 'Umum' as const,
+      title: 'Posting diskusi bermanfaat & pamer rekor armada bisa dapat bonus Koin!',
+      body: 'Bagikan strategi efisiensi server, rasio mitra cabang regional, atau masukan fitur baru untuk Juragan Ojol & Rental.',
+      likes: 28,
+      comments: 9,
+      time: 'Disematkan',
+    },
+    {
+      id: 'post-2',
+      pinned: false,
+      author: 'Raka Pratama',
+      category: 'Saran Fitur' as const,
+      title: 'Tambahkan leaderboard mingguan omzet bersih antar cabang regional',
+      body: 'Seru kalau ada papan peringkat juragan dengan rasio user/mitra paling sehat tanpa server overload.',
+      likes: 19,
+      comments: 6,
+      time: '2 jam lalu',
+    },
+    {
+      id: 'post-3',
+      pinned: false,
+      author: 'Dina Ayu',
+      category: 'Umum' as const,
+      title: 'Tips tembus 120+ mitra dengan 2 Cabang Regional & Auto-Scale Tier 3',
+      body: 'Rekrut 2 staf IT Server sebelum buka cabang ke-2 supaya beban server tetap di bawah 70%.',
+      likes: 14,
+      comments: 4,
+      time: '5 jam lalu',
+    },
+  ]);
+
+  const filteredPosts = posts
+    .filter((p) => {
+      const matchCat = topicFilter === 'Semua' || p.category === topicFilter;
+      const q = searchTopic.trim().toLowerCase();
+      const matchQ = !q || p.title.toLowerCase().includes(q) || p.body.toLowerCase().includes(q);
+      return matchCat && matchQ;
+    })
+    .sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (sortBy === 'Populer') return b.likes - a.likes;
+      return 0;
+    });
+
+  return (
+    <main className="space-y-4 px-4 pb-28 pt-4">
+      <div>
+        <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#64F7B8]">
+          <Flame className="h-3.5 w-3.5" />
+          <span>Arena Komunitas & Kreator</span>
+        </div>
+        <h1 className="mt-0.5 text-xl font-black text-white">Komunitas NalarPlay</h1>
+        <p className="text-xs text-zinc-400">
+          Diskusi strategi, usulan fitur baru, dan program klip berbayar koin.
+        </p>
+      </div>
+
+      {/* Creator Clip Promo Bento */}
+      <div className="relative overflow-hidden rounded-3xl border border-[#64F7B8]/40 bg-gradient-to-br from-[#0F3C44] via-[#0B2A30] to-[#07191C] p-4 shadow-[0_12px_30px_rgba(0,0,0,0.45)]">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1.5">
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-300 ring-1 ring-amber-300/30">
+              <Video className="h-3 w-3" />
+              <span>10 KOIN / 1.000 VIEWS</span>
+            </span>
+            <h2 className="text-base font-black leading-snug text-white">
+              Upload Klip Gameplay, Dapat Koin!
+            </h2>
+            <p className="text-xs leading-relaxed text-zinc-300">
+              Rekam momen ekspansi armada atau strategi unikmu ke TikTok/Shorts dan klaim hadiah koin.
+            </p>
+          </div>
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#64F7B8]/15 text-[#64F7B8] ring-1 ring-[#64F7B8]/30">
+            <Film className="h-6 w-6" />
+          </div>
+        </div>
+
+        <div className="mt-3.5 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-zinc-300">
+            {submittedClips.length > 0
+              ? `${submittedClips.length} klip terkirim menunggu review`
+              : 'Gratis diikuti semua pemain'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setClipModalOpen(true)}
+            className="rounded-xl bg-gradient-to-r from-[#64F7B8] to-[#34D399] px-3.5 py-2 text-xs font-black text-[#05181B]"
+          >
+            Kirim Link Klip
+          </button>
+        </div>
+      </div>
+
+      {/* Server Support Crowdfunding Bento */}
+      <div className="rounded-3xl border border-[#1B525C] bg-[#092024]/90 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
+              INFRASTRUKTUR CLOUD NALARPLAY
+            </p>
+            <h3 className="mt-0.5 text-sm font-black text-white">Dukung Biaya Server</h3>
+            <p className="mt-0.5 text-xs text-zinc-300">
+              <span className="font-extrabold text-[#64F7B8]">Rp850.000</span> dari Rp6.000.000 · 52
+              pendukung
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              showToast(
+                coins >= 10
+                  ? 'Terima kasih! Fitur donasi Koin & QRIS aktif di pembaruan sinkronisasi server.'
+                  : 'Saldo koin minimal 10 Koin atau gunakan QRIS untuk mendukung server.'
+              )
+            }
+            className="rounded-xl bg-[#113A42] px-3.5 py-2 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/40"
+          >
+            Donasi
+          </button>
+        </div>
+
+        {/* Segmented Progress Bar */}
+        <div className="mt-3.5">
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#051316] p-0.5 ring-1 ring-[#184B54]">
+            <div className="h-full w-[22%] rounded-full bg-gradient-to-r from-[#64F7B8] to-sky-400" />
+          </div>
+          <div className="mt-2.5 space-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between text-[#64F7B8]">
+              <span className="flex items-center gap-1.5 font-bold">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>Rp500.000 · Server 1 Bulan</span>
+              </span>
+              <span className="font-extrabold">Tercapai</span>
+            </div>
+            <div className="flex items-center justify-between text-zinc-400">
+              <span>Rp1.500.000 · Server 3 Bulan</span>
+              <span>Target Berikutnya</span>
+            </div>
+            <div className="flex items-center justify-between text-zinc-500">
+              <span>Rp6.000.000 · Server 1 Tahun</span>
+              <span>Terkunci</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Forum Search & Filter */}
+      <div className="space-y-2.5">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+          <input
+            type="text"
+            value={searchTopic}
+            onChange={(e) => setSearchTopic(e.target.value)}
+            placeholder="Cari topik diskusi atau tips..."
+            className="w-full rounded-2xl border border-[#194C56] bg-[#081E22] py-2.5 pl-10 pr-4 text-xs text-white placeholder:text-zinc-500 focus:border-[#64F7B8] focus:outline-none"
+          />
+        </div>
+
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {(['Semua', 'Umum', 'Saran Fitur', 'Lapor Bug'] as const).map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setTopicFilter(cat)}
+              className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                topicFilter === cat
+                  ? 'bg-[#64F7B8] text-[#05181B]'
+                  : 'bg-[#0A2429] text-zinc-300 ring-1 ring-[#184B54]'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center justify-between pt-1">
+          <h3 className="text-sm font-extrabold text-white">Semua Postingan</h3>
+          <div className="flex items-center gap-1 rounded-xl bg-[#081E22] p-1 ring-1 ring-[#184B54]">
+            {(['Terbaru', 'Populer'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setSortBy(mode)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                  sortBy === mode ? 'bg-[#14434C] text-[#64F7B8]' : 'text-zinc-400'
+                }`}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Post List */}
+      <div className="space-y-2.5">
+        {filteredPosts.map((post) => {
+          const isLiked = likedIds.includes(post.id);
+          return (
+            <div
+              key={post.id}
+              className="rounded-2xl border border-[#184B54] bg-[#092024]/90 p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#13424B] text-[11px] font-black text-[#64F7B8]">
+                    {post.author.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="text-xs font-bold text-zinc-200">{post.author}</span>
+                  <span className="rounded-md bg-[#0F3138] px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                    {post.category}
+                  </span>
+                </div>
+                <span className="text-[10px] text-zinc-400">{post.time}</span>
+              </div>
+
+              <h4 className="mt-2 text-sm font-extrabold leading-snug text-white">{post.title}</h4>
+              <p className="mt-1 text-xs leading-relaxed text-zinc-300">{post.body}</p>
+
+              <div className="mt-3 flex items-center gap-3 border-t border-[#143E46] pt-2.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLikedIds((prev) =>
+                      prev.includes(post.id) ? prev.filter((x) => x !== post.id) : [...prev, post.id]
+                    )
+                  }
+                  className={`flex items-center gap-1 rounded-lg px-2 py-1 font-bold ${
+                    isLiked ? 'bg-[#64F7B8]/15 text-[#64F7B8]' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Heart className={`h-3.5 w-3.5 ${isLiked ? 'fill-current' : ''}`} />
+                  <span>{post.likes + (isLiked ? 1 : 0)}</span>
+                </button>
+                <span className="flex items-center gap-1 text-zinc-400">
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>{post.comments} balasan</span>
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Floating New Topic Button */}
+      <div className="sticky bottom-24 flex justify-end">
+        <button
+          type="button"
+          onClick={() => setPostModalOpen(true)}
+          className="flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#64F7B8] to-[#34D399] px-4 py-3 text-xs font-black text-[#05181B] shadow-[0_8px_24px_rgba(100,247,184,0.35)]"
+        >
+          <Plus className="h-4 w-4" />
+          <span>Postingan Baru</span>
+        </button>
+      </div>
+
+      {/* Modal Submit Klip */}
+      {clipModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-[420px] rounded-3xl border border-[#1E5964] bg-[#081E22] p-4 text-white">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-[#64F7B8]">Kirim Klip Gameplay</h3>
+              <button onClick={() => setClipModalOpen(false)} className="rounded-lg bg-[#11373F] p-1.5">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 space-y-3 text-xs">
+              <div>
+                <label className="font-bold text-zinc-300">Pilih Game</label>
+                <input
+                  type="text"
+                  value={clipGame}
+                  onChange={(e) => setClipGame(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-zinc-300">Link Video TikTok / YouTube Shorts</label>
+                <input
+                  type="url"
+                  value={clipUrl}
+                  onChange={(e) => setClipUrl(e.target.value)}
+                  placeholder="https://www.tiktok.com/@..."
+                  className="mt-1 w-full rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!clipUrl.trim()) {
+                    showToast('Masukkan tautan video klip terlebih dahulu.');
+                    return;
+                  }
+                  setSubmittedClips((prev) => [
+                    { id: String(Date.now()), url: clipUrl.trim(), game: clipGame, status: 'Menunggu Verifikasi' },
+                    ...prev,
+                  ]);
+                  setClipUrl('');
+                  setClipModalOpen(false);
+                  showToast('Link klip berhasil dikirim untuk ditinjau admin!');
+                }}
+                className="w-full rounded-xl bg-[#64F7B8] py-2.5 font-black text-[#05181B]"
+              >
+                Kirim Klip Sekarang
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Buat Postingan Baru */}
+      {postModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-[420px] rounded-3xl border border-[#1E5964] bg-[#081E22] p-4 text-white">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-[#64F7B8]">Buat Topik Diskusi</h3>
+              <button onClick={() => setPostModalOpen(false)} className="rounded-lg bg-[#11373F] p-1.5">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 space-y-3 text-xs">
+              <div className="flex gap-1.5">
+                {(['Umum', 'Saran Fitur', 'Lapor Bug'] as const).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setNewCat(cat)}
+                    className={`rounded-lg px-2.5 py-1.5 font-bold ${
+                      newCat === cat ? 'bg-[#64F7B8] text-[#05181B]' : 'bg-[#0F3138] text-zinc-300'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="Judul topik diskusi..."
+                className="w-full rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
+              />
+              <textarea
+                rows={3}
+                value={newBody}
+                onChange={(e) => setNewBody(e.target.value)}
+                placeholder="Tulis detail diskusi, masukan fitur, atau laporan bug..."
+                className="w-full rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newTitle.trim() || !newBody.trim()) {
+                    showToast('Judul dan isi diskusi wajib diisi.');
+                    return;
+                  }
+                  setPosts((prev) => [
+                    {
+                      id: String(Date.now()),
+                      pinned: false,
+                      author: playerName,
+                      category: newCat,
+                      title: newTitle.trim(),
+                      body: newBody.trim(),
+                      likes: 1,
+                      comments: 0,
+                      time: 'Baru saja',
+                    },
+                    ...prev,
+                  ]);
+                  setNewTitle('');
+                  setNewBody('');
+                  setPostModalOpen(false);
+                  showToast('Topik baru berhasil dipublikasikan!');
+                }}
+                className="w-full rounded-xl bg-[#64F7B8] py-2.5 font-black text-[#05181B]"
+              >
+                Publikasikan Topik
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+export function PesanTabView({ showToast }: { showToast: (msg: string) => void }) {
+  const [searchChat, setSearchChat] = useState('');
+  const [activePeer, setActivePeer] = useState<string | null>(null);
+  const [draftMsg, setDraftMsg] = useState('');
+  const [threads, setThreads] = useState<
+    Record<string, { fromMe: boolean; text: string; time: string }[]>
+  >({});
+
+  const onlinePlayers = [
+    { id: 'raka', name: 'Raka P.', role: 'Juragan Cabang 3', online: true },
+    { id: 'dina', name: 'Dina Ayu', role: 'Top Fleet EV', online: true },
+    { id: 'bima', name: 'Bima S.', role: 'Kreator Klip', online: false },
+    { id: 'admin', name: 'Support NalarPlay', role: 'Official', online: true },
+  ];
+
+  const threadKeys = Object.keys(threads);
+
+  const sendMessage = () => {
+    if (!activePeer || !draftMsg.trim()) return;
+    const text = draftMsg.trim();
+    setThreads((prev) => ({
+      ...prev,
+      [activePeer]: [...(prev[activePeer] || []), { fromMe: true, text, time: 'Baru saja' }],
+    }));
+    setDraftMsg('');
+    showToast(`Pesan terkirim ke ${activePeer}`);
+  };
+
+  return (
+    <main className="space-y-4 px-4 pb-28 pt-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-black text-white">Pesan Pemain</h1>
+          <p className="text-xs text-zinc-400">Terhubung langsung dengan sesama pemain NalarPlay.</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setActivePeer('Support NalarPlay')}
+          className="flex items-center gap-1.5 rounded-xl bg-[#0F3138] px-3 py-2 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30"
+        >
+          <UserPlus className="h-3.5 w-3.5" />
+          <span>Chat Baru</span>
+        </button>
+      </div>
+
+      {/* Active Players Strip */}
+      <div className="rounded-2xl border border-[#184B54] bg-[#081E22]/90 p-3">
+        <p className="text-[11px] font-bold text-zinc-400">Pemain Aktif Sekarang</p>
+        <div className="mt-2.5 flex gap-3 overflow-x-auto pb-1">
+          {onlinePlayers.map((pl) => (
+            <button
+              key={pl.id}
+              type="button"
+              onClick={() => setActivePeer(pl.name)}
+              className="flex shrink-0 flex-col items-center gap-1 text-center"
+            >
+              <div className="relative flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#164A54] to-[#0B262B] text-sm font-black text-[#64F7B8] ring-1 ring-[#256C79]">
+                <span>{pl.name.slice(0, 1)}</span>
+                {pl.online && (
+                  <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#081E22] bg-[#64F7B8]" />
+                )}
+              </div>
+              <span className="text-[11px] font-bold text-zinc-200">{pl.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+        <input
+          type="text"
+          value={searchChat}
+          onChange={(e) => setSearchChat(e.target.value)}
+          placeholder="Cari percakapan atau username..."
+          className="w-full rounded-2xl border border-[#194C56] bg-[#081E22] py-2.5 pl-10 pr-4 text-xs text-white placeholder:text-zinc-500 focus:border-[#64F7B8] focus:outline-none"
+        />
+      </div>
+
+      {activePeer ? (
+        <div className="rounded-3xl border border-[#1E5964] bg-[#081E22] p-3.5">
+          <div className="flex items-center justify-between border-b border-[#15424B] pb-2.5">
+            <div>
+              <p className="text-xs font-black text-white">{activePeer}</p>
+              <p className="text-[10px] text-[#64F7B8]">Direct Message NalarPlay</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActivePeer(null)}
+              className="rounded-lg bg-[#10343B] px-2.5 py-1 text-[11px] font-bold text-zinc-300"
+            >
+              Tutup
+            </button>
+          </div>
+
+          <div className="my-3 max-h-56 space-y-2 overflow-y-auto">
+            {(threads[activePeer] || []).length === 0 ? (
+              <p className="py-6 text-center text-xs text-zinc-400">
+                Mulai sapa {activePeer} untuk bertukar strategi atau mencari teman main.
+              </p>
+            ) : (
+              (threads[activePeer] || []).map((m, idx) => (
+                <div
+                  key={idx}
+                  className={`flex flex-col rounded-2xl px-3 py-2 text-xs ${
+                    m.fromMe
+                      ? 'ml-8 bg-[#64F7B8] font-semibold text-[#05181B]'
+                      : 'mr-8 bg-[#10343B] text-white'
+                  }`}
+                >
+                  <span>{m.text}</span>
+                  <span className="mt-0.5 text-[9px] opacity-70">{m.time}</span>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={draftMsg}
+              onChange={(e) => setDraftMsg(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') sendMessage();
+              }}
+              placeholder={`Tulis pesan ke ${activePeer}...`}
+              className="flex-1 rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-xs text-white focus:border-[#64F7B8] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={sendMessage}
+              className="flex items-center justify-center rounded-xl bg-[#64F7B8] px-3.5 text-[#05181B]"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      ) : threadKeys.length > 0 ? (
+        <div className="space-y-2">
+          {threadKeys
+            .filter((k) => k.toLowerCase().includes(searchChat.toLowerCase()))
+            .map((peer) => {
+              const last = threads[peer][threads[peer].length - 1];
+              return (
+                <button
+                  key={peer}
+                  type="button"
+                  onClick={() => setActivePeer(peer)}
+                  className="flex w-full items-center justify-between rounded-2xl border border-[#184B54] bg-[#092024] p-3.5 text-left"
+                >
+                  <div>
+                    <p className="text-xs font-extrabold text-white">{peer}</p>
+                    <p className="mt-0.5 line-clamp-1 text-xs text-zinc-400">{last?.text}</p>
+                  </div>
+                  <span className="text-[10px] text-[#64F7B8]">{last?.time}</span>
+                </button>
+              );
+            })}
+        </div>
+      ) : (
+        <div className="flex flex-col items-center rounded-3xl border border-[#184B54] bg-[#081E22]/70 px-6 py-12 text-center">
+          <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-[#64F7B8]/20 to-sky-400/10 text-[#64F7B8] ring-1 ring-[#64F7B8]/30">
+            <MessageSquare className="h-8 w-8" />
+          </div>
+          <h3 className="mt-4 text-sm font-black text-white">Belum Ada Percakapan</h3>
+          <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+            Ketuk salah satu pemain aktif di atas atau buka profil pemain untuk mulai mengirim pesan.
+          </p>
+        </div>
+      )}
+    </main>
+  );
+}
+
+export function DompetTabView({
+  coins,
+  diamonds,
+  onConvertDiamonds,
+  busy,
+  onCheckin,
+  packages,
+  showToast,
+}: {
+  coins: number;
+  diamonds: number;
+  onConvertDiamonds: (diamondCount: number) => void;
+  busy: boolean;
+  onCheckin: () => void;
+  packages: TopupPkg[];
+  showToast: (msg: string) => void;
+}) {
+  const [sectionOpen, setSectionOpen] = useState<'none' | 'convert' | 'topup' | 'history' | 'pass'>('topup');
+  const [convertAmount, setConvertAmount] = useState(5);
+
+  return (
+    <main className="space-y-4 px-4 pb-28 pt-4">
+      {/* Holographic Dual-Currency Balance Card */}
+      <div className="relative overflow-hidden rounded-3xl border border-[#64F7B8]/40 bg-gradient-to-br from-[#0F3F47] via-[#09262B] to-[#051417] p-5 shadow-[0_14px_34px_rgba(0,0,0,0.5)]">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#64F7B8]">
+              SALDO DOMPET NALARPLAY
+            </p>
+            <div className="mt-2 flex items-baseline gap-2">
+              <Coins className="h-6 w-6 text-amber-300" />
+              <span className="text-4xl font-black tracking-tight text-white">{coins}</span>
+              <span className="text-xs font-extrabold text-amber-300">Koin</span>
+            </div>
+            <p className="mt-1 text-[11px] text-zinc-300">
+              Saldo Berlian: <span className="font-extrabold text-sky-300">{diamonds} Berlian</span>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onCheckin}
+            disabled={busy}
+            className="flex items-center gap-1.5 rounded-2xl bg-[#071C20]/90 px-3.5 py-2.5 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/40 transition hover:bg-[#0D2E34]"
+          >
+            <CalendarCheck className="h-4 w-4" />
+            <span>Absen Harian</span>
+          </button>
+        </div>
+
+        <p className="mt-3 border-t border-[#1C5560]/70 pt-2.5 text-[11px] leading-relaxed text-zinc-300">
+          Koin digunakan untuk otomasi permanen, percepatan modal usaha, dan ekspansi fitur premium di dalam simulasi.
+        </p>
+      </div>
+
+      {/* Tukar Berlian ke Koin */}
+      <button
+        type="button"
+        onClick={() => setSectionOpen(sectionOpen === 'convert' ? 'none' : 'convert')}
+        className="flex w-full items-center justify-between rounded-2xl border border-[#184B54] bg-[#081E22] p-3.5 text-left"
+      >
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-400/15 text-sky-300 ring-1 ring-sky-400/30">
+            <Gem className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-xs font-extrabold text-white">Tukar Berlian ke Koin</p>
+            <p className="text-[11px] text-zinc-400">Kurs aktif: 1 Berlian = 10 Koin</p>
+          </div>
+        </div>
+        <ChevronRight className="h-4 w-4 text-zinc-400" />
+      </button>
+
+      {sectionOpen === 'convert' && (
+        <div className="rounded-2xl border border-sky-400/30 bg-[#071B1F] p-3.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-zinc-300">Jumlah Berlian ditukar:</span>
+            <div className="flex items-center gap-1.5">
+              {[1, 5, 10].map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setConvertAmount(val)}
+                  className={`rounded-lg px-2.5 py-1 font-bold ${
+                    convertAmount === val ? 'bg-sky-400 text-[#05181B]' : 'bg-[#0F3138] text-zinc-300'
+                  }`}
+                >
+                  {val} 💎
+                </button>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onConvertDiamonds(convertAmount)}
+            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-sky-400 py-2.5 font-black text-[#05181B]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>
+              Tukar {convertAmount} Berlian → +{convertAmount * 10} Koin
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* NalarPass Membership */}
+      <div className="space-y-2">
+        <h2 className="text-sm font-extrabold text-white">Membership</h2>
+        <button
+          type="button"
+          onClick={() => setSectionOpen(sectionOpen === 'pass' ? 'none' : 'pass')}
+          className="flex w-full items-center justify-between rounded-3xl border border-amber-400/35 bg-gradient-to-r from-[#1A2922] via-[#0B282C] to-[#081E22] p-4 text-left"
+        >
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-400/20 text-amber-300 ring-1 ring-amber-300/40">
+              <Crown className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs font-black text-white">NalarPass VIP · Rp59.000</p>
+              </div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-300">
+                Diskon Rp40.000 member baru, +3.000 Koin bulanan, & diskon top-up 15%.
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 shrink-0 text-amber-300" />
+        </button>
+
+        {sectionOpen === 'pass' && (
+          <div className="rounded-2xl border border-amber-400/30 bg-[#071A1D] p-3.5 text-xs text-zinc-300">
+            <ul className="space-y-1.5">
+              <li className="flex items-center gap-2">
+                <Check className="h-3.5 w-3.5 text-[#64F7B8]" />
+                <span>Bonus langsung +3.000 Koin & bingkai profil VIP</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <Check className="h-3.5 w-3.5 text-[#64F7B8]" />
+                <span>Akses awal simulasi baru sebelum rilis publik</span>
+              </li>
+            </ul>
+            <button
+              type="button"
+              onClick={() => showToast('Paket NalarPass VIP siap dihubungkan ke QRIS Midtrans/Xendit!')}
+              className="mt-3 w-full rounded-xl bg-amber-300 py-2.5 font-black text-[#05181B]"
+            >
+              Aktifkan NalarPass (Rp19.000 Promo Pertama)
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Beli Koin & Riwayat */}
+      <div className="overflow-hidden rounded-3xl border border-[#184B54] bg-[#081E22]">
+        <button
+          type="button"
+          onClick={() => setSectionOpen(sectionOpen === 'topup' ? 'none' : 'topup')}
+          className="flex w-full items-center justify-between border-b border-[#143D45] p-4 text-left"
+        >
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#64F7B8]/15 text-[#64F7B8]">
+              <Coins className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-xs font-extrabold text-white">Beli Koin</p>
+              <p className="text-[11px] text-zinc-400">Pilih paket koin dan bayar instan melalui QRIS.</p>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 text-zinc-400" />
+        </button>
+
+        {sectionOpen === 'topup' && (
+          <div className="grid grid-cols-3 gap-2 border-b border-[#143D45] bg-[#061619] p-3">
+            {packages.map((pkg) => (
+              <button
+                key={pkg.id}
+                type="button"
+                onClick={() =>
+                  showToast(`Paket ${pkg.coins} Koin (${pkg.price}) — Pembayaran QRIS siap diproses!`)
+                }
+                className="flex flex-col items-center rounded-2xl border border-[#1B525C] bg-[#092227] p-2.5 text-center transition hover:border-[#64F7B8]"
+              >
+                <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-extrabold text-[#64F7B8]">
+                  {pkg.tag}
+                </span>
+                <div className="mt-1.5 flex items-center gap-1 text-sm font-black text-amber-300">
+                  <Coins className="h-3.5 w-3.5" />
+                  <span>{pkg.coins}</span>
+                </div>
+                {pkg.bonus > 0 && (
+                  <span className="text-[10px] font-bold text-emerald-400">+{pkg.bonus} Bonus</span>
+                )}
+                <span className="mt-1.5 rounded-lg bg-[#64F7B8] px-2 py-1 text-[10px] font-black text-[#05181B]">
+                  {pkg.price}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setSectionOpen(sectionOpen === 'history' ? 'none' : 'history')}
+          className="flex w-full items-center justify-between p-4 text-left"
+        >
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-400/15 text-[#64F7B8]">
+              <History className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-xs font-extrabold text-white">Riwayat</p>
+              <p className="text-[11px] text-zinc-400">Riwayat transaksi koin, bonus absen, dan berlian.</p>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 text-zinc-400" />
+        </button>
+
+        {sectionOpen === 'history' && (
+          <div className="border-t border-[#143D45] bg-[#061619] p-3.5 text-xs text-zinc-300">
+            <div className="flex items-center justify-between py-1">
+              <span>Saldo Koin Aktif Terverifikasi</span>
+              <span className="font-black text-[#64F7B8]">{coins} Koin</span>
+            </div>
+            <p className="mt-1 text-[11px] text-zinc-400">
+              Semua mutasi top-up QRIS & hadiah harian tercatat otomatis di server Supabase NalarPlay.
+            </p>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
+
+export function ProfilTabView({
+  playerName,
+  playerEmail,
+  isGoogleLinked,
+  coins,
+  gamesCount,
+  favorites,
+  allGames,
+  onOpenGame,
+  onSignInGoogle,
+  onSignOut,
+  onCheckin,
+  busy,
+  showToast,
+}: {
+  playerName: string;
+  playerEmail: string;
+  isGoogleLinked: boolean;
+  coins: number;
+  gamesCount: number;
+  favorites: string[];
+  allGames: PortalGameMeta[];
+  onOpenGame: (slug: string) => void;
+  onSignInGoogle?: () => void;
+  onSignOut?: () => void;
+  onCheckin: () => void;
+  busy: boolean;
+  showToast: (msg: string) => void;
+}) {
+  const [customName, setCustomName] = useState(playerName);
+  const [avatarIdx, setAvatarIdx] = useState(0);
+  const [coverIdx, setCoverIdx] = useState(0);
+  const [editIdentityOpen, setEditIdentityOpen] = useState(false);
+  const [activeSubModal, setActiveSubModal] = useState<
+    null | 'akun' | 'koleksi' | 'prestasi' | 'misi' | 'klip'
+  >(null);
+
+  const referralCode = `NALAR-${(customName || playerName || 'PLAY').replace(/[^a-zA-Z0-9]/g, '').slice(0, 5).toUpperCase()}88`;
+  const favoriteGames = allGames.filter((g) => favorites.includes(g.slug));
+  const activeAvatar = AVATAR_PRESETS[avatarIdx] || AVATAR_PRESETS[0];
+  const activeCover = COVER_PRESETS[coverIdx] || COVER_PRESETS[0];
+
+  return (
+    <main className="space-y-4 px-4 pb-28 pt-4">
+      {/* Player Identity Banner Card */}
+      <div className="overflow-hidden rounded-3xl border border-[#1E5964] bg-[#081E22] shadow-xl">
+        <div className={`relative h-28 bg-gradient-to-r ${activeCover.cls} p-3`}>
+          <button
+            type="button"
+            onClick={() => setEditIdentityOpen(!editIdentityOpen)}
+            className="ml-auto flex items-center gap-1 rounded-xl bg-black/50 px-2.5 py-1.5 text-[11px] font-bold text-white backdrop-blur"
+          >
+            <Sparkles className="h-3 w-3 text-[#64F7B8]" />
+            <span>Edit Tampilan</span>
+          </button>
+        </div>
+
+        <div className="relative px-4 pb-4">
+          <div className="-mt-9 flex items-end justify-between">
+            <div
+              className={`flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br ${activeAvatar.bg} text-2xl shadow-lg ring-4 ring-[#081E22]`}
+            >
+              <span>{activeAvatar.icon}</span>
+            </div>
+            <span className="rounded-full bg-[#64F7B8]/15 px-3 py-1 text-[10px] font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30">
+              {isGoogleLinked ? 'Akun Google Terhubung' : 'Mode Tamu'}
+            </span>
+          </div>
+
+          <h1 className="mt-2.5 text-lg font-black text-white">{customName || playerName}</h1>
+          <p className="text-xs text-zinc-400">{playerEmail || 'Progres tersimpan di perangkat & cloud'}</p>
+
+          {editIdentityOpen && (
+            <div className="mt-3 space-y-2.5 rounded-2xl border border-[#1B525C] bg-[#061619] p-3 text-xs">
+              <div>
+                <label className="font-bold text-zinc-300">Nama Tampilan</label>
+                <input
+                  type="text"
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-[#1B525C] bg-[#092227] px-3 py-1.5 text-white"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-zinc-300">Pilih Avatar & Sampul</label>
+                <div className="mt-1.5 flex gap-2">
+                  {AVATAR_PRESETS.map((av, idx) => (
+                    <button
+                      key={av.id}
+                      type="button"
+                      onClick={() => setAvatarIdx(idx)}
+                      className={`flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br ${av.bg} text-base ${
+                        avatarIdx === idx ? 'ring-2 ring-white' : 'opacity-70'
+                      }`}
+                    >
+                      {av.icon}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setCoverIdx((prev) => (prev + 1) % COVER_PRESETS.length)}
+                    className="ml-auto rounded-xl bg-[#10343B] px-2.5 py-1 text-[11px] font-bold text-[#64F7B8]"
+                  >
+                    Ganti Sampul
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 3-Column Player Stats */}
+      <div className="grid grid-cols-3 divide-x divide-[#17464F] rounded-2xl border border-[#184B54] bg-[#081E22] py-3.5 text-center">
+        <div>
+          <p className="text-base font-black text-white">{Math.max(1, gamesCount)}</p>
+          <p className="mt-0.5 text-[11px] text-zinc-400">Permainan</p>
+        </div>
+        <div>
+          <p className="text-base font-black text-sky-300">Aktif</p>
+          <p className="mt-0.5 text-[11px] text-zinc-400">Cloud Save</p>
+        </div>
+        <div>
+          <p className="text-base font-black text-[#64F7B8]">{coins}</p>
+          <p className="mt-0.5 text-[11px] text-zinc-400">Koin</p>
+        </div>
+      </div>
+
+      {/* Ecosystem Menu List */}
+      <div className="divide-y divide-[#143D45] overflow-hidden rounded-3xl border border-[#184B54] bg-[#081E22]">
+        {[
+          {
+            key: 'akun' as const,
+            title: 'Akun',
+            desc: 'Profil, keamanan, dan sinkronisasi Google.',
+            icon: Settings,
+          },
+          {
+            key: 'koleksi' as const,
+            title: 'Koleksi',
+            desc: `${favoriteGames.length} game favorit tersimpan siap dimainkan.`,
+            icon: Bookmark,
+          },
+          {
+            key: 'prestasi' as const,
+            title: 'Prestasi Pemain',
+            desc: 'Peringkat, rekor armada, dan lencana pencapaian.',
+            icon: Trophy,
+          },
+          {
+            key: 'misi' as const,
+            title: 'Misi & Undang Teman',
+            desc: 'Absen harian, misi koin, dan kode undangan teman.',
+            icon: Gift,
+          },
+          {
+            key: 'klip' as const,
+            title: 'Klip untuk NalarPlay',
+            desc: 'Unggah klip TikTok/Shorts game kami dan dapat koin.',
+            icon: Video,
+          },
+        ].map((item) => {
+          const IconComp = item.icon;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setActiveSubModal(item.key)}
+              className="flex w-full items-center justify-between p-4 text-left transition hover:bg-[#0B272C]"
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#64F7B8]/12 text-[#64F7B8]">
+                  <IconComp className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-extrabold text-white">{item.title}</p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">{item.desc}</p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Sub-Menu Detail Modal */}
+      {activeSubModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center">
+          <div className="max-h-[82vh] w-full max-w-[450px] overflow-y-auto rounded-3xl border border-[#1E5964] bg-[#081E22] p-4 text-white">
+            <div className="flex items-center justify-between border-b border-[#15424B] pb-3">
+              <h3 className="text-sm font-black capitalize text-[#64F7B8]">
+                {activeSubModal === 'akun' && 'Pengaturan Akun'}
+                {activeSubModal === 'koleksi' && 'Koleksi Game Favorit'}
+                {activeSubModal === 'prestasi' && 'Prestasi & Lencana'}
+                {activeSubModal === 'misi' && 'Misi Harian & Undang Teman'}
+                {activeSubModal === 'klip' && 'Program Kreator Klip'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveSubModal(null)}
+                className="rounded-lg bg-[#11373F] p-1.5 text-zinc-300"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {activeSubModal === 'akun' && (
+              <div className="mt-3 space-y-3 text-xs">
+                <div className="rounded-2xl bg-[#061619] p-3">
+                  <p className="text-zinc-400">Status Autentikasi</p>
+                  <p className="mt-0.5 font-extrabold text-white">
+                    {isGoogleLinked ? `Google (${playerEmail})` : 'Sesi Tamu Lokal'}
+                  </p>
+                </div>
+                {!isGoogleLinked && onSignInGoogle && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSubModal(null);
+                      onSignInGoogle();
+                    }}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#64F7B8] py-3 font-black text-[#05181B]"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    <span>Hubungkan Akun Google</span>
+                  </button>
+                )}
+                {onSignOut && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSubModal(null);
+                      onSignOut();
+                    }}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-500/15 py-2.5 font-extrabold text-rose-300 ring-1 ring-rose-400/30"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>Keluar dari Sesi</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {activeSubModal === 'koleksi' && (
+              <div className="mt-3 space-y-2.5 text-xs">
+                {favoriteGames.length === 0 ? (
+                  <p className="py-6 text-center text-zinc-400">
+                    Belum ada game favorit. Tekan ikon hati di kartu game pada Beranda untuk menyimpannya di sini.
+                  </p>
+                ) : (
+                  favoriteGames.map((g) => (
+                    <div
+                      key={g.slug}
+                      className="flex items-center justify-between rounded-2xl border border-[#184B54] bg-[#061619] p-3"
+                    >
+                      <div>
+                        <p className="font-extrabold text-white">{g.title}</p>
+                        <p className="text-[11px] text-zinc-400">{g.category || 'Simulasi'}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSubModal(null);
+                          onOpenGame(g.slug);
+                        }}
+                        className="rounded-xl bg-[#64F7B8] px-3 py-1.5 font-black text-[#05181B]"
+                      >
+                        Mainkan
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {activeSubModal === 'prestasi' && (
+              <div className="mt-3 space-y-2 text-xs">
+                {[
+                  { title: 'Perintis NalarPlay', desc: 'Bergabung dan memulai simulasi pertama.', done: true },
+                  { title: 'Juragan Kolektor Koin', desc: 'Mengumpulkan minimal 50 Koin NalarPlay.', done: coins >= 50 },
+                  { title: 'Ekspansi Regional', desc: 'Membuka Cabang Regional di Juragan Ojol.', done: false },
+                ].map((badge) => (
+                  <div
+                    key={badge.title}
+                    className="flex items-center justify-between rounded-2xl border border-[#184B54] bg-[#061619] p-3"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Award className={`h-5 w-5 ${badge.done ? 'text-amber-300' : 'text-zinc-500'}`} />
+                      <div>
+                        <p className="font-extrabold text-white">{badge.title}</p>
+                        <p className="text-[11px] text-zinc-400">{badge.desc}</p>
+                      </div>
+                    </div>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        badge.done ? 'bg-[#64F7B8]/15 text-[#64F7B8]' : 'bg-[#0F3138] text-zinc-400'
+                      }`}
+                    >
+                      {badge.done ? 'Terbuka' : 'Terkunci'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activeSubModal === 'misi' && (
+              <div className="mt-3 space-y-3 text-xs">
+                <div className="flex items-center justify-between rounded-2xl border border-[#184B54] bg-[#061619] p-3">
+                  <div>
+                    <p className="font-extrabold text-white">Absen Harian (+10 Koin)</p>
+                    <p className="text-[11px] text-zinc-400">Klaim koin gratis setiap hari.</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      onCheckin();
+                      setActiveSubModal(null);
+                    }}
+                    className="rounded-xl bg-[#64F7B8] px-3 py-2 font-black text-[#05181B]"
+                  >
+                    Klaim
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border border-[#184B54] bg-[#061619] p-3">
+                  <p className="font-extrabold text-white">Kode Undangan Teman</p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    Bagikan kode undanganmu untuk mendapatkan bonus koin saat teman bergabung.
+                  </p>
+                  <div className="mt-2 flex items-center justify-between rounded-xl bg-[#0A252A] px-3 py-2">
+                    <span className="font-mono font-black tracking-wider text-[#64F7B8]">{referralCode}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(referralCode);
+                        showToast(`Kode undangan ${referralCode} disalin!`);
+                      }}
+                      className="flex items-center gap-1 text-[11px] font-bold text-white"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-[#64F7B8]" />
+                      <span>Salin</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeSubModal === 'klip' && (
+              <div className="mt-3 space-y-2.5 text-xs text-zinc-300">
+                <p className="leading-relaxed">
+                  Buat video pendek (TikTok / YouTube Shorts) saat memainkan game di NalarPlay, cantumkan{' '}
+                  <span className="font-bold text-[#64F7B8]">nalarplay.vercel.app</span>, lalu kirim tautannya melalui tab{' '}
+                  <span className="font-bold text-white">Komunitas</span> untuk memperoleh 10 Koin per 1.000 penayangan.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
