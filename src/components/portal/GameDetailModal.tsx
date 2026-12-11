@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { BookOpen, Car, Gamepad2, Image as ImageIcon, Play, X } from 'lucide-react';
+import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import type { GameItem } from '@/types/portal';
 
 const FALLBACK_SUPABASE_URL = 'https://srsbjqlgnyzotmllxohp.supabase.co';
@@ -24,6 +25,23 @@ export function resolveGameAssetUrl(raw?: string): string {
   if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
   const base = (process.env.NEXT_PUBLIC_SUPABASE_URL || FALLBACK_SUPABASE_URL).replace(/\/$/, '');
   return `${base}/storage/v1/object/public/game-assets/${raw.replace(/^\//, '')}`;
+}
+
+function mapRowToMeta(row: Record<string, unknown>): PortalGameMeta {
+  const rawHow = Array.isArray(row.how_to_play) ? row.how_to_play : [];
+  const rawShots = Array.isArray(row.screenshots) ? row.screenshots : [];
+  return {
+    slug: String(row.slug || '').trim().toLowerCase(),
+    title: String(row.title || ''),
+    tagline: String(row.tagline || ''),
+    category: String(row.category || ''),
+    description: String(row.description || ''),
+    how_to_play: rawHow.map(String).filter(Boolean),
+    thumbnail_url: resolveGameAssetUrl(String(row.thumbnail_url || '')),
+    banner_url: resolveGameAssetUrl(String(row.banner_url || '')),
+    screenshots: rawShots.map((s) => resolveGameAssetUrl(String(s || ''))).filter(Boolean),
+    status: (String(row.status || 'active') as PortalGameMeta['status']),
+  };
 }
 
 export function GameCardThumbnail({
@@ -64,18 +82,39 @@ export function PortalCatalogSection({
 
   useEffect(() => {
     let alive = true;
-    void fetch('/api/portal-games', { cache: 'no-store' })
-      .then((res) => res.json())
-      .then((json: { games?: PortalGameMeta[] }) => {
-        if (!alive) return;
-        if (Array.isArray(json?.games)) {
+
+    const loadCatalog = async () => {
+      try {
+        const sb = getSupabaseBrowser();
+        const { data, error } = await sb.from('portal_games').select('*');
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const sorted = [...data].sort(
+            (a, b) => Number(a?.sort_order ?? 0) - Number(b?.sort_order ?? 0)
+          );
+          if (alive) {
+            setRemoteGames(sorted.map((r) => mapRowToMeta(r as Record<string, unknown>)));
+            setLoaded(true);
+          }
+          return;
+        }
+      } catch {
+        // Lanjut ke fallback API route
+      }
+
+      try {
+        const res = await fetch('/api/portal-games', { cache: 'no-store' });
+        const json = (await res.json()) as { games?: PortalGameMeta[] };
+        if (alive && Array.isArray(json?.games) && json.games.length > 0) {
           setRemoteGames(json.games);
         }
-        setLoaded(true);
-      })
-      .catch(() => {
+      } catch {
+        // Abaikan
+      } finally {
         if (alive) setLoaded(true);
-      });
+      }
+    };
+
+    void loadCatalog();
     return () => {
       alive = false;
     };

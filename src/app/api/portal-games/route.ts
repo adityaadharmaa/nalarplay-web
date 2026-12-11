@@ -15,20 +15,21 @@ export async function GET() {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
   if (!key) {
-    return NextResponse.json({ games: [] });
+    return NextResponse.json({ games: [], error: 'Missing Supabase key' });
   }
 
   const supabase = createClient(url, key, { auth: { persistSession: false } });
-  const { data, error } = await supabase
-    .from('portal_games')
-    .select('*')
-    .order('sort_order', { ascending: true });
+  const { data, error } = await supabase.from('portal_games').select('*');
 
   if (error || !Array.isArray(data)) {
     return NextResponse.json({ games: [], error: error?.message || null });
   }
 
-  const games = data.map((row) => ({
+  const sorted = [...data].sort(
+    (a, b) => Number(a?.sort_order ?? 0) - Number(b?.sort_order ?? 0)
+  );
+
+  const games = sorted.map((row) => ({
     slug: String(row.slug || '').trim().toLowerCase(),
     title: String(row.title || ''),
     tagline: String(row.tagline || ''),
