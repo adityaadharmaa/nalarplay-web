@@ -29,7 +29,7 @@ export function usePortal() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const fetchPortalData = useCallback(async (userId: string) => {
-    const [profileRes, gamesRes, txRes] = await Promise.all([
+    let [profileRes, gamesRes, txRes] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
       supabase.from('games').select('*').order('sort_order', { ascending: true }),
       supabase
@@ -39,6 +39,16 @@ export function usePortal() {
         .order('created_at', { ascending: false })
         .limit(25),
     ]);
+
+    // Auto-heal jika baris profiles sempat terhapus di database
+    if (!profileRes.data) {
+      try {
+        await supabase.rpc('ensure_my_profile');
+        profileRes = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
+      } catch {
+        // Abaikan jika RPC belum dibuat
+      }
+    }
 
     const firstError = profileRes.error || gamesRes.error || txRes.error;
     if (firstError) {
@@ -52,50 +62,20 @@ export function usePortal() {
     if (txRes.data) setTransactions(txRes.data as CoinTransaction[]);
   }, []);
 
-  const syncGoogleProfileMetadata = useCallback(
-    async (u: {
-      id: string;
-      email?: string | null;
-      user_metadata?: Record<string, unknown>;
-    }) => {
-      try {
-        const googleName =
-          (typeof u.user_metadata?.full_name === 'string' && u.user_metadata.full_name.trim()) ||
-          (typeof u.user_metadata?.name === 'string' && u.user_metadata.name.trim()) ||
-          (u.email ? u.email.split('@')[0] : '');
-
-        const { data: existing } = await supabase
-          .from('profiles')
-          .select('id, username')
-          .eq('id', u.id)
-          .maybeSingle();
-
-        if (!existing) {
-          await supabase.from('profiles').insert({
-            id: u.id,
-            username: googleName || `Juragan #${u.id.slice(0, 4).toUpperCase()}`,
-            coins: 10,
-          });
-        } else if (
-          googleName &&
-          (!existing.username ||
-            /^pemain/i.test(existing.username) ||
-            /^juragan/i.test(existing.username))
-        ) {
-          await supabase.from('profiles').update({ username: googleName }).eq('id', u.id);
-        }
-      } catch {
-        // Abaikan jika kebijakan update terbatas
-      }
-    },
-    []
-  );
-
   useEffect(() => {
     let active = true;
 
     async function init() {
       try {
+        // Tangkap pesan error OAuth jika ada di URL callback
+        if (typeof window !== 'undefined') {
+          const params = new URLSearchParams(window.location.search);
+          const oauthErr = params.get('error_description') || params.get('error');
+          if (oauthErr && active) {
+            setAuthError(decodeURIComponent(oauthErr.replace(/\+/g, ' ')));
+          }
+        }
+
         const { data: sessionData } = await supabase.auth.getSession();
         let user = sessionData.session?.user ?? null;
 
@@ -114,9 +94,6 @@ export function usePortal() {
           const { linked, email } = detectGoogleLinked(user);
           setUserEmail(email);
           setIsAnonymous(!linked);
-          if (linked) {
-            await syncGoogleProfileMetadata(user);
-          }
           await fetchPortalData(user.id);
         }
       } catch (err) {
@@ -136,11 +113,7 @@ export function usePortal() {
         const { linked, email } = detectGoogleLinked(u);
         setUserEmail(email);
         setIsAnonymous(!linked);
-        if (linked) {
-          void syncGoogleProfileMetadata(u).then(() => fetchPortalData(u.id));
-        } else {
-          void fetchPortalData(u.id);
-        }
+        void fetchPortalData(u.id);
       }
     });
 
@@ -148,22 +121,18 @@ export function usePortal() {
       active = false;
       authListener.subscription.unsubscribe();
     };
-  }, [fetchPortalData, syncGoogleProfileMetadata]);
+  }, [fetchPortalData]);
 
   const signInWithGoogle = async () => {
     const redirectUrl = typeof window !== 'undefined' ? window.location.origin : undefined;
 
-    if (isAnonymous) {
-      const { error: linkError } = await supabase.auth.linkIdentity({
-        provider: 'google',
-        options: { redirectTo: redirectUrl },
-      });
-      if (!linkError) return;
-    }
-
+    // Gunakan signInWithOAuth langsung agar tidak gagal jika akun Google sudah pernah terdaftar di auth.users
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: redirectUrl },
+      options: {
+        redirectTo: redirectUrl,
+        queryParams: { prompt: 'select_account' },
+      },
     });
     if (error) throw new Error(error.message);
   };
