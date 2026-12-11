@@ -7,6 +7,8 @@ import {
   type FleetUnit,
   type IncomingTask,
   type OjolGameState,
+  type StaffMember,
+  type StaffRole,
 } from '@/types/ojol-game';
 import type { VehicleArtId } from './VehicleArtwork';
 
@@ -23,6 +25,94 @@ export const OFFICE_TIERS = [
   { level: 3, name: 'Hub Metropolitan', zoneSuffix: 'Wilayah Raya', maxDrivers: 60, upgradeCost: 55000000 },
   { level: 4, name: 'Menara HQ Nusantara', zoneSuffix: 'Ekspansi Nasional', maxDrivers: 120, upgradeCost: 150000000 },
 ];
+
+export const SERVER_TIERS = [
+  {
+    tier: 1,
+    name: 'Shared Cloud VPS',
+    capacityBonus: 6,
+    upgradeCost: 0,
+    dailyCost: 50000,
+    desc: 'Server dasar untuk rintisan awal hingga ~1.500 pengguna.',
+  },
+  {
+    tier: 2,
+    name: 'Dedicated Cluster',
+    capacityBonus: 16,
+    upgradeCost: 2500000,
+    dailyCost: 180000,
+    desc: 'Load balancer kota untuk menjaga beban stabil di bawah 50%.',
+  },
+  {
+    tier: 3,
+    name: 'High-Availability Cloud',
+    capacityBonus: 35,
+    upgradeCost: 8000000,
+    dailyCost: 450000,
+    desc: 'Node cadangan otomatis untuk ribuan order simultan jam sibuk.',
+  },
+  {
+    tier: 4,
+    name: 'Enterprise Multi-Region',
+    capacityBonus: 80,
+    upgradeCost: 22000000,
+    dailyCost: 1100000,
+    desc: 'Infrastruktur skala nasional anti-down hingga puluhan ribu user.',
+  },
+];
+
+const STAFF_DIRECTORY: Record<
+  StaffRole,
+  { division: string; names: string[]; specialties: string[] }
+> = {
+  itServer: {
+    division: 'Tim IT & Infrastruktur',
+    names: ['Raka Pratama', 'Dimas Nugroho', 'Kevin Wijaya', 'Nadia Kusuma', 'Fajar Ramadhan'],
+    specialties: [
+      'Arsitek Cloud & Pemantauan Beban Server',
+      'Optimasi Load Balancer & Auto-Scaling',
+      'Database Sharding & Latensi Rendah',
+      'Keamanan API & Anti-DDoS',
+      'Principal SRE & Skalabilitas Nasional',
+    ],
+  },
+  adminVerif: {
+    division: 'Tim Verifikasi KYC',
+    names: ['Sinta Dewi', 'Bagas Saputra', 'Larasati Putri', 'Rendra Hakim', 'Maya Anggraini'],
+    specialties: [
+      'Audit SIM & STNK Mitra Baru',
+      'Validasi Biometrik & Wajah',
+      'Otomasi Screening Berkas Cepat',
+      'Kepatuhan Dokumen Kendaraan',
+      'Koordinator Onboarding Nasional',
+    ],
+  },
+  csSupport: {
+    division: 'CS & Resolusi Sengketa',
+    names: ['Tari Wulandari', 'Ilham Mahendra', 'Citra Kirana', 'Galih Permana', 'Anisa Rahma'],
+    specialties: [
+      'Mediasi Titik Jemput & Komplain',
+      'Retensi Pelanggan & Voucher Cepat',
+      'Penanganan Insiden Lapangan Mitra',
+      'Manajemen Reputasi & Rating 5★',
+      'Kepala Layanan Pelanggan 24/7',
+    ],
+  },
+};
+
+export function createStaffMember(role: StaffRole, level: number): StaffMember {
+  const dir = STAFF_DIRECTORY[role];
+  const idx = Math.max(0, level - 1) % dir.names.length;
+  return {
+    id: `stf-${role}-${level}-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+    name: dir.names[idx],
+    role,
+    division: dir.division,
+    level,
+    dailySalary: 140000,
+    specialty: dir.specialties[idx],
+  };
+}
 
 export const TIER_REQUIREMENTS: Record<
   DriverTier,
@@ -303,7 +393,6 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
     }
   }
 
-  // Re-assign unit sewaan lama agar kategori kendaraan (Motor/Mobil) & penyewa unik selalu konsisten
   const usedDriverIds = new Set<string>();
   const hydratedFleet: FleetUnit[] = Array.isArray(raw.fleet)
     ? (raw.fleet as Partial<FleetUnit>[]).map((u, idx) => {
@@ -356,14 +445,29 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
       })
     : [];
 
+  const mergedStaff = { ...INITIAL_OJOL_STATE.staff, ...((raw.staff as OjolGameState['staff']) || {}) };
+  let hydratedRoster: StaffMember[] = Array.isArray(raw.staffRoster) ? (raw.staffRoster as StaffMember[]) : [];
+  if (hydratedRoster.length === 0) {
+    (['itServer', 'adminVerif', 'csSupport'] as StaffRole[]).forEach((role) => {
+      const count = mergedStaff[role] || 0;
+      for (let lv = 1; lv <= count; lv++) {
+        hydratedRoster.push(createStaffMember(role, lv));
+      }
+    });
+  }
+
   return {
     ...INITIAL_OJOL_STATE,
     ...(raw as Partial<OjolGameState>),
     isSetupComplete: typeof raw.isSetupComplete === 'boolean' ? raw.isSetupComplete : hasCompany,
     ptName: typeof raw.ptName === 'string' && raw.ptName ? raw.ptName : `PT ${raw.companyName || 'Nalar Trans'}`,
     rating: typeof raw.rating === 'number' ? raw.rating : 0,
+    serverTier: typeof raw.serverTier === 'number' ? raw.serverTier : 1,
+    autoScaleServer: Boolean(raw.autoScaleServer),
+    autoScaleMaxTier: typeof raw.autoScaleMaxTier === 'number' ? raw.autoScaleMaxTier : 3,
     drivers: hydratedDrivers,
-    staff: { ...INITIAL_OJOL_STATE.staff, ...((raw.staff as OjolGameState['staff']) || {}) },
+    staff: mergedStaff,
+    staffRoster: hydratedRoster,
     perks: { ...INITIAL_OJOL_STATE.perks, ...((raw.perks as OjolGameState['perks']) || {}) },
     settings: { ...INITIAL_OJOL_STATE.settings, ...((raw.settings as OjolGameState['settings']) || {}) },
     activeCampaigns: Array.isArray(raw.activeCampaigns) ? (raw.activeCampaigns as ActiveCampaign[]) : [],

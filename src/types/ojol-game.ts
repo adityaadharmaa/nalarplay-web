@@ -2,6 +2,17 @@ export type SimSpeed = 0 | 1 | 2 | 4;
 export type OjolTab = 'radar' | 'pasar' | 'armada' | 'kantor' | 'akun';
 export type CityId = 'bali' | 'jakarta' | 'bandung' | 'surabaya';
 export type DriverTier = 'reguler' | 'andalan' | 'prioritas';
+export type StaffRole = 'adminVerif' | 'csSupport' | 'itServer';
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: StaffRole;
+  division: string;
+  level: number;
+  dailySalary: number;
+  specialty: string;
+}
 
 export interface DriverMember {
   id: string;
@@ -37,13 +48,15 @@ export interface WorldEvent {
 
 export interface IncomingTask {
   id: string;
-  kind: 'mitra' | 'komplain' | 'insiden';
+  kind: 'mitra' | 'komplain' | 'insiden' | 'it_proposal';
   title: string;
   subtitle: string;
   detail: string;
   badge: string;
   isValidDoc?: boolean;
   vehicleType?: 'Motor' | 'Mobil';
+  targetServerTier?: number;
+  proposalCost?: number;
   timeLeft: number;
   options?: {
     label: string;
@@ -111,11 +124,15 @@ export interface OjolGameState {
   activeCampaigns: ActiveCampaign[];
   currentEvent: WorldEvent;
   serverLoad: number;
+  serverTier: number;
+  autoScaleServer: boolean;
+  autoScaleMaxTier: number;
   staff: {
     adminVerif: number;
     csSupport: number;
     itServer: number;
   };
+  staffRoster: StaffMember[];
   perks: {
     autoAdmin: boolean;
     gpsProAll: boolean;
@@ -241,11 +258,25 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
   activeCampaigns: [],
   currentEvent: WORLD_EVENTS[0],
   serverLoad: 8,
+  serverTier: 1,
+  autoScaleServer: false,
+  autoScaleMaxTier: 3,
   staff: {
     adminVerif: 0,
     csSupport: 0,
     itServer: 1,
   },
+  staffRoster: [
+    {
+      id: 'stf-init-it-1',
+      name: 'Raka Pratama',
+      role: 'itServer',
+      division: 'Tim IT & Infrastruktur',
+      level: 1,
+      dailySalary: 140000,
+      specialty: 'Arsitek Cloud & Pemantauan Beban Server',
+    },
+  ],
   perks: {
     autoAdmin: false,
     gpsProAll: false,

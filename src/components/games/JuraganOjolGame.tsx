@@ -29,7 +29,9 @@ import {
 import {
   CITY_OPTIONS,
   OFFICE_TIERS,
+  SERVER_TIERS,
   TIER_REQUIREMENTS,
+  createStaffMember,
   VEHICLE_CATALOG,
   type VehicleCatalogItem,
   formatRp,
@@ -493,6 +495,29 @@ export default function JuraganOjolGame({
           onSwitchTab={setActiveTab}
           onMitraDecision={handleMitraDecision}
           onIncidentOption={handleIncidentOption}
+          onApproveItProposal={(task, approve) => {
+            if (!approve) {
+              sfx.playTap();
+              setState((prev) => ({ ...prev, queue: prev.queue.filter((q) => q.id !== task.id) }));
+              showToast("Proposal scaling server ditunda.");
+              return;
+            }
+            const cost = task.proposalCost || 0;
+            const targetTier = task.targetServerTier || state.serverTier + 1;
+            if (state.cash < cost) {
+              sfx.playError();
+              showToast(`Kas kurang! Butuh ${formatRp(cost)}.`);
+              return;
+            }
+            sfx.playSuccess();
+            setState((prev) => ({
+              ...prev,
+              cash: prev.cash - cost,
+              serverTier: Math.max(prev.serverTier, targetTier),
+              queue: prev.queue.filter((q) => q.id !== task.id),
+            }));
+            showToast(`Server berhasil di-scale ke Tier ${targetTier}!`);
+          }}
           onClaimTarget={handleClaimTarget}
         />
       )}
@@ -541,6 +566,7 @@ export default function JuraganOjolGame({
               ...prev,
               cash: prev.cash - cost,
               staff: { ...prev.staff, [key]: nextLv },
+              staffRoster: [...prev.staffRoster, createStaffMember(key, nextLv)],
             }));
             showToast(`${title} ditingkatkan ke Lv.${nextLv}!`);
           }}
@@ -588,6 +614,22 @@ export default function JuraganOjolGame({
             }));
             showToast(`Ekspansi berhasil! Pindah ke ${nextName}!`);
           }}
+          onScaleServer={(tier, cost, name) => {
+            if (state.cash < cost) {
+              sfx.playError();
+              showToast(`Kas kurang! Butuh ${formatRp(cost)}.`);
+              return;
+            }
+            sfx.playSuccess();
+            setState((prev) => ({ ...prev, cash: prev.cash - cost, serverTier: tier }));
+            showToast(`Infrastruktur server ditingkatkan ke ${name}!`);
+          }}
+          onToggleAutoScale={() =>
+            setState((prev) => ({ ...prev, autoScaleServer: !prev.autoScaleServer }))
+          }
+          onSetAutoScaleMax={(maxTier) =>
+            setState((prev) => ({ ...prev, autoScaleMaxTier: maxTier }))
+          }
           onAddGarageSlot={(cost) => {
             if (state.cash < cost) {
               sfx.playError();

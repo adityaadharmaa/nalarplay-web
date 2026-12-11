@@ -23,6 +23,7 @@ interface RadarTabProps {
   onSwitchTab: (tab: OjolTab) => void;
   onMitraDecision: (task: IncomingTask, approve: boolean) => void;
   onIncidentOption: (task: IncomingTask, opt: NonNullable<IncomingTask['options']>[number]) => void;
+  onApproveItProposal?: (task: IncomingTask, approve: boolean) => void;
   onClaimTarget: (targetId: string) => void;
 }
 
@@ -34,6 +35,7 @@ export function RadarTab({
   onSwitchTab,
   onMitraDecision,
   onIncidentOption,
+  onApproveItProposal,
   onClaimTarget,
 }: RadarTabProps) {
   const totalDrivers = state.motorDrivers + state.carDrivers;
@@ -173,7 +175,22 @@ export function RadarTab({
                 {task.detail}
               </p>
 
-              {task.kind === 'mitra' ? (
+              {task.kind === 'it_proposal' ? (
+                <div className="mt-2.5 grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => onApproveItProposal?.(task, true)}
+                    className="rounded-xl bg-sky-400 py-2 text-xs font-extrabold text-zinc-950"
+                  >
+                    Setujui Scaling
+                  </button>
+                  <button
+                    onClick={() => onApproveItProposal?.(task, false)}
+                    className="rounded-xl bg-[#11373F] py-2 text-xs font-bold text-zinc-300"
+                  >
+                    Tahan Dulu
+                  </button>
+                </div>
+              ) : task.kind === 'mitra' ? (
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <button
                     onClick={() => onMitraDecision(task, false)}

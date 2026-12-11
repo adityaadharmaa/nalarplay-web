@@ -53,6 +53,16 @@ export default function NalarPlayPortal() {
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const slug = new URLSearchParams(window.location.search).get("game") || window.localStorage.getItem("nalarplay_persist_game");
+    if (slug) setToast(slug as never);
+  }, []);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (toast) window.localStorage.setItem("nalarplay_persist_game", String(toast));
+  }, [toast]);
+;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
     const saved = new URLSearchParams(window.location.search).get("game") || window.sessionStorage.getItem("nalarplay_active_game");
     if (saved) setToast(saved);
   }, []);
@@ -127,7 +137,7 @@ export default function NalarPlayPortal() {
       <JuraganOjolGame
         portalCoins={profile?.coins ?? 0}
         initialSaveData={loadedSaveData}
-        onExit={() => setActiveGame(null)}
+        onExit={() => { localStorage.removeItem("nalarplay_persist_game"); setActiveGame(null); }}
         onSaveProgress={(data, score) => saveGameProgress('juragan-ojol', data, score)}
         onSpendPortalCoins={spendPortalCoins}
       />
