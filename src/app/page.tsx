@@ -40,6 +40,47 @@ export default function NalarPlayPortal() {
   const [remoteGames, setRemoteGames] = useState<Record<string, PortalGameMeta>>({});
   const [detailGame, setDetailGame] = useState<PortalGameMeta | null>(null);
 
+  const [catalogGames, setCatalogGames] = useState<PortalGameMeta[]>([]);
+  const [diamonds, setDiamonds] = useState<number>(5);
+  const [favorites, setFavorites] = useState<string[]>(['juragan-ojol']);
+  const [hasResumeSession, setHasResumeSession] = useState<boolean>(false);
+  const [notifOpen, setNotifOpen] = useState<boolean>(false);
+  const [notifications, setNotifications] = useState<PortalNotificationItem[]>([
+    {
+      id: 'welcome-v2',
+      title: 'Selamat Datang di NalarPlay V2',
+      body: 'Nikmati tampilan Cyber-Teal baru, tab Komunitas Kreator, dan Dompet Dual-Currency.',
+      time: 'Baru saja',
+      unread: true,
+    },
+    {
+      id: 'ojol-update',
+      title: 'Update Juragan Ojol & Rental',
+      body: 'Fitur Cabang Regional (+30 Kuota Mitra) & Auto-Scaling Server kini tersedia.',
+      time: 'Hari ini',
+      unread: true,
+    },
+  ]);
+
+  useEffect(() => {
+    try {
+      const savedFav = window.localStorage.getItem('nalarplay_favorites');
+      if (savedFav) {
+        const parsed = JSON.parse(savedFav);
+        if (Array.isArray(parsed)) setFavorites(parsed.map(String));
+      }
+      const savedDia = window.localStorage.getItem('nalarplay_diamonds');
+      if (savedDia !== null && !Number.isNaN(Number(savedDia))) {
+        setDiamonds(Math.max(0, Number(savedDia)));
+      }
+      const backupSave = window.localStorage.getItem('nalarplay_ojol_local_backup');
+      if (backupSave) setHasResumeSession(true);
+    } catch {
+      // Abaikan error storage
+    }
+  }, []);
+
+
   useEffect(() => {
     let alive = true;
     void fetch('/api/portal-games', { cache: 'no-store' })
@@ -176,46 +217,6 @@ export default function NalarPlayPortal() {
     { id: 'pkg-150', coins: 150, bonus: 15, price: 'Rp25.000', tag: 'Populer' },
     { id: 'pkg-350', coins: 350, bonus: 50, price: 'Rp50.000', tag: 'Sultan' },
   ];
-
-  const [catalogGames, setCatalogGames] = useState<PortalGameMeta[]>([]);
-  const [diamonds, setDiamonds] = useState<number>(5);
-  const [favorites, setFavorites] = useState<string[]>(['juragan-ojol']);
-  const [hasResumeSession, setHasResumeSession] = useState<boolean>(false);
-  const [notifOpen, setNotifOpen] = useState<boolean>(false);
-  const [notifications, setNotifications] = useState<PortalNotificationItem[]>([
-    {
-      id: 'welcome-v2',
-      title: 'Selamat Datang di NalarPlay V2',
-      body: 'Nikmati tampilan Cyber-Teal baru, tab Komunitas Kreator, dan Dompet Dual-Currency.',
-      time: 'Baru saja',
-      unread: true,
-    },
-    {
-      id: 'ojol-update',
-      title: 'Update Juragan Ojol & Rental',
-      body: 'Fitur Cabang Regional (+30 Kuota Mitra) & Auto-Scaling Server kini tersedia.',
-      time: 'Hari ini',
-      unread: true,
-    },
-  ]);
-
-  useEffect(() => {
-    try {
-      const savedFav = window.localStorage.getItem('nalarplay_favorites');
-      if (savedFav) {
-        const parsed = JSON.parse(savedFav);
-        if (Array.isArray(parsed)) setFavorites(parsed.map(String));
-      }
-      const savedDia = window.localStorage.getItem('nalarplay_diamonds');
-      if (savedDia !== null && !Number.isNaN(Number(savedDia))) {
-        setDiamonds(Math.max(0, Number(savedDia)));
-      }
-      const backupSave = window.localStorage.getItem('nalarplay_ojol_local_backup');
-      if (backupSave) setHasResumeSession(true);
-    } catch {
-      // Abaikan error storage
-    }
-  }, []);
 
   const toggleFavorite = (slug: string) => {
     setFavorites((prev) => {
