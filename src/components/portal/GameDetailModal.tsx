@@ -14,6 +14,13 @@ export interface PortalGameMeta {
   status: 'active' | 'maintenance' | 'coming_soon';
 }
 
+export function resolveGameAssetUrl(raw?: string): string {
+  if (!raw) return '';
+  if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+  const base = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '');
+  return base ? `${base}/storage/v1/object/public/game-assets/${raw.replace(/^\//, '')}` : raw;
+}
+
 interface GameDetailModalProps {
   game: PortalGameMeta | null;
   onClose: () => void;
@@ -23,13 +30,13 @@ interface GameDetailModalProps {
 export function GameDetailModal({ game, onClose, onPlay }: GameDetailModalProps) {
   if (!game) return null;
 
-  const coverUrl = game.banner_url || game.thumbnail_url;
+  const coverUrl = resolveGameAssetUrl(game.banner_url || game.thumbnail_url);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 sm:items-center">
       <div className="max-h-[88vh] w-full max-w-[460px] overflow-y-auto rounded-2xl border border-[#164A52] bg-[#0B2327] text-white">
         {coverUrl ? (
-          <div className="relative h-40 w-full overflow-hidden bg-[#07191C]">
+          <div className="relative h-44 w-full overflow-hidden bg-[#07191C]">
             <img src={coverUrl} alt={game.title} className="h-full w-full object-cover" />
             <button
               onClick={onClose}
@@ -64,7 +71,7 @@ export function GameDetailModal({ game, onClose, onPlay }: GameDetailModalProps)
                 {game.screenshots.map((src, i) => (
                   <img
                     key={src + i}
-                    src={src}
+                    src={resolveGameAssetUrl(src)}
                     alt={`Screenshot ${i + 1}`}
                     className="h-32 w-52 shrink-0 rounded-xl border border-[#164A52] object-cover"
                   />

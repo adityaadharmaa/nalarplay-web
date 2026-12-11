@@ -1,6 +1,6 @@
 'use client';
 
-import { GameDetailModal, type PortalGameMeta } from '@/components/portal/GameDetailModal';
+import { GameDetailModal, resolveGameAssetUrl, type PortalGameMeta } from '@/components/portal/GameDetailModal';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { useState, useEffect } from "react";
 import {
