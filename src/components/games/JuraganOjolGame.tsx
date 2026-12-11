@@ -29,7 +29,6 @@ import {
 import {
   CITY_OPTIONS,
   OFFICE_TIERS,
-  RENTER_NAMES,
   TIER_REQUIREMENTS,
   VEHICLE_CATALOG,
   type VehicleCatalogItem,
@@ -74,14 +73,26 @@ export default function JuraganOjolGame({
     !isBooting
   );
 
+  // Sinkronkan URL & sessionStorage agar refresh tetap di dalam game
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem('nalarplay_active_game', 'juragan-ojol');
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('game') !== 'juragan-ojol') {
+        url.searchParams.set('game', 'juragan-ojol');
+        window.history.replaceState(null, '', url.toString());
+      }
+    }
+  }, []);
+
   useEffect(() => {
     const start = Date.now();
     const timer = setInterval(() => {
-      const pct = Math.min(100, Math.round(((Date.now() - start) / 1450) * 100));
+      const pct = Math.min(100, Math.round(((Date.now() - start) / 1100) * 100));
       setBootProgress(pct);
       if (pct >= 100) {
         clearInterval(timer);
-        setTimeout(() => setIsBooting(false), 150);
+        setTimeout(() => setIsBooting(false), 120);
       }
     }, 45);
     return () => clearInterval(timer);
@@ -92,7 +103,15 @@ export default function JuraganOjolGame({
   if (!state.isSetupComplete) {
     return (
       <CompanySetupScreen
-        onExit={onExit}
+        onExit={() => {
+          if (typeof window !== 'undefined') {
+            window.sessionStorage.removeItem('nalarplay_active_game');
+            const url = new URL(window.location.href);
+            url.searchParams.delete('game');
+            window.history.replaceState(null, '', url.toString());
+          }
+          onExit();
+        }}
         onComplete={async (ptName: string, companyName: string, cityId: CityId) => {
           sfx.playSuccess();
           const nextState: OjolGameState = {
@@ -114,6 +133,19 @@ export default function JuraganOjolGame({
   const totalDrivers = state.motorDrivers + state.carDrivers;
   const isVacancyFull = totalDrivers >= officeTier.maxDrivers;
   const currentZoneName = state.officeLevel === 1 ? cityMeta.label : `${cityMeta.region} • ${officeTier.zoneSuffix}`;
+
+  // Cari mitra yang sesuai kategori kendaraan (Motor/Mobil), sesuai Tier, dan belum menyewa unit lain
+  const findEligibleDriverFor = (item: VehicleCatalogItem) => {
+    const rentedIds = new Set(state.fleet.map((f) => f.renterId).filter(Boolean));
+    const rentedNames = new Set(state.fleet.map((f) => f.renterName));
+    return state.drivers.find((d) => {
+      if (d.vehicleType !== item.category) return false;
+      if (rentedIds.has(d.id) || rentedNames.has(d.name)) return false;
+      if (item.tierReq === 'prioritas') return d.tier === 'prioritas';
+      if (item.tierReq === 'andalan') return d.tier === 'andalan' || d.tier === 'prioritas';
+      return true;
+    });
+  };
 
   const handleMitraDecision = (task: IncomingTask, approve: boolean) => {
     if (approve && isVacancyFull) {
@@ -220,19 +252,12 @@ export default function JuraganOjolGame({
       return;
     }
 
-    // Validasi syarat Tier Akun Mitra untuk menyewa mobil kelas atas
-    if (item.tierReq !== 'reguler') {
-      const hasEligibleDriver = state.drivers.some((d) =>
-        item.tierReq === 'andalan'
-          ? d.tier === 'andalan' || d.tier === 'prioritas'
-          : d.tier === 'prioritas'
-      );
-      if (!hasEligibleDriver) {
-        sfx.playError();
-        const reqLabel = TIER_REQUIREMENTS[item.tierReq].label;
-        showToast(`Belum ada mitra mencapai ${reqLabel} untuk menyewa ${item.model}!`);
-        return;
-      }
+    const eligibleDriver = findEligibleDriverFor(item);
+    if (!eligibleDriver) {
+      sfx.playError();
+      const reqLabel = TIER_REQUIREMENTS[item.tierReq].label;
+      showToast(`Tidak ada Mitra ${item.category} (${reqLabel}) yang bebas sewa!`);
+      return;
     }
 
     const downPayment = viaCredit ? Math.round(item.cashPrice * 0.25) : item.cashPrice;
@@ -245,13 +270,6 @@ export default function JuraganOjolGame({
     sfx.playCoinCash();
     const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
     const plate = `${cityMeta.platePrefix} ${2000 + Math.floor(Math.random() * 7999)} ${letters[Math.floor(Math.random() * letters.length)]}${letters[Math.floor(Math.random() * letters.length)]}`;
-    const eligibleDriver = state.drivers.find((d) =>
-      item.tierReq === 'prioritas'
-        ? d.tier === 'prioritas'
-        : item.tierReq === 'andalan'
-        ? d.tier === 'andalan' || d.tier === 'prioritas'
-        : true
-    );
 
     const unit: FleetUnit = {
       id: `flt-${Date.now()}`,
@@ -270,12 +288,13 @@ export default function JuraganOjolGame({
       condition: 100,
       hasGps: state.perks.gpsProAll,
       hasDashcam: false,
-      renterName: eligibleDriver?.name || RENTER_NAMES[state.fleet.length % RENTER_NAMES.length],
+      renterId: eligibleDriver.id,
+      renterName: eligibleDriver.name,
     };
 
     setState((prev) => ({ ...prev, cash: prev.cash - downPayment, fleet: [unit, ...prev.fleet] }));
     setShowBuyModal(false);
-    showToast(`${item.model} (${plate}) disewa oleh ${unit.renterName}!`);
+    showToast(`${item.model} (${plate}) disewa oleh Mitra ${item.category}: ${unit.renterName}!`);
   };
 
   const handleInstallGear = (unitId: string, gear: 'gps' | 'dashcam') => {
@@ -358,6 +377,12 @@ export default function JuraganOjolGame({
             <button
               onClick={async () => {
                 sfx.playTap();
+                if (typeof window !== 'undefined') {
+                  window.sessionStorage.removeItem('nalarplay_active_game');
+                  const url = new URL(window.location.href);
+                  url.searchParams.delete('game');
+                  window.history.replaceState(null, '', url.toString());
+                }
                 await triggerCloudSave(state, true);
                 onExit();
               }}
@@ -587,20 +612,22 @@ export default function JuraganOjolGame({
           }
           onManualSave={() => triggerCloudSave(state, false)}
           onResetGame={async () => {
+            if (typeof window !== 'undefined') {
+              window.localStorage.removeItem('nalarplay_ojol_local_backup');
+            }
             await triggerCloudSave(INITIAL_OJOL_STATE, false);
             showToast('Silakan dirikan PT baru!');
           }}
         />
       )}
 
-      {/* MODAL KATALOG BELI ARMADA DENGAN FOTO & SYARAT TIER */}
       {showBuyModal && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3">
           <div className="flex max-h-[85dvh] w-full max-w-[460px] flex-col rounded-3xl border border-[#164A52] bg-[#0B2327] p-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#164A52] pb-3">
               <div>
                 <h3 className="text-sm font-black text-white">Showroom & Katalog Armada</h3>
-                <p className="text-[10px] text-zinc-400">BYD, Wuling & Toyota siap disewakan ke mitra</p>
+                <p className="text-[10px] text-zinc-400">BYO, Wulang & Toyoda siap disewakan sesuai jenis SIM mitra</p>
               </div>
               <button
                 onClick={() => setShowBuyModal(false)}
@@ -610,7 +637,6 @@ export default function JuraganOjolGame({
               </button>
             </div>
 
-            {/* Filter Kategori */}
             <div className="mt-2.5 flex gap-1.5">
               {(['all', 'Motor', 'Mobil'] as const).map((cat) => (
                 <button
@@ -631,14 +657,7 @@ export default function JuraganOjolGame({
             <div className="mt-3 space-y-3 overflow-y-auto pr-0.5">
               {filteredCatalog.map((v) => {
                 const req = TIER_REQUIREMENTS[v.tierReq];
-                const isEligible =
-                  v.tierReq === 'reguler'
-                    ? true
-                    : state.drivers.some((d) =>
-                        v.tierReq === 'andalan'
-                          ? d.tier === 'andalan' || d.tier === 'prioritas'
-                          : d.tier === 'prioritas'
-                      );
+                const candidateDriver = findEligibleDriverFor(v);
 
                 return (
                   <div key={v.model} className="rounded-2xl border border-[#164A52] bg-[#07191C] p-3">
@@ -648,7 +667,7 @@ export default function JuraganOjolGame({
                       <div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="rounded bg-[#11373F] px-1.5 py-0.5 text-[10px] font-bold text-[#64F7B8]">
-                            {v.category}
+                            Mitra {v.category}
                           </span>
                           <span className={`rounded-full px-2 py-0.5 text-[9px] font-extrabold ${req.badgeColor}`}>
                             Syarat: {req.label}
@@ -656,13 +675,18 @@ export default function JuraganOjolGame({
                         </div>
                         <h4 className="mt-1 text-sm font-extrabold text-white">{v.model}</h4>
                         <p className="mt-0.5 text-[11px] text-zinc-400">{v.desc}</p>
+                        {candidateDriver && (
+                          <p className="mt-1 text-[10px] font-bold text-sky-300">
+                            Calon Penyewa: {candidateDriver.name} ({candidateDriver.vehicleType})
+                          </p>
+                        )}
                       </div>
                       <span className="shrink-0 text-xs font-extrabold text-emerald-400">
                         +{formatRp(v.dailyRate)}/hr
                       </span>
                     </div>
 
-                    {isEligible ? (
+                    {candidateDriver ? (
                       <div className="mt-2.5 grid grid-cols-2 gap-2">
                         <button
                           onClick={() => handleBuyVehicle(v, false)}
@@ -680,7 +704,9 @@ export default function JuraganOjolGame({
                     ) : (
                       <div className="mt-2.5 flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900/90 py-2 text-[11px] font-bold text-amber-300 ring-1 ring-amber-400/20">
                         <Lock className="h-3.5 w-3.5" />
-                        <span>Butuh Mitra {req.label} ({req.minOrders} Order, {req.minHours}j, {req.minRating}★)</span>
+                        <span>
+                          Butuh Mitra {v.category} {req.label} bebas sewa
+                        </span>
                       </div>
                     )}
                   </div>

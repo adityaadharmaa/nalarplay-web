@@ -71,6 +71,7 @@ export interface FleetUnit {
   condition: number;
   hasGps: boolean;
   hasDashcam: boolean;
+  renterId?: string;
   renterName: string;
 }
 

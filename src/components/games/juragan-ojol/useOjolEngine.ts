@@ -5,12 +5,37 @@ import { sfx } from '@/lib/soundEffects';
 import { WORLD_EVENTS, type OjolGameState, type SimSpeed } from '@/types/ojol-game';
 import { OFFICE_TIERS, buildScenarioTask, evaluateDriverTier, hydrateState } from './constants';
 
+const LOCAL_BACKUP_KEY = 'nalarplay_ojol_local_backup';
+
 export function useOjolEngine(
   initialSaveData: Record<string, unknown> | null | undefined,
   onSaveProgress: (saveData: Record<string, unknown>, highScore: number) => Promise<void>,
   isReady: boolean
 ) {
-  const [state, setState] = useState<OjolGameState>(() => hydrateState(initialSaveData));
+  const [state, setState] = useState<OjolGameState>(() => {
+    const cloudHydrated = hydrateState(initialSaveData);
+    if (typeof window !== 'undefined') {
+      try {
+        const rawLocal = window.localStorage.getItem(LOCAL_BACKUP_KEY);
+        if (rawLocal) {
+          const parsedLocal = JSON.parse(rawLocal) as Record<string, unknown>;
+          const localHydrated = hydrateState(parsedLocal);
+          if (
+            localHydrated.isSetupComplete &&
+            (localHydrated.day > cloudHydrated.day ||
+              (localHydrated.day === cloudHydrated.day &&
+                localHydrated.minuteOfDay > cloudHydrated.minuteOfDay))
+          ) {
+            return localHydrated;
+          }
+        }
+      } catch {
+        // Abaikan jika localStorage tidak tersedia
+      }
+    }
+    return cloudHydrated;
+  });
+
   const [speed, setSpeed] = useState<SimSpeed>(1);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -27,8 +52,18 @@ export function useOjolEngine(
     setTimeout(() => setToast(null), 2800);
   }, []);
 
+  const persistLocalBackup = useCallback((target: OjolGameState) => {
+    if (typeof window === 'undefined' || !target.isSetupComplete) return;
+    try {
+      window.localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(target));
+    } catch {
+      // Abaikan kuota penuh
+    }
+  }, []);
+
   const triggerCloudSave = useCallback(
     async (target: OjolGameState, silent = false) => {
+      persistLocalBackup(target);
       try {
         const stamped: OjolGameState = {
           ...target,
@@ -41,8 +76,32 @@ export function useOjolEngine(
         if (!silent) showToast('Gagal menyimpan ke server.');
       }
     },
-    [onSaveProgress, showToast]
+    [onSaveProgress, persistLocalBackup, showToast]
   );
+
+  // Simpan otomatis saat tab disembunyikan atau halaman di-refresh
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden' && latestRef.current.isSetupComplete) {
+        persistLocalBackup(latestRef.current);
+        void onSaveProgress(
+          latestRef.current as unknown as Record<string, unknown>,
+          Math.floor(latestRef.current.totalRevenue)
+        );
+      }
+    };
+    const handleBeforeUnload = () => {
+      if (latestRef.current.isSetupComplete) {
+        persistLocalBackup(latestRef.current);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [onSaveProgress, persistLocalBackup]);
 
   useEffect(() => {
     if (!isReady || !state.isSetupComplete || speed === 0) return;
@@ -68,7 +127,6 @@ export function useOjolEngine(
         const totalDrivers = prev.motorDrivers + prev.carDrivers;
         const officeTier = OFFICE_TIERS[prev.officeLevel - 1] ?? OFFICE_TIERS[0];
 
-        // 1. Keseimbangan Permintaan vs Kapasitas Mitra
         const ratingDemandMult = 0.75 + (prev.rating / 5) * 0.55;
         const campaignDemandBoost = prev.activeCampaigns.reduce((s, c) => s + c.demandBoost, 0);
         const campaignUsersPerDay = prev.activeCampaigns.reduce((s, c) => s + c.userGainPerDay, 0);
@@ -90,7 +148,6 @@ export function useOjolEngine(
         const effectiveDrivers = totalDrivers * prev.currentEvent.supplyMult * strikePenalty * commSupplyPenalty;
         const driverCapacityThisTick = effectiveDrivers * 0.14;
 
-        // 2. Kapasitas Server (Terskala proporsional dengan IT Lv + Office Lv)
         const serverMaxPerTick = prev.staff.itServer * 2.2 + prev.officeLevel * 1.5;
         const loadPct = Math.min(100, Math.round((demandThisTick / Math.max(0.5, serverMaxPerTick)) * 100));
         const serverCrash = loadPct >= 99;
@@ -110,7 +167,6 @@ export function useOjolEngine(
         const avgFare = Math.round(18000 * prev.currentEvent.tariffMult);
         const commissionEarned = Math.round(wholeOrders * avgFare * (prev.commissionRate / 100));
 
-        // 3. Pendapatan Rental Armada + Bonus GPS & Dashcam
         let rentalEarned = 0;
         let dashcamRatingBonus = 0;
         const nextFleet = prev.fleet.map((u) => {
@@ -137,7 +193,6 @@ export function useOjolEngine(
           return acc;
         }, 0);
 
-        // 4. Progres Statistik & Kenaikan Tier Setiap Mitra (Order, Jam Online, Rating, Completion Rate)
         const nextDrivers = prev.drivers.map((drv, idx) => {
           const gotOrder = wholeOrders > 0 && (idx < wholeOrders || Math.random() < wholeOrders / Math.max(1, prev.drivers.length));
           const missedOrder = wholeMissed > 0 && idx === step % Math.max(1, prev.drivers.length);
@@ -291,7 +346,6 @@ export function useOjolEngine(
             return true;
           });
 
-        // 5. Rekrutmen Mitra Seimbang: semakin banyak user per driver, semakin deras pelamar datang!
         const stillHasVacancy = nextMotor + nextCar < officeTier.maxDrivers;
         const userPerDriverRatio = nextUsers / Math.max(1, nextMotor + nextCar);
         const spawnCadence = userPerDriverRatio > 30 ? 5 : userPerDriverRatio > 15 ? 8 : 14;
@@ -322,7 +376,7 @@ export function useOjolEngine(
         if (prev.officeLevel >= 2) ach.add('office_2');
         if (nextRating >= 4.8) ach.add('rating_48');
 
-        return {
+        const nextState: OjolGameState = {
           ...prev,
           day: nextDay,
           minuteOfDay: nextMinute,
@@ -347,14 +401,21 @@ export function useOjolEngine(
           targets: nextTargets,
           unlockedAchievements: Array.from(ach),
         };
+
+        if (step % 6 === 0) {
+          persistLocalBackup(nextState);
+        }
+
+        return nextState;
       });
     }, intervalMs);
 
     return () => clearInterval(interval);
-  }, [isReady, state.isSetupComplete, speed]);
+  }, [isReady, state.isSetupComplete, speed, persistLocalBackup]);
 
+  // Auto-save cloud setiap pergantian hari in-game
   useEffect(() => {
-    if (state.isSetupComplete && state.day > 1 && state.day % 3 === 0 && state.minuteOfDay === 0) {
+    if (state.isSetupComplete && state.day > 1 && state.minuteOfDay === 0) {
       triggerCloudSave(latestRef.current, true);
     }
   }, [state.isSetupComplete, state.day, state.minuteOfDay, triggerCloudSave]);

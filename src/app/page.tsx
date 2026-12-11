@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from "react";
 import {
   CalendarCheck,
   Car,
@@ -51,6 +51,12 @@ export default function NalarPlayPortal() {
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = new URLSearchParams(window.location.search).get("game") || window.sessionStorage.getItem("nalarplay_active_game");
+    if (saved) setToast(saved);
+  }, []);
+;
   const [busy, setBusy] = useState(false);
 
   const [activeGame, setActiveGame] = useState<GameItem | null>(null);

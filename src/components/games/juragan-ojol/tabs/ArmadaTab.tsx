@@ -14,17 +14,31 @@ interface ArmadaTabProps {
 }
 
 export function ArmadaTab({ state, onOpenBuyModal, onServiceVehicle, onInstallGear }: ArmadaTabProps) {
-  const andalanCount = state.drivers.filter((d) => d.tier === 'andalan' || d.tier === 'prioritas').length;
-  const prioritasCount = state.drivers.filter((d) => d.tier === 'prioritas').length;
+  const rentedIds = new Set(state.fleet.map((f) => f.renterId).filter(Boolean));
+  const rentedNames = new Set(state.fleet.map((f) => f.renterName));
 
-  // Ambil 3 mitra dengan progres tertinggi menuju Tier Andalan / Prioritas
-  const topDrivers = [...state.drivers]
-    .sort((a, b) => b.ordersCompleted - a.ordersCompleted)
-    .slice(0, 3);
+  const carDrivers = state.drivers.filter((d) => d.vehicleType === 'Mobil');
+  const carAndalanFree = carDrivers.filter(
+    (d) =>
+      (d.tier === 'andalan' || d.tier === 'prioritas') &&
+      !rentedIds.has(d.id) &&
+      !rentedNames.has(d.name)
+  ).length;
+  const carPrioritasFree = carDrivers.filter(
+    (d) => d.tier === 'prioritas' && !rentedIds.has(d.id) && !rentedNames.has(d.name)
+  ).length;
+
+  // Prioritaskan menampilkan Mitra Mobil dulu karena syarat mobil premium berlaku untuk Mitra Mobil
+  const featuredDrivers = [
+    ...carDrivers.sort((a, b) => b.ordersCompleted - a.ordersCompleted).slice(0, 2),
+    ...state.drivers
+      .filter((d) => d.vehicleType === 'Motor')
+      .sort((a, b) => b.ordersCompleted - a.ordersCompleted)
+      .slice(0, 1),
+  ];
 
   return (
     <main className="space-y-4 p-3.5">
-      {/* Header Divisi Rental */}
       <div className="flex items-center justify-between rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
         <div>
           <p className="text-[11px] text-zinc-400">Divisi Rental & Armada Premium</p>
@@ -44,7 +58,7 @@ export function ArmadaTab({ state, onOpenBuyModal, onServiceVehicle, onInstallGe
         </button>
       </div>
 
-      {/* Ringkasan Tier Akun Mitra (Syarat Sewa Mobil Premium) */}
+      {/* Ringkasan Tier Akun Mitra */}
       <section className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
@@ -54,27 +68,31 @@ export function ArmadaTab({ state, onOpenBuyModal, onServiceVehicle, onInstallGe
             </h2>
           </div>
           <span className="text-[10px] font-bold text-[#64F7B8]">
-            {andalanCount} Andalan • {prioritasCount} Prioritas
+            Mobil Siap Sewa: {carAndalanFree} Andalan • {carPrioritasFree} Prioritas
           </span>
         </div>
 
         <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
-          Mobil listrik & hybrid premium (<strong className="text-zinc-200">BYD, Wuling, Zenix</strong>) hanya bisa disewa oleh mitra minimal <strong className="text-sky-300">Tier Andalan</strong> (50 Order, 40 Jam Online, Rating 4,7★, Penyelesaian 90%).
+          1 Mitra = 1 Unit Sewa sesuai jenis kendaraan. Mobil listrik & hybrid (<strong className="text-zinc-200">BYO, Wulang, Zenix</strong>) wajib <strong className="text-sky-300">Mitra Mobil Tier Andalan</strong> (50 Order, 40j Online, Rating 4,7★, Selesai 90%).
         </p>
 
-        {topDrivers.length > 0 && (
+        {featuredDrivers.length > 0 && (
           <div className="mt-3 space-y-2 border-t border-[#164A52] pt-2.5">
-            {topDrivers.map((d) => {
+            {featuredDrivers.map((d) => {
               const tierInfo = TIER_REQUIREMENTS[d.tier];
               const target = d.tier === 'reguler' ? TIER_REQUIREMENTS.andalan : TIER_REQUIREMENTS.prioritas;
               const orderPct = Math.min(100, Math.round((d.ordersCompleted / Math.max(1, target.minOrders)) * 100));
+              const isRenting = rentedIds.has(d.id) || rentedNames.has(d.name);
               return (
                 <div key={d.id} className="rounded-xl bg-[#07191C] p-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-white">
-                      {d.name} <span className="text-[10px] font-normal text-zinc-400">({d.vehicleType})</span>
+                  <div className="flex items-center justify-between gap-1 text-xs">
+                    <span className="truncate font-bold text-white">
+                      {d.name}{' '}
+                      <span className="text-[10px] font-semibold text-sky-300">
+                        • Mitra {d.vehicleType} {isRenting ? '(Sedang Sewa)' : ''}
+                      </span>
                     </span>
-                    <span className={`rounded-full px-2 py-0.5 text-[9px] font-extrabold ${tierInfo.badgeColor}`}>
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-extrabold ${tierInfo.badgeColor}`}>
                       {tierInfo.label}
                     </span>
                   </div>
@@ -96,13 +114,12 @@ export function ArmadaTab({ state, onOpenBuyModal, onServiceVehicle, onInstallGe
         )}
       </section>
 
-      {/* Daftar Armada Terpasang */}
       {state.fleet.length === 0 ? (
         <div className="rounded-2xl border border-[#164A52] bg-[#0B2327]/70 p-6 text-center">
           <Car className="mx-auto h-8 w-8 text-[#64F7B8]/70" />
           <h3 className="mt-2 text-sm font-bold text-white">Belum Ada Unit Rental</h3>
           <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-            Beli motor atau mobil (termasuk BYD, Wuling & Toyota), lalu pasang GPS & Dashcam untuk meningkatkan setoran harian.
+            Beli motor atau mobil (termasuk BYO, Wulang & Toyoda), lalu pasang GPS & Dashcam untuk meningkatkan setoran harian.
           </p>
         </div>
       ) : (
@@ -124,12 +141,11 @@ export function ArmadaTab({ state, onOpenBuyModal, onServiceVehicle, onInstallGe
                     </div>
                     <h3 className="mt-1 truncate text-sm font-extrabold text-white">{u.model}</h3>
                     <p className="truncate text-[11px] text-zinc-400">
-                      Penyewa: {u.renterName} • Total {formatRp(u.totalEarned)}
+                      Penyewa ({u.category}): {u.renterName} • Total {formatRp(u.totalEarned)}
                     </p>
                   </div>
                 </div>
 
-                {/* Perangkat Keamanan: GPS & Dashcam */}
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   {u.hasGps ? (
                     <div className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 py-1.5 text-[11px] font-bold text-emerald-300 ring-1 ring-emerald-500/30">
@@ -162,7 +178,6 @@ export function ArmadaTab({ state, onOpenBuyModal, onServiceVehicle, onInstallGe
                   )}
                 </div>
 
-                {/* Kondisi & Servis */}
                 <div className="mt-2.5 flex items-center gap-2">
                   <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" />
                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#07191C]">

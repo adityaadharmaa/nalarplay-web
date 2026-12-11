@@ -43,7 +43,7 @@ export const TIER_REQUIREMENTS: Record<
     minHours: 0,
     minRating: 0,
     minCompletion: 0,
-    desc: 'Mitra dasar untuk armada motor & mobil reguler.',
+    desc: 'Mitra dasar untuk armada sesuai jenis SIM (Motor / Mobil reguler).',
   },
   andalan: {
     label: 'Tier Andalan',
@@ -52,7 +52,7 @@ export const TIER_REQUIREMENTS: Record<
     minHours: 40,
     minRating: 4.7,
     minCompletion: 90,
-    desc: 'Tier menengah: syarat menyewa mobil listrik & hybrid premium (BYD, Wuling, Zenix).',
+    desc: 'Tier menengah: syarat Mitra Mobil menyewa mobil listrik & hybrid premium (BYO, Wulang, Zenix).',
   },
   prioritas: {
     label: 'Tier Prioritas',
@@ -61,7 +61,7 @@ export const TIER_REQUIREMENTS: Record<
     minHours: 120,
     minRating: 4.9,
     minCompletion: 95,
-    desc: 'Tier tertinggi: akses armada VIP Executive (Alphard) & komisi prioritas.',
+    desc: 'Tier tertinggi: syarat Mitra Mobil menyewa armada VIP Executive (Alphard).',
   },
 };
 
@@ -126,7 +126,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     cashPrice: 17500000,
     dailyRate: 85000,
     installment: 1150000,
-    desc: 'Skutik irit untuk mitra pemula di area padat.',
+    desc: 'Skutik irit khusus Mitra Motor pemula di area padat.',
   },
   {
     artId: 'yamaho-nmaxi',
@@ -137,7 +137,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     cashPrice: 31000000,
     dailyRate: 135000,
     installment: 1950000,
-    desc: 'Maxi scooter nyaman untuk jarak menengah.',
+    desc: 'Maxi scooter nyaman khusus Mitra Motor jarak menengah.',
   },
   {
     artId: 'daihatsi-aylo',
@@ -148,7 +148,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     cashPrice: 130000000,
     dailyRate: 340000,
     installment: 4200000,
-    desc: 'City car ekonomis untuk layanan mobil reguler.',
+    desc: 'City car ekonomis untuk Mitra Mobil reguler.',
   },
   {
     artId: 'toyoda-avanzo',
@@ -159,29 +159,29 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     cashPrice: 235000000,
     dailyRate: 510000,
     installment: 6900000,
-    desc: 'MPV 7-penumpang andalan keluarga & bandara.',
+    desc: 'MPV 7-penumpang untuk Mitra Mobil keluarga & bandara.',
   },
   {
-    artId: 'wuling-cloud',
-    brand: 'Wuling',
-    model: 'Wuling Cloud EV',
+    artId: 'wulang-cloud',
+    brand: 'Wulang',
+    model: 'Wulang Cloud EV',
     category: 'Mobil',
     tierReq: 'andalan',
     cashPrice: 365000000,
     dailyRate: 780000,
     installment: 9800000,
-    desc: 'Hatchback listrik kabin sofa mewah. Wajib Mitra Tier Andalan.',
+    desc: 'Hatchback listrik kabin sofa mewah. Wajib Mitra Mobil Tier Andalan.',
   },
   {
-    artId: 'byd-m6',
-    brand: 'BYD',
-    model: 'BYD M6 Superior EV',
+    artId: 'byo-m6',
+    brand: 'BYO',
+    model: 'BYO M6 Superior EV',
     category: 'Mobil',
     tierReq: 'andalan',
     cashPrice: 419000000,
     dailyRate: 920000,
     installment: 11200000,
-    desc: 'MPV listrik murni favorit bandara & pariwisata. Wajib Tier Andalan.',
+    desc: 'MPV listrik murni pariwisata. Wajib Mitra Mobil Tier Andalan.',
   },
   {
     artId: 'toyoda-zenix',
@@ -192,7 +192,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     cashPrice: 475000000,
     dailyRate: 1050000,
     installment: 12800000,
-    desc: 'MPV Hybrid kelas bisnis bertenaga. Wajib Mitra Tier Andalan.',
+    desc: 'MPV Hybrid kelas bisnis. Wajib Mitra Mobil Tier Andalan.',
   },
   {
     artId: 'toyoda-alphard',
@@ -203,7 +203,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     cashPrice: 1150000000,
     dailyRate: 2250000,
     installment: 28500000,
-    desc: 'Armada VIP kelas atas untuk tamu korporat. Wajib Mitra Tier Prioritas.',
+    desc: 'Armada VIP tamu korporat. Wajib Mitra Mobil Tier Prioritas.',
   },
 ];
 
@@ -303,26 +303,57 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
     }
   }
 
+  // Re-assign unit sewaan lama agar kategori kendaraan (Motor/Mobil) & penyewa unik selalu konsisten
+  const usedDriverIds = new Set<string>();
   const hydratedFleet: FleetUnit[] = Array.isArray(raw.fleet)
-    ? (raw.fleet as Partial<FleetUnit>[]).map((u, idx) => ({
-        id: u.id || `flt-${idx}`,
-        artId: u.artId || (u.category === 'Mobil' ? 'toyoda-avanzo' : 'hondo-beot'),
-        brand: u.brand || (u.category === 'Mobil' ? 'Toyoda' : 'Hondo'),
-        plate: u.plate || 'DK 1234 XX',
-        model: u.model || 'Armada Mitra',
-        category: u.category || 'Motor',
-        tierReq: u.tierReq || 'reguler',
-        status: u.status || 'rented',
-        dailyRate: u.dailyRate || 85000,
-        monthlyInstallment: u.monthlyInstallment || 0,
-        remainingInstallment: u.remainingInstallment || 0,
-        totalEarned: u.totalEarned || 0,
-        odometer: u.odometer || 0,
-        condition: typeof u.condition === 'number' ? u.condition : 100,
-        hasGps: Boolean(u.hasGps ?? (u as { hasGpsPro?: boolean }).hasGpsPro),
-        hasDashcam: Boolean(u.hasDashcam),
-        renterName: u.renterName || 'Mitra Aktif',
-      }))
+    ? (raw.fleet as Partial<FleetUnit>[]).map((u, idx) => {
+        const category = u.category === 'Mobil' ? 'Mobil' : 'Motor';
+        const tierReq = u.tierReq || 'reguler';
+        const normalizedArtId =
+          u.artId === 'wuling-cloud'
+            ? 'wulang-cloud'
+            : u.artId === 'byd-m6'
+            ? 'byo-m6'
+            : u.artId || (category === 'Mobil' ? 'toyoda-avanzo' : 'hondo-beot');
+        const normalizedBrand =
+          u.brand === 'Wuling' ? 'Wulang' : u.brand === 'BYD' ? 'BYO' : u.brand || (category === 'Mobil' ? 'Toyoda' : 'Hondo');
+        const normalizedModel = (u.model || 'Armada Mitra')
+          .replace(/^Wuling\b/i, 'Wulang')
+          .replace(/^BYD\b/i, 'BYO');
+
+        const matchedDriver = hydratedDrivers.find(
+          (d) =>
+            !usedDriverIds.has(d.id) &&
+            d.vehicleType === category &&
+            (tierReq === 'reguler'
+              ? true
+              : tierReq === 'andalan'
+              ? d.tier === 'andalan' || d.tier === 'prioritas'
+              : d.tier === 'prioritas')
+        );
+        if (matchedDriver) usedDriverIds.add(matchedDriver.id);
+
+        return {
+          id: u.id || `flt-${idx}`,
+          artId: normalizedArtId,
+          brand: normalizedBrand,
+          plate: u.plate || 'DK 1234 XX',
+          model: normalizedModel,
+          category,
+          tierReq,
+          status: u.status || 'rented',
+          dailyRate: u.dailyRate || 85000,
+          monthlyInstallment: u.monthlyInstallment || 0,
+          remainingInstallment: u.remainingInstallment || 0,
+          totalEarned: u.totalEarned || 0,
+          odometer: u.odometer || 0,
+          condition: typeof u.condition === 'number' ? u.condition : 100,
+          hasGps: Boolean(u.hasGps ?? (u as { hasGpsPro?: boolean }).hasGpsPro),
+          hasDashcam: Boolean(u.hasDashcam),
+          renterId: matchedDriver?.id,
+          renterName: matchedDriver?.name || RENTER_NAMES[idx % RENTER_NAMES.length],
+        };
+      })
     : [];
 
   return {
@@ -347,7 +378,7 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
 
 export function buildScenarioTask(seed: number, forceMitra: boolean): IncomingTask {
   if (forceMitra) {
-    const isValid = seed % 5 !== 0; // 80% valid agar suplai driver sehat & bertumbuh
+    const isValid = seed % 5 !== 0;
     const isCar = seed % 3 === 0;
     const name = APPLICANT_NAMES[seed % APPLICANT_NAMES.length];
     return {
