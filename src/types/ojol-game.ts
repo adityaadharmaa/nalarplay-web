@@ -84,11 +84,11 @@ export interface FleetUnit {
   category: 'Motor' | 'Mobil';
   tierReq: DriverTier;
   status: 'rented' | 'maintenance';
-  contractType: RentalContractType;
+  contractType?: RentalContractType;
   contractDaysLeft?: number;
-  depositHeld: number;
-  hasInsurance: boolean;
-  driverDiscipline: number;
+  depositHeld?: number;
+  hasInsurance?: boolean;
+  driverDiscipline?: number;
   dailyRate: number;
   monthlyInstallment: number;
   remainingInstallment: number;

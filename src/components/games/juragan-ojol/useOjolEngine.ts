@@ -241,7 +241,7 @@ export function useOjolEngine(
           rentalEarned += earn;
           if (u.hasDashcam && step % 36 === 0) dashcamRatingBonus += 0.01;
 
-          const disciplineMult = u.driverDiscipline >= 90 ? 0.65 : u.driverDiscipline >= 80 ? 0.85 : 1.0;
+          const disciplineMult = (u.driverDiscipline ?? 88) >= 90 ? 0.65 : (u.driverDiscipline ?? 88) >= 80 ? 0.85 : 1.0;
           const baseWear = u.hasGps ? 0.025 : 0.04;
           const wearRate = baseWear * workshopWearMult * disciplineMult;
           const nextCond = Math.max(15, Number((u.condition - wearRate).toFixed(2)));

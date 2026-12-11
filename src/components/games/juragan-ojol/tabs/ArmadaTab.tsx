@@ -35,6 +35,8 @@ interface ArmadaTabProps {
   state: OjolGameState;
   setState?: Dispatch<SetStateAction<OjolGameState>>;
   showToast?: (msg: string) => void;
+  onOpenBuyModal?: () => void;
+  onInstallGear?: (unitId: string, gear: 'gps' | 'dashcam') => void;
   onBuyVehicle?: (item: VehicleCatalogItem) => void;
   onToggleGps?: (unitId: string) => void;
   onToggleDashcam?: (unitId: string) => void;
@@ -242,7 +244,7 @@ export function ArmadaTab({
     }
     const damage = Math.max(5, 100 - unit.condition);
     const rawCost = Math.round(damage * 7000 * workshopDiscountMult * (unit.hasInsurance ? 0.75 : 1.0));
-    const depositCover = Math.min(unit.depositHeld, rawCost);
+    const depositCover = Math.min((unit.depositHeld ?? 0), rawCost);
     const ptCashCost = rawCost - depositCover;
 
     if (state.cash < ptCashCost) {
@@ -256,7 +258,7 @@ export function ArmadaTab({
       cash: prev.cash - ptCashCost,
       fleet: prev.fleet.map((f) =>
         f.id === unit.id
-          ? { ...f, condition: 100, depositHeld: Math.max(0, f.depositHeld - depositCover) }
+          ? { ...f, condition: 100, depositHeld: Math.max(0, (f.depositHeld ?? 0) - depositCover) }
           : f
       ),
     }));
@@ -439,13 +441,13 @@ export function ArmadaTab({
             const rawServiceCost = Math.round(
               damage * 7000 * workshopDiscountMult * (unit.hasInsurance ? 0.75 : 1.0)
             );
-            const netServiceCash = Math.max(0, rawServiceCost - unit.depositHeld);
+            const netServiceCash = Math.max(0, rawServiceCost - (unit.depositHeld ?? 0));
 
             return (
               <section key={unit.id} className="rounded-2xl border border-[#164A52] bg-[#0B2327] p-3.5">
                 <div className="flex items-start gap-3">
                   <div className="w-24 shrink-0 overflow-hidden rounded-xl bg-[#07191C] p-1.5 ring-1 ring-[#164A52]">
-                    <VehicleArtwork artId={unit.artId as VehicleArtId} />
+                    <VehicleArtwork artId={unit.artId as VehicleArtId} brand={unit.brand} />
                   </div>
 
                   <div className="min-w-0 flex-1">
@@ -477,9 +479,9 @@ export function ArmadaTab({
                       {formatRp(unit.totalEarned)}
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-zinc-400">
-                      <span>Disiplin: {unit.driverDiscipline}%</span>
+                      <span>Disiplin: {(unit.driverDiscipline ?? 90)}%</span>
                       <span>•</span>
-                      <span>Deposit: {formatRp(unit.depositHeld)}</span>
+                      <span>Deposit: {formatRp((unit.depositHeld ?? 0))}</span>
                     </div>
                   </div>
                 </div>
@@ -644,7 +646,7 @@ export function ArmadaTab({
                   <div key={item.artId} className="rounded-xl bg-[#07191C] p-3 ring-1 ring-[#164A52]">
                     <div className="flex items-center gap-3">
                       <div className="w-20 shrink-0">
-                        <VehicleArtwork artId={item.artId} />
+                        <VehicleArtwork artId={item.artId} brand={item.brand} />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1">
