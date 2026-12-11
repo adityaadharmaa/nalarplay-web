@@ -8,6 +8,7 @@ import {
   Car,
   Coins,
   Compass,
+  Lock,
   Megaphone,
   Sliders,
   Star,
@@ -29,7 +30,9 @@ import {
   CITY_OPTIONS,
   OFFICE_TIERS,
   RENTER_NAMES,
+  TIER_REQUIREMENTS,
   VEHICLE_CATALOG,
+  type VehicleCatalogItem,
   formatRp,
 } from './juragan-ojol/constants';
 import { BootLoadingScreen, CompanySetupScreen } from './juragan-ojol/SetupScreens';
@@ -39,6 +42,7 @@ import { KantorTab } from './juragan-ojol/tabs/KantorTab';
 import { PasarTab } from './juragan-ojol/tabs/PasarTab';
 import { RadarTab } from './juragan-ojol/tabs/RadarTab';
 import { useOjolEngine } from './juragan-ojol/useOjolEngine';
+import { VehicleArtwork } from './juragan-ojol/VehicleArtwork';
 
 interface Props {
   portalCoins: number;
@@ -59,6 +63,7 @@ export default function JuraganOjolGame({
   const [isBooting, setIsBooting] = useState(true);
   const [activeTab, setActiveTab] = useState<OjolTab>('radar');
   const [showBuyModal, setShowBuyModal] = useState(false);
+  const [vehicleFilter, setVehicleFilter] = useState<'all' | 'Motor' | 'Mobil'>('all');
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [renameInput, setRenameInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -123,12 +128,24 @@ export default function JuraganOjolGame({
       let ratingDelta = 0;
       let motorAdd = 0;
       let carAdd = 0;
+      const newDrivers = [...prev.drivers];
 
       if (approve) {
         if (task.isValidDoc) {
           ratingDelta = prev.rating < 2.5 ? 0.18 : 0.08;
-          if (task.vehicleType === 'Mobil') carAdd = 1;
+          const vType = task.vehicleType === 'Mobil' ? 'Mobil' : 'Motor';
+          if (vType === 'Mobil') carAdd = 1;
           else motorAdd = 1;
+          newDrivers.push({
+            id: `drv-${Date.now()}-${Math.random()}`,
+            name: task.title,
+            vehicleType: vType,
+            tier: 'reguler',
+            ordersCompleted: 0,
+            onlineHours: 0,
+            rating: 4.6,
+            completionRate: 100,
+          });
         } else {
           ratingDelta = -0.25;
         }
@@ -144,6 +161,7 @@ export default function JuraganOjolGame({
         rating: Math.min(5.0, Math.max(0, Number((prev.rating + ratingDelta).toFixed(2)))),
         motorDrivers: prev.motorDrivers + motorAdd,
         carDrivers: prev.carDrivers + carAdd,
+        drivers: newDrivers,
         dailyVerified: nextVerif,
         queue: prev.queue.filter((q) => q.id !== task.id && !(nowFull && q.kind === 'mitra')),
         targets: prev.targets.map((t) =>
@@ -195,26 +213,54 @@ export default function JuraganOjolGame({
     showToast(`Target tercapai! +${formatRp(item.rewardCash)} & +${item.rewardUsers} pengguna baru`);
   };
 
-  const handleBuyVehicle = (item: (typeof VEHICLE_CATALOG)[number], viaCredit: boolean) => {
+  const handleBuyVehicle = (item: VehicleCatalogItem, viaCredit: boolean) => {
     if (state.fleet.length >= state.garageSlots) {
       sfx.playError();
       showToast('Garasi penuh! Tambah slot parkir di tab Kantor.');
       return;
     }
+
+    // Validasi syarat Tier Akun Mitra untuk menyewa mobil kelas atas
+    if (item.tierReq !== 'reguler') {
+      const hasEligibleDriver = state.drivers.some((d) =>
+        item.tierReq === 'andalan'
+          ? d.tier === 'andalan' || d.tier === 'prioritas'
+          : d.tier === 'prioritas'
+      );
+      if (!hasEligibleDriver) {
+        sfx.playError();
+        const reqLabel = TIER_REQUIREMENTS[item.tierReq].label;
+        showToast(`Belum ada mitra mencapai ${reqLabel} untuk menyewa ${item.model}!`);
+        return;
+      }
+    }
+
     const downPayment = viaCredit ? Math.round(item.cashPrice * 0.25) : item.cashPrice;
     if (state.cash < downPayment) {
       sfx.playError();
       showToast(`Kas kurang! Butuh ${formatRp(downPayment)}.`);
       return;
     }
+
     sfx.playCoinCash();
     const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
     const plate = `${cityMeta.platePrefix} ${2000 + Math.floor(Math.random() * 7999)} ${letters[Math.floor(Math.random() * letters.length)]}${letters[Math.floor(Math.random() * letters.length)]}`;
+    const eligibleDriver = state.drivers.find((d) =>
+      item.tierReq === 'prioritas'
+        ? d.tier === 'prioritas'
+        : item.tierReq === 'andalan'
+        ? d.tier === 'andalan' || d.tier === 'prioritas'
+        : true
+    );
+
     const unit: FleetUnit = {
       id: `flt-${Date.now()}`,
+      artId: item.artId,
+      brand: item.brand,
       plate,
       model: item.model,
       category: item.category,
+      tierReq: item.tierReq,
       status: 'rented',
       dailyRate: item.dailyRate,
       monthlyInstallment: viaCredit ? item.installment : 0,
@@ -222,12 +268,38 @@ export default function JuraganOjolGame({
       totalEarned: 0,
       odometer: 0,
       condition: 100,
-      hasGpsPro: state.perks.gpsProAll,
-      renterName: RENTER_NAMES[state.fleet.length % RENTER_NAMES.length],
+      hasGps: state.perks.gpsProAll,
+      hasDashcam: false,
+      renterName: eligibleDriver?.name || RENTER_NAMES[state.fleet.length % RENTER_NAMES.length],
     };
+
     setState((prev) => ({ ...prev, cash: prev.cash - downPayment, fleet: [unit, ...prev.fleet] }));
     setShowBuyModal(false);
-    showToast(`${item.model} (${plate}) mulai menghasilkan setoran harian!`);
+    showToast(`${item.model} (${plate}) disewa oleh ${unit.renterName}!`);
+  };
+
+  const handleInstallGear = (unitId: string, gear: 'gps' | 'dashcam') => {
+    const cost = gear === 'gps' ? 450000 : 650000;
+    if (state.cash < cost) {
+      sfx.playError();
+      showToast(`Kas kurang! Butuh ${formatRp(cost)}.`);
+      return;
+    }
+    sfx.playSuccess();
+    setState((prev) => ({
+      ...prev,
+      cash: prev.cash - cost,
+      fleet: prev.fleet.map((u) =>
+        u.id === unitId
+          ? {
+              ...u,
+              hasGps: gear === 'gps' ? true : u.hasGps,
+              hasDashcam: gear === 'dashcam' ? true : u.hasDashcam,
+            }
+          : u
+      ),
+    }));
+    showToast(gear === 'gps' ? 'GPS Tracker terpasang! (+Rp15 rb/hr)' : 'Dashcam AI terpasang! (+Rp20 rb/hr)');
   };
 
   const handleSpendCoins = async (key: 'autoAdmin' | 'gpsProAll' | 'cashInject' | 'rename', cost: number) => {
@@ -257,7 +329,7 @@ export default function JuraganOjolGame({
           return {
             ...prev,
             perks: { ...prev.perks, gpsProAll: true },
-            fleet: prev.fleet.map((u) => ({ ...u, hasGpsPro: true })),
+            fleet: prev.fleet.map((u) => ({ ...u, hasGps: true })),
           };
         }
         return { ...prev, cash: prev.cash + 12000000 };
@@ -273,6 +345,10 @@ export default function JuraganOjolGame({
 
   const hourStr = String(Math.floor(state.minuteOfDay / 60)).padStart(2, '0');
   const minStr = String(state.minuteOfDay % 60).padStart(2, '0');
+
+  const filteredCatalog = VEHICLE_CATALOG.filter((v) =>
+    vehicleFilter === 'all' ? true : v.category === vehicleFilter
+  );
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#061417] pb-20 text-zinc-100">
@@ -464,6 +540,7 @@ export default function JuraganOjolGame({
             }));
             showToast('Unit selesai diservis!');
           }}
+          onInstallGear={handleInstallGear}
         />
       )}
 
@@ -516,11 +593,15 @@ export default function JuraganOjolGame({
         />
       )}
 
+      {/* MODAL KATALOG BELI ARMADA DENGAN FOTO & SYARAT TIER */}
       {showBuyModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3">
-          <div className="w-full max-w-[460px] rounded-3xl border border-[#164A52] bg-[#0B2327] p-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3">
+          <div className="flex max-h-[85dvh] w-full max-w-[460px] flex-col rounded-3xl border border-[#164A52] bg-[#0B2327] p-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#164A52] pb-3">
-              <h3 className="text-sm font-black text-white">Katalog Kendaraan Rental</h3>
+              <div>
+                <h3 className="text-sm font-black text-white">Showroom & Katalog Armada</h3>
+                <p className="text-[10px] text-zinc-400">BYD, Wuling & Toyota siap disewakan ke mitra</p>
+              </div>
               <button
                 onClick={() => setShowBuyModal(false)}
                 className="rounded-full bg-[#11373F] px-3 py-1 text-xs font-bold text-zinc-300"
@@ -528,34 +609,83 @@ export default function JuraganOjolGame({
                 Tutup
               </button>
             </div>
-            <div className="mt-3 space-y-2.5">
-              {VEHICLE_CATALOG.map((v) => (
-                <div key={v.model} className="rounded-2xl border border-[#164A52] bg-[#07191C] p-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="rounded bg-[#11373F] px-1.5 py-0.5 text-[10px] font-bold text-[#64F7B8]">
-                        {v.category}
-                      </span>
-                      <h4 className="mt-1 text-sm font-extrabold text-white">{v.model}</h4>
-                    </div>
-                    <span className="text-xs font-extrabold text-emerald-400">+{formatRp(v.dailyRate)}/hr</span>
-                  </div>
-                  <div className="mt-2.5 grid grid-cols-2 gap-2">
-                    <button
-                      onClick={() => handleBuyVehicle(v, false)}
-                      className="rounded-xl bg-[#64F7B8] py-2 text-xs font-extrabold text-[#07191C]"
-                    >
-                      Tunai {formatRp(v.cashPrice)}
-                    </button>
-                    <button
-                      onClick={() => handleBuyVehicle(v, true)}
-                      className="rounded-xl bg-[#11373F] py-2 text-xs font-extrabold text-white"
-                    >
-                      DP 25% ({formatRp(v.cashPrice * 0.25)})
-                    </button>
-                  </div>
-                </div>
+
+            {/* Filter Kategori */}
+            <div className="mt-2.5 flex gap-1.5">
+              {(['all', 'Motor', 'Mobil'] as const).map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => {
+                    sfx.playTap();
+                    setVehicleFilter(cat);
+                  }}
+                  className={`rounded-lg px-3 py-1 text-[11px] font-extrabold ${
+                    vehicleFilter === cat ? 'bg-[#64F7B8] text-[#07191C]' : 'bg-[#11373F] text-zinc-300'
+                  }`}
+                >
+                  {cat === 'all' ? 'Semua Unit' : cat}
+                </button>
               ))}
+            </div>
+
+            <div className="mt-3 space-y-3 overflow-y-auto pr-0.5">
+              {filteredCatalog.map((v) => {
+                const req = TIER_REQUIREMENTS[v.tierReq];
+                const isEligible =
+                  v.tierReq === 'reguler'
+                    ? true
+                    : state.drivers.some((d) =>
+                        v.tierReq === 'andalan'
+                          ? d.tier === 'andalan' || d.tier === 'prioritas'
+                          : d.tier === 'prioritas'
+                      );
+
+                return (
+                  <div key={v.model} className="rounded-2xl border border-[#164A52] bg-[#07191C] p-3">
+                    <VehicleArtwork artId={v.artId} brand={v.brand} />
+
+                    <div className="mt-2.5 flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-[#11373F] px-1.5 py-0.5 text-[10px] font-bold text-[#64F7B8]">
+                            {v.category}
+                          </span>
+                          <span className={`rounded-full px-2 py-0.5 text-[9px] font-extrabold ${req.badgeColor}`}>
+                            Syarat: {req.label}
+                          </span>
+                        </div>
+                        <h4 className="mt-1 text-sm font-extrabold text-white">{v.model}</h4>
+                        <p className="mt-0.5 text-[11px] text-zinc-400">{v.desc}</p>
+                      </div>
+                      <span className="shrink-0 text-xs font-extrabold text-emerald-400">
+                        +{formatRp(v.dailyRate)}/hr
+                      </span>
+                    </div>
+
+                    {isEligible ? (
+                      <div className="mt-2.5 grid grid-cols-2 gap-2">
+                        <button
+                          onClick={() => handleBuyVehicle(v, false)}
+                          className="rounded-xl bg-[#64F7B8] py-2 text-xs font-extrabold text-[#07191C]"
+                        >
+                          Tunai {formatRp(v.cashPrice)}
+                        </button>
+                        <button
+                          onClick={() => handleBuyVehicle(v, true)}
+                          className="rounded-xl bg-[#11373F] py-2 text-xs font-extrabold text-white"
+                        >
+                          DP 25% ({formatRp(v.cashPrice * 0.25)})
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="mt-2.5 flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900/90 py-2 text-[11px] font-bold text-amber-300 ring-1 ring-amber-400/20">
+                        <Lock className="h-3.5 w-3.5" />
+                        <span>Butuh Mitra {req.label} ({req.minOrders} Order, {req.minHours}j, {req.minRating}★)</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

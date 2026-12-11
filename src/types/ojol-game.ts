@@ -1,6 +1,19 @@
 export type SimSpeed = 0 | 1 | 2 | 4;
 export type OjolTab = 'radar' | 'pasar' | 'armada' | 'kantor' | 'akun';
 export type CityId = 'bali' | 'jakarta' | 'bandung' | 'surabaya';
+export type DriverTier = 'reguler' | 'andalan' | 'prioritas';
+
+export interface DriverMember {
+  id: string;
+  name: string;
+  vehicleType: 'Motor' | 'Mobil';
+  tier: DriverTier;
+  ordersCompleted: number;
+  onlineHours: number;
+  rating: number;
+  completionRate: number;
+  assignedFleetId?: string;
+}
 
 export interface ActiveCampaign {
   id: string;
@@ -43,9 +56,12 @@ export interface IncomingTask {
 
 export interface FleetUnit {
   id: string;
+  artId: string;
+  brand: string;
   plate: string;
   model: string;
   category: 'Motor' | 'Mobil';
+  tierReq: DriverTier;
   status: 'rented' | 'maintenance';
   dailyRate: number;
   monthlyInstallment: number;
@@ -53,7 +69,8 @@ export interface FleetUnit {
   totalEarned: number;
   odometer: number;
   condition: number;
-  hasGpsPro: boolean;
+  hasGps: boolean;
+  hasDashcam: boolean;
   renterName: string;
 }
 
@@ -81,6 +98,7 @@ export interface OjolGameState {
   garageSlots: number;
   motorDrivers: number;
   carDrivers: number;
+  drivers: DriverMember[];
   activeUsers: number;
   completedOrders: number;
   missedOrders: number;
@@ -192,13 +210,25 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
   cityId: 'bali',
   cash: 5000000,
   totalRevenue: 0,
-  rating: 0, // Mulai dari bintang 0,0 (startup baru tanpa ulasan)
+  rating: 0,
   day: 1,
-  minuteOfDay: 480, // 08:00
+  minuteOfDay: 480,
   officeLevel: 1,
   garageSlots: 2,
   motorDrivers: 1,
   carDrivers: 0,
+  drivers: [
+    {
+      id: 'drv-seed-1',
+      name: 'Made Perintis',
+      vehicleType: 'Motor',
+      tier: 'reguler',
+      ordersCompleted: 0,
+      onlineHours: 0,
+      rating: 4.5,
+      completionRate: 100,
+    },
+  ],
   activeUsers: 45,
   completedOrders: 0,
   missedOrders: 0,
@@ -209,7 +239,7 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
   commissionRate: 15,
   activeCampaigns: [],
   currentEvent: WORLD_EVENTS[0],
-  serverLoad: 12,
+  serverLoad: 8,
   staff: {
     adminVerif: 0,
     csSupport: 0,
