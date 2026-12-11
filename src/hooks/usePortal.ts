@@ -4,6 +4,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import type { CoinTransaction, GameItem, GameSave, Profile } from '@/types/portal';
 
+function detectGoogleLinked(u: {
+  email?: string | null;
+  is_anonymous?: boolean;
+  identities?: Array<{ provider?: string }>;
+  user_metadata?: Record<string, unknown>;
+} | null | undefined): { linked: boolean; email: string | null } {
+  if (!u) return { linked: false, email: null };
+  const metaEmail = typeof u.user_metadata?.email === 'string' ? u.user_metadata.email : null;
+  const resolvedEmail = (u.email && u.email.trim()) || metaEmail || null;
+  const hasGoogleIdentity =
+    Array.isArray(u.identities) && u.identities.some((item) => item.provider === 'google');
+  const linked = Boolean(resolvedEmail) || hasGoogleIdentity || u.is_anonymous === false;
+  return { linked, email: resolvedEmail };
+}
+
 export function usePortal() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [games, setGames] = useState<GameItem[]>([]);
@@ -15,7 +30,7 @@ export function usePortal() {
 
   const fetchPortalData = useCallback(async (userId: string) => {
     const [profileRes, gamesRes, txRes] = await Promise.all([
-      supabase.from('profiles').select('*').eq('id', userId).single(),
+      supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
       supabase.from('games').select('*').order('sort_order', { ascending: true }),
       supabase
         .from('coin_transactions')
@@ -37,6 +52,45 @@ export function usePortal() {
     if (txRes.data) setTransactions(txRes.data as CoinTransaction[]);
   }, []);
 
+  const syncGoogleProfileMetadata = useCallback(
+    async (u: {
+      id: string;
+      email?: string | null;
+      user_metadata?: Record<string, unknown>;
+    }) => {
+      try {
+        const googleName =
+          (typeof u.user_metadata?.full_name === 'string' && u.user_metadata.full_name.trim()) ||
+          (typeof u.user_metadata?.name === 'string' && u.user_metadata.name.trim()) ||
+          (u.email ? u.email.split('@')[0] : '');
+
+        const { data: existing } = await supabase
+          .from('profiles')
+          .select('id, username')
+          .eq('id', u.id)
+          .maybeSingle();
+
+        if (!existing) {
+          await supabase.from('profiles').insert({
+            id: u.id,
+            username: googleName || `Juragan #${u.id.slice(0, 4).toUpperCase()}`,
+            coins: 10,
+          });
+        } else if (
+          googleName &&
+          (!existing.username ||
+            /^pemain/i.test(existing.username) ||
+            /^juragan/i.test(existing.username))
+        ) {
+          await supabase.from('profiles').update({ username: googleName }).eq('id', u.id);
+        }
+      } catch {
+        // Abaikan jika kebijakan update terbatas
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     let active = true;
 
@@ -45,15 +99,24 @@ export function usePortal() {
         const { data: sessionData } = await supabase.auth.getSession();
         let user = sessionData.session?.user ?? null;
 
-        if (!user) {
+        if (user) {
+          const { data: freshUserData } = await supabase.auth.getUser();
+          if (freshUserData.user) {
+            user = freshUserData.user;
+          }
+        } else {
           const { data: anonData, error: anonErr } = await supabase.auth.signInAnonymously();
           if (anonErr) throw anonErr;
           user = anonData.user;
         }
 
         if (user && active) {
-          setUserEmail(user.email ?? null);
-          setIsAnonymous(Boolean(user.is_anonymous));
+          const { linked, email } = detectGoogleLinked(user);
+          setUserEmail(email);
+          setIsAnonymous(!linked);
+          if (linked) {
+            await syncGoogleProfileMetadata(user);
+          }
           await fetchPortalData(user.id);
         }
       } catch (err) {
@@ -65,14 +128,19 @@ export function usePortal() {
       }
     }
 
-    init();
+    void init();
 
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       const u = session?.user;
       if (u && active) {
-        setUserEmail(u.email ?? null);
-        setIsAnonymous(Boolean(u.is_anonymous));
-        fetchPortalData(u.id);
+        const { linked, email } = detectGoogleLinked(u);
+        setUserEmail(email);
+        setIsAnonymous(!linked);
+        if (linked) {
+          void syncGoogleProfileMetadata(u).then(() => fetchPortalData(u.id));
+        } else {
+          void fetchPortalData(u.id);
+        }
       }
     });
 
@@ -80,7 +148,7 @@ export function usePortal() {
       active = false;
       authListener.subscription.unsubscribe();
     };
-  }, [fetchPortalData]);
+  }, [fetchPortalData, syncGoogleProfileMetadata]);
 
   const signInWithGoogle = async () => {
     const redirectUrl = typeof window !== 'undefined' ? window.location.origin : undefined;

@@ -538,7 +538,7 @@ return (
 
       {/* TAB 3: PESAN */}
       {activeTab === 'pesan' && <PesanTabView
-          currentUserId={currentUserId}
+          currentUserId={currentUserId || profile?.id || ''}
           playerName={playerName}
           onUnreadCountChange={setUnreadDmCount}
           showToast={showToast}

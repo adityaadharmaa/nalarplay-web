@@ -33,6 +33,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import type { PortalGameMeta } from './GameDetailModal';
 
@@ -208,7 +209,7 @@ export function KomunitasTabView({
 
   const loadCommunityData = useCallback(async () => {
     try {
-      const sb = getSupabaseBrowser();
+      const sb = supabase;
       const { data: postRows } = await sb
         .from('community_posts')
         .select('*')
@@ -965,7 +966,7 @@ export function PesanTabView({
 
       const { data: profRows } = await sb
         .from('profiles')
-        .select('id, display_name, full_name, username, email, coins')
+        .select('*')
         .limit(30);
 
       if (Array.isArray(profRows)) {
