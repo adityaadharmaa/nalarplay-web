@@ -109,6 +109,8 @@ export interface OjolGameState {
   day: number;
   minuteOfDay: number;
   officeLevel: number;
+  bonusDriverSlots: number;
+  regionalBranches: number;
   garageSlots: number;
   motorDrivers: number;
   carDrivers: number;
@@ -232,6 +234,8 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
   day: 1,
   minuteOfDay: 480,
   officeLevel: 1,
+  bonusDriverSlots: 0,
+  regionalBranches: 0,
   garageSlots: 2,
   motorDrivers: 1,
   carDrivers: 0,

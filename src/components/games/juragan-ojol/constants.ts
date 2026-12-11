@@ -26,6 +26,11 @@ export const OFFICE_TIERS = [
   { level: 4, name: 'Menara HQ Nusantara', zoneSuffix: 'Ekspansi Nasional', maxDrivers: 120, upgradeCost: 150000000 },
 ];
 
+export function getMaxDrivers(state: Pick<OjolGameState, 'officeLevel' | 'bonusDriverSlots'>): number {
+  const tier = OFFICE_TIERS[state.officeLevel - 1] ?? OFFICE_TIERS[0];
+  return tier.maxDrivers + (state.bonusDriverSlots || 0);
+}
+
 export const SERVER_TIERS = [
   {
     tier: 1,
@@ -142,7 +147,7 @@ export const TIER_REQUIREMENTS: Record<
     minHours: 40,
     minRating: 4.7,
     minCompletion: 90,
-    desc: 'Tier menengah: syarat Mitra Mobil menyewa mobil listrik & hybrid premium (BYO, Wulang, Zenix).',
+    desc: 'Tier menengah (+25% kapasitas trip): syarat Mitra Mobil menyewa mobil listrik & hybrid (BYO, Wulang, Zenix).',
   },
   prioritas: {
     label: 'Tier Prioritas',
@@ -151,7 +156,7 @@ export const TIER_REQUIREMENTS: Record<
     minHours: 120,
     minRating: 4.9,
     minCompletion: 95,
-    desc: 'Tier tertinggi: syarat Mitra Mobil menyewa armada VIP Executive (Alphard).',
+    desc: 'Tier tertinggi (+50% kapasitas trip): syarat Mitra Mobil menyewa armada VIP Executive (Alphard).',
   },
 };
 
@@ -462,6 +467,8 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
     isSetupComplete: typeof raw.isSetupComplete === 'boolean' ? raw.isSetupComplete : hasCompany,
     ptName: typeof raw.ptName === 'string' && raw.ptName ? raw.ptName : `PT ${raw.companyName || 'Nalar Trans'}`,
     rating: typeof raw.rating === 'number' ? raw.rating : 0,
+    bonusDriverSlots: typeof raw.bonusDriverSlots === 'number' ? raw.bonusDriverSlots : 0,
+    regionalBranches: typeof raw.regionalBranches === 'number' ? raw.regionalBranches : 0,
     serverTier: typeof raw.serverTier === 'number' ? raw.serverTier : 1,
     autoScaleServer: Boolean(raw.autoScaleServer),
     autoScaleMaxTier: typeof raw.autoScaleMaxTier === 'number' ? raw.autoScaleMaxTier : 3,

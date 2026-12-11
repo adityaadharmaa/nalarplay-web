@@ -28,7 +28,7 @@ import {
 } from '@/types/ojol-game';
 import {
   CITY_OPTIONS,
-  OFFICE_TIERS,
+  OFFICE_TIERS, getMaxDrivers,
   SERVER_TIERS,
   TIER_REQUIREMENTS,
   createStaffMember,
@@ -133,7 +133,7 @@ export default function JuraganOjolGame({
   const cityMeta = CITY_OPTIONS.find((c) => c.id === state.cityId) ?? CITY_OPTIONS[0];
   const officeTier = OFFICE_TIERS[state.officeLevel - 1] ?? OFFICE_TIERS[0];
   const totalDrivers = state.motorDrivers + state.carDrivers;
-  const isVacancyFull = totalDrivers >= officeTier.maxDrivers;
+  const isVacancyFull = totalDrivers >= getMaxDrivers(state);
   const currentZoneName = state.officeLevel === 1 ? cityMeta.label : `${cityMeta.region} • ${officeTier.zoneSuffix}`;
 
   // Cari mitra yang sesuai kategori kendaraan (Motor/Mobil), sesuai Tier, dan belum menyewa unit lain
@@ -188,7 +188,7 @@ export default function JuraganOjolGame({
       }
 
       const nextVerif = prev.dailyVerified + 1;
-      const nowFull = prev.motorDrivers + prev.carDrivers + motorAdd + carAdd >= officeTier.maxDrivers;
+      const nowFull = prev.motorDrivers + prev.carDrivers + motorAdd + carAdd >= getMaxDrivers(state);
 
       return {
         ...prev,
@@ -446,7 +446,7 @@ export default function JuraganOjolGame({
             </span>
             <span className="flex items-center gap-1 font-semibold text-zinc-200">
               <Bike className="h-3.5 w-3.5 text-sky-400" />
-              {totalDrivers}/{officeTier.maxDrivers}
+              {totalDrivers}/{getMaxDrivers(state)}
             </span>
           </div>
 
@@ -490,7 +490,7 @@ export default function JuraganOjolGame({
         <RadarTab
           state={state}
           currentZoneName={currentZoneName}
-          maxDrivers={officeTier.maxDrivers}
+          maxDrivers={getMaxDrivers(state)}
           isVacancyFull={isVacancyFull}
           onSwitchTab={setActiveTab}
           onMitraDecision={handleMitraDecision}
@@ -630,7 +630,7 @@ export default function JuraganOjolGame({
           onSetAutoScaleMax={(maxTier) =>
             setState((prev) => ({ ...prev, autoScaleMaxTier: maxTier }))
           }
-          onAddGarageSlot={(cost) => {
+          onOpenRegionalBranch={(cost) => { if (state.cash < cost) { sfx.playError(); showToast(`Kas kurang! Butuh ${formatRp(cost)}.`); return; } sfx.playSuccess(); setState((prev) => ({ ...prev, cash: prev.cash - cost, bonusDriverSlots: (prev.bonusDriverSlots || 0) + 30, regionalBranches: (prev.regionalBranches || 0) + 1, garageSlots: prev.garageSlots + 1 })); showToast("Cabang Regional baru dibuka (+30 kuota mitra)!"); }} onAddGarageSlot={(cost) => {
             if (state.cash < cost) {
               sfx.playError();
               showToast(`Kas kurang! Butuh ${formatRp(cost)}.`);

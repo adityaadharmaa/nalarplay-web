@@ -4,11 +4,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { sfx } from '@/lib/soundEffects';
 import { WORLD_EVENTS, type OjolGameState, type SimSpeed } from '@/types/ojol-game';
 import {
-  OFFICE_TIERS,
   SERVER_TIERS,
   buildScenarioTask,
   evaluateDriverTier,
   formatRp,
+  getMaxDrivers,
   hydrateState,
 } from './constants';
 
@@ -131,7 +131,7 @@ export function useOjolEngine(
         }
 
         const totalDrivers = prev.motorDrivers + prev.carDrivers;
-        const officeTier = OFFICE_TIERS[prev.officeLevel - 1] ?? OFFICE_TIERS[0];
+        const maxDrivers = getMaxDrivers(prev);
 
         const ratingDemandMult = 0.75 + (prev.rating / 5) * 0.55;
         const campaignDemandBoost = prev.activeCampaigns.reduce((s, c) => s + c.demandBoost, 0);
@@ -151,8 +151,21 @@ export function useOjolEngine(
 
         const strikePenalty = prev.currentEvent.id === 'fuel_hike' && prev.commissionRate > 15 ? 0.5 : 1.0;
         const commSupplyPenalty = prev.commissionRate > 20 ? 0.75 : 1.0;
-        const effectiveDrivers = totalDrivers * prev.currentEvent.supplyMult * strikePenalty * commSupplyPenalty;
-        const driverCapacityThisTick = effectiveDrivers * 0.14;
+
+        // Efisiensi mitra berdasarkan Tier (Andalan +25%, Prioritas +50%) & Armada Sewa (+20%)
+        const fleetDriverIds = new Set(prev.fleet.map((f) => f.renterId).filter(Boolean));
+        const weightedDriverUnits = prev.drivers.reduce((sum, drv) => {
+          const tierMult = drv.tier === 'prioritas' ? 1.5 : drv.tier === 'andalan' ? 1.25 : 1.0;
+          const fleetMult = fleetDriverIds.has(drv.id) ? 1.2 : 1.0;
+          return sum + tierMult * fleetMult;
+        }, 0);
+
+        const effectiveDriverUnits =
+          (weightedDriverUnits > 0 ? weightedDriverUnits : totalDrivers) *
+          prev.currentEvent.supplyMult *
+          strikePenalty *
+          commSupplyPenalty;
+        const driverCapacityThisTick = effectiveDriverUnits * 0.16;
 
         // Kapasitas server gabungan Paket Server + Skill Tim IT
         let activeServerTier = prev.serverTier;
@@ -184,13 +197,16 @@ export function useOjolEngine(
 
         const wholeOrders = Math.floor(rawCompleted) + (Math.random() < rawCompleted % 1 ? 1 : 0);
         const unfulfilled = Math.max(0, demandThisTick - driverCapacityThisTick);
-        const wholeMissed = unfulfilled > 0.25 && Math.random() < 0.2 ? 1 : 0;
+        const wholeMissed = unfulfilled > 0.35 && Math.random() < 0.18 ? 1 : 0;
 
         if (wholeOrders > 0 && speed <= 2) {
           sfx.playOrderPing();
         }
 
-        const avgFare = Math.round(18000 * prev.currentEvent.tariffMult);
+        // Dynamic Surge Pricing saat permintaan melampaui suplai
+        const surgeRatio = demandThisTick / Math.max(0.5, driverCapacityThisTick);
+        const dynamicSurgeMult = surgeRatio > 1.35 ? 1.3 : surgeRatio > 1.05 ? 1.15 : 1.0;
+        const avgFare = Math.round(18000 * prev.currentEvent.tariffMult * dynamicSurgeMult);
         const commissionEarned = Math.round(wholeOrders * avgFare * (prev.commissionRate / 100));
 
         let rentalEarned = 0;
@@ -220,7 +236,9 @@ export function useOjolEngine(
         }, 0);
 
         const nextDrivers = prev.drivers.map((drv, idx) => {
-          const gotOrder = wholeOrders > 0 && (idx < wholeOrders || Math.random() < wholeOrders / Math.max(1, prev.drivers.length));
+          const gotOrder =
+            wholeOrders > 0 &&
+            (idx < wholeOrders || Math.random() < wholeOrders / Math.max(1, prev.drivers.length));
           const missedOrder = wholeMissed > 0 && idx === step % Math.max(1, prev.drivers.length);
           const nextOrders = drv.ordersCompleted + (gotOrder ? 1 : 0);
           const nextHours = Number((drv.onlineHours + 0.16).toFixed(2));
@@ -256,7 +274,7 @@ export function useOjolEngine(
         let nextRating = Math.min(5.0, Number((prev.rating + dashcamRatingBonus).toFixed(2)));
 
         if (wholeMissed > 0 && nextRating > 0) {
-          nextRating = Math.max(0, Number((nextRating - 0.025).toFixed(2)));
+          nextRating = Math.max(0, Number((nextRating - 0.02).toFixed(2)));
         } else if (wholeOrders > 0) {
           const gainStep = nextRating < 2.0 ? 0.14 : nextRating < 3.5 ? 0.06 : 0.02;
           if (nextRating < 2.0 || step % 3 === 0) {
@@ -267,18 +285,25 @@ export function useOjolEngine(
         if (isNewDay) {
           const staffPayroll = (prev.staff.adminVerif + prev.staff.csSupport + prev.staff.itServer) * 140000;
           const serverDailyFee = (SERVER_TIERS[activeServerTier - 1] ?? SERVER_TIERS[0]).dailyCost;
+          const branchUpkeep = (prev.regionalBranches || 0) * 250000;
           const campaignCost = prev.activeCampaigns.reduce((s, c) => s + c.dailyCost, 0);
           const installmentDue =
             nextDay % 15 === 0
               ? nextFleet.reduce((s, u) => s + (u.remainingInstallment > 0 ? u.monthlyInstallment : 200000), 0)
               : 0;
 
-          dailyExpenses += staffPayroll + serverDailyFee + campaignCost + installmentDue;
+          dailyExpenses += staffPayroll + serverDailyFee + branchUpkeep + campaignCost + installmentDue;
+
+          // Penyeimbang pertumbuhan user berdasarkan rasio user per mitra
+          const usersPerDriver = prev.activeUsers / Math.max(1, totalDrivers);
+          const supplySaturationFactor =
+            usersPerDriver > 55 ? 0.15 : usersPerDriver > 42 ? 0.45 : usersPerDriver > 32 ? 0.8 : 1.0;
 
           const ratingCampaignMult = 0.65 + (nextRating / 5) * 0.7;
-          const organicGrowth =
+          const rawOrganic =
             nextRating >= 4.2 ? 12 : nextRating >= 3.0 ? 5 : nextRating >= 1.5 ? 1 : 0;
-          const viralBonus = prev.currentEvent.id === 'viral_story' ? 60 : 0;
+          const organicGrowth = Math.round(rawOrganic * supplySaturationFactor);
+          const viralBonus = prev.currentEvent.id === 'viral_story' ? Math.round(50 * supplySaturationFactor) : 0;
           const lowRatingChurn = nextDay > 2 && nextRating < 1.8 ? -6 : 0;
           const missedChurn = prev.dailyMissed > prev.dailyOrders ? -5 : 0;
 
@@ -286,7 +311,7 @@ export function useOjolEngine(
             20,
             prev.activeUsers +
               organicGrowth +
-              Math.round(campaignUsersPerDay * ratingCampaignMult) +
+              Math.round(campaignUsersPerDay * ratingCampaignMult * supplySaturationFactor) +
               viralBonus +
               lowRatingChurn +
               missedChurn
@@ -301,7 +326,9 @@ export function useOjolEngine(
             nextEvent = candidates[(nextDay + totalDrivers) % candidates.length];
           }
 
-          const targetOrders = Math.max(5, Math.round(nextUsers * 0.08));
+          // Target trip harian realistis terhadap kapasitas armada
+          const maxRealizableTrips = Math.max(8, Math.round(effectiveDriverUnits * 0.16 * 144 * 0.75));
+          const targetOrders = Math.max(5, Math.min(maxRealizableTrips, Math.round(nextUsers * 0.075)));
           nextTargets = [
             {
               id: `t1-${nextDay}`,
@@ -338,11 +365,11 @@ export function useOjolEngine(
         const updatedDriversList = [...nextDrivers];
 
         let nextQueue = prev.queue
-          .filter((item) => !(item.kind === 'mitra' && nextMotor + nextCar >= officeTier.maxDrivers))
+          .filter((item) => !(item.kind === 'mitra' && nextMotor + nextCar >= maxDrivers))
           .map((item) => ({ ...item, timeLeft: item.timeLeft - 1.3 }))
           .filter((item) => {
             if (item.kind === 'mitra' && (prev.perks.autoAdmin || prev.staff.adminVerif > 0)) {
-              if (item.isValidDoc && nextMotor + nextCar < officeTier.maxDrivers) {
+              if (item.isValidDoc && nextMotor + nextCar < maxDrivers) {
                 const vType = item.vehicleType === 'Mobil' ? 'Mobil' : 'Motor';
                 if (vType === 'Mobil') nextCar += 1;
                 else nextMotor += 1;
@@ -401,9 +428,9 @@ export function useOjolEngine(
           sfx.playAlert();
         }
 
-        const stillHasVacancy = nextMotor + nextCar < officeTier.maxDrivers;
+        const stillHasVacancy = nextMotor + nextCar < maxDrivers;
         const userPerDriverRatio = nextUsers / Math.max(1, nextMotor + nextCar);
-        const spawnCadence = userPerDriverRatio > 30 ? 5 : userPerDriverRatio > 15 ? 8 : 14;
+        const spawnCadence = userPerDriverRatio > 28 ? 4 : userPerDriverRatio > 15 ? 7 : 13;
 
         if (nextQueue.length < 5 && step % spawnCadence === 0) {
           if (stillHasVacancy) {
