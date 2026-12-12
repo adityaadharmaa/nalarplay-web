@@ -1,7 +1,8 @@
 'use client';
 import BannedAccountScreen from '@/components/portal/BannedAccountScreen';
 
-import { DompetTabView, KomunitasTabView, NotificationDrawer, PesanTabView, ProfilTabView, type PortalNotificationItem } from '@/components/portal/PortalV2Tabs';
+import { DompetTabView, KomunitasTabView, NotificationDrawer, PesanTabView, ProfilTabView } from '@/components/portal/PortalV2Tabs';
+import { usePortalNotifications } from '@/components/portal/usePortalNotifications';
 type TabKey = 'beranda' | 'komunitas' | 'pesan' | 'dompet' | 'profil';
 import { GameDetailModal, PortalCatalogSection, resolveGameAssetUrl, type PortalGameMeta } from '@/components/portal/GameDetailModal';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
@@ -100,22 +101,7 @@ export default function NalarPlayPortal() {
   const [favorites, setFavorites] = useState<string[]>(['juragan-ojol']);
   const [hasResumeSession, setHasResumeSession] = useState<boolean>(false);
   const [notifOpen, setNotifOpen] = useState<boolean>(false);
-  const [notifications, setNotifications] = useState<PortalNotificationItem[]>([
-    {
-      id: 'welcome-v2',
-      title: 'Selamat Datang di NalarPlay V2',
-      body: 'Nikmati tampilan Cyber-Teal baru, tab Komunitas Kreator, dan Dompet Dual-Currency.',
-      time: 'Baru saja',
-      unread: true,
-    },
-    {
-      id: 'ojol-update',
-      title: 'Update Juragan Ojol & Rental',
-      body: 'Fitur Cabang Regional (+30 Kuota Mitra) & Auto-Scaling Server kini tersedia.',
-      time: 'Hari ini',
-      unread: true,
-    },
-  ]);
+  const { notifications, pushNotification, markAllRead } = usePortalNotifications();
 
   useEffect(() => {
     try {
@@ -177,15 +163,7 @@ export default function NalarPlayPortal() {
           .order('created_at', { ascending: false })
           .limit(15);
         if (active && Array.isArray(notifRows) && notifRows.length > 0) {
-          setNotifications(
-            notifRows.map((n) => ({
-              id: String(n.id),
-              title: String(n.title || ''),
-              body: String(n.body || ''),
-              time: 'Tersimpan',
-              unread: !Boolean(n.is_read),
-            }))
-          );
+          void 0; // legacy local notification replaced
         }
       } catch {
         // Tetap gunakan fallback lokal
@@ -254,6 +232,11 @@ export default function NalarPlayPortal() {
       const res = await claimDailyCheckin();
       if (res.success) {
         showToast(`+${res.coins_added} koin absen! Streak hari ke-${res.streak}`);
+        void pushNotification({
+          title: 'Absen Harian Berhasil',
+          body: `Kamu memperoleh +${res.coins_added} Koin (Streak hari ke-${res.streak}).`,
+          category: 'reward',
+        });
       } else {
         showToast(res.message || 'Sudah check-in hari ini');
       }
@@ -685,9 +668,7 @@ return (
       <NotificationDrawer
         open={notifOpen}
         notifications={notifications}
-        onMarkAllRead={() =>
-          setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })))
-        }
+        onMarkAllRead={() => void markAllRead()}
         onClose={() => setNotifOpen(false)}
       />
     </div>

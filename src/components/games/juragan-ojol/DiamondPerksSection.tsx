@@ -255,6 +255,17 @@ export function DiamondPerksSection({
 
         sfx.playOrderPing();
         showToast(`${item.title} berhasil diaktifkan!`);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('nalarplay:push-notification', {
+              detail: {
+                title: 'Fitur Berlian Diaktifkan',
+                body: `${item.title} (-${item.cost} Berlian) aktif di Juragan Ojol & Rental.`,
+                category: 'game',
+              },
+            })
+          );
+        }
         if (updatedState) {
           void triggerCloudSave(updatedState, true);
         }

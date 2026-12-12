@@ -111,6 +111,20 @@ export default function DompetTopupSection({
             typeof json.coins === 'number' ? json.coins : undefined
           );
           setQrisModal(null);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('nalarplay:push-notification', {
+                detail: {
+                  title: 'Top-Up Berlian Berhasil',
+                  body:
+                    typeof json.diamonds === 'number'
+                      ? `Pembayaran terkonfirmasi! Saldo aktifmu sekarang ${json.diamonds} Berlian.`
+                      : 'Pembayaran Midtrans terkonfirmasi dan Berlian telah masuk ke akunmu.',
+                  category: 'topup',
+                },
+              })
+            );
+          }
           setSuccessModal({
             title: 'Top-Up Berhasil!',
             message:
