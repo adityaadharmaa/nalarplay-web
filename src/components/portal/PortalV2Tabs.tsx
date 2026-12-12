@@ -1,5 +1,6 @@
-import CommunityPostOwnerActions from './CommunityPostOwnerActions';
 'use client';
+
+import CommunityPostOwnerActions from './CommunityPostOwnerActions';
 
 import { useCallback, useEffect, useState } from 'react';
 import {
