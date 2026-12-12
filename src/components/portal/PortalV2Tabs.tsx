@@ -1496,7 +1496,15 @@ export function DompetTabView({
         <h2 className="text-sm font-extrabold text-white">Membership</h2>
         <button
           type="button"
-          onClick={() => setSectionOpen(sectionOpen === 'pass' ? 'none' : 'pass')}
+          onClick={async () => {
+              const { error } = await supabase.rpc('unlock_vip_with_diamonds');
+              if (error) {
+                alert(error.message);
+                return;
+              }
+              alert('Selamat! Status NalarPass VIP aktif & bonus +500 Koin masuk ke dompet!');
+              window.location.reload();
+            }}
           className="flex w-full items-center justify-between rounded-3xl border border-amber-400/35 bg-gradient-to-r from-[#1A2922] via-[#0B282C] to-[#081E22] p-4 text-left"
         >
           <div className="flex items-center gap-3">
