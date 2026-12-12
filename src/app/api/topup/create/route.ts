@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     const supabase = getSupabaseAdmin();
     const prefix = provider === 'xendit' ? 'NP-XND' : 'NP-MID';
     const orderId = `${prefix}-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
-    const resolvedMidtransServerKey = (process.env.MIDTRANS_SERVER_KEY || '').trim();
+    const resolvedMidtransServerKey = (process.env.MIDTRANS_SERVER_KEY || '').replace(/\s+/g, '');
     const isSandboxByKey = resolvedMidtransServerKey.startsWith('SB-Mid-');
 
     const { data: gwCfg } = await supabase
@@ -93,8 +93,17 @@ export async function POST(req: NextRequest) {
 
       const snapData = await snapRes.json();
       if (!snapRes.ok || !snapData.redirect_url) {
+        const mtDetail = Array.isArray(snapData?.error_messages)
+          ? snapData.error_messages.join(', ')
+          : (snapData?.status_message || snapData?.message || '');
+        const keyHint = !resolvedMidtransServerKey
+          ? 'MIDTRANS_SERVER_KEY kosong di Vercel'
+          : `Key: ${resolvedMidtransServerKey.slice(0, 12)}...`;
         return NextResponse.json(
-          { ok: false, error: (Array.isArray(snapData?.error_messages) ? snapData.error_messages.join(', ') : snapData?.status_message) || `Gagal membuat transaksi Midtrans${!resolvedMidtransServerKey ? ' (MIDTRANS_SERVER_KEY belum terpasang di Vercel)' : ''}.` },
+          {
+            ok: false,
+            error: `Midtrans (${snapRes.status}): ${mtDetail || 'Gagal membuat transaksi'} [${keyHint}]`,
+          },
           { status: 502 }
         );
       }
