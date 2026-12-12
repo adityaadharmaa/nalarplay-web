@@ -1380,6 +1380,8 @@ export function DompetTabView({
 
   const startQrisCheckout = async (pkgId: string, label: string, priceLabel: string, coinsAmt: number) => {
     const numericPrice = Number(String(priceLabel || '').replace(/[^0-9]/g, '')) || 10000;
+    const { data: authData } = await supabase.auth.getUser();
+    const resolvedUserId = authData.user?.id || '';
     if (creatingOrder) return;
     setCreatingOrder(true);
     try {
@@ -1389,13 +1391,21 @@ export function DompetTabView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: user?.id,
+          userId: resolvedUserId,
+          user_id: resolvedUserId,
           packageId: pkgId,
-          coins: coinsAmt,
+          pkgId,
+          package_id: pkgId,
+          packageName: label,
+          package_name: label,
+          label,
           price: numericPrice,
           amount: numericPrice,
+          gross_amount: numericPrice,
+          coins: coinsAmt,
+          coinsAmt,
           diamonds: coinsAmt,
-          currency: 'diamonds'
+          currency: 'diamonds',
         }),
       });
       const json = await res.json();
