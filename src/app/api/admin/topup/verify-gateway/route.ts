@@ -16,6 +16,20 @@ export async function POST(req: NextRequest) {
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
     const authHeader = req.headers.get('authorization') || '';
+  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!token) {
+    return NextResponse.json({ error: 'Unauthorized: Token admin wajib disertakan' }, { status: 401 });
+  }
+  const authCheckRes = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/user`, {
+    headers: {
+      apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  const authUser = authCheckRes.ok ? await authCheckRes.json() : null;
+  if (authUser?.email !== 'nalarplays@gmail.com') {
+    return NextResponse.json({ error: 'Forbidden: Khusus akun admin' }, { status: 403 });
+  }
 
     const supabase = serviceKey
       ? createClient(url, serviceKey, { auth: { persistSession: false } })
