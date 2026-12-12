@@ -1,12 +1,19 @@
 'use client';
 
+import React from 'react';
 import { Coins, Save } from 'lucide-react';
 import { sfx } from '@/lib/soundEffects';
 import type { OjolGameState } from '@/types/ojol-game';
+import { DiamondPerksSection } from '../DiamondPerksSection';
 
 interface AkunTabProps {
   state: OjolGameState;
   portalCoins: number;
+  diamonds: number;
+  onDiamondsUpdated: (nextDiamonds: number) => void;
+  setState: React.Dispatch<React.SetStateAction<OjolGameState>>;
+  triggerCloudSave: (target: OjolGameState, silent?: boolean) => Promise<void>;
+  showToast: (msg: string) => void;
   busy: boolean;
   onSpendCoins: (key: 'autoAdmin' | 'gpsProAll' | 'cashInject' | 'rename', cost: number) => void;
   onToggleAutoService: () => void;
@@ -17,6 +24,11 @@ interface AkunTabProps {
 export function AkunTab({
   state,
   portalCoins,
+  diamonds,
+  onDiamondsUpdated,
+  setState,
+  triggerCloudSave,
+  showToast,
   busy,
   onSpendCoins,
   onToggleAutoService,
@@ -25,7 +37,16 @@ export function AkunTab({
 }: AkunTabProps) {
   return (
     <main className="space-y-4 p-3.5">
-      <section className="space-y-2.5">
+      <DiamondPerksSection
+        state={state}
+        setState={setState}
+        diamonds={diamonds}
+        onDiamondsUpdated={onDiamondsUpdated}
+        triggerCloudSave={triggerCloudSave}
+        showToast={showToast}
+      />
+
+      <section className="space-y-2.5 border-t border-[#164A52] pt-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
             Fitur Premium (Koin NalarPlay)

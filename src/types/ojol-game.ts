@@ -158,6 +158,12 @@ export interface OjolGameState {
     autoAdmin: boolean;
     gpsProAll: boolean;
   };
+  diamondPerks?: {
+    tariffSultan: boolean;
+    priorityOrder: boolean;
+    fleetSlotExpansions: number;
+    fuelWorkshopSubsidy: boolean;
+  };
   settings: {
     autoService: boolean;
     soundEnabled: boolean;
@@ -313,6 +319,12 @@ export const INITIAL_OJOL_STATE: OjolGameState = {
   perks: {
     autoAdmin: false,
     gpsProAll: false,
+  },
+  diamondPerks: {
+    tariffSultan: false,
+    priorityOrder: false,
+    fleetSlotExpansions: 0,
+    fuelWorkshopSubsidy: false,
   },
   settings: {
     autoService: false,

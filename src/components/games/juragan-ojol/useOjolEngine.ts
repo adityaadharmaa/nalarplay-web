@@ -173,12 +173,20 @@ export function useOjolEngine(
         const isPeakHour = (hour >= 7 && hour <= 9) || (hour >= 16 && hour <= 19);
         const peakMult = isPeakHour ? 1.4 : hour >= 0 && hour <= 5 ? 0.25 : 0.95;
 
+        const dPerks = prev.diamondPerks || {
+          tariffSultan: false,
+          priorityOrder: false,
+          fleetSlotExpansions: 0,
+          fuelWorkshopSubsidy: false,
+        };
+        const diamondDemandMult = dPerks.priorityOrder ? 1.35 : 1.0;
         const expectedDailyOrders =
           prev.activeUsers *
           0.11 *
           prev.currentEvent.demandMult *
           ratingDemandMult *
-          (1 + campaignDemandBoost);
+          (1 + campaignDemandBoost) *
+          diamondDemandMult;
         const demandThisTick = (expectedDailyOrders / 144) * peakMult;
 
         const strikePenalty = prev.currentEvent.id === 'fuel_hike' && prev.commissionRate > 15 ? 0.5 : 1.0;
@@ -242,7 +250,8 @@ export function useOjolEngine(
 
         const surgeRatio = demandThisTick / Math.max(0.5, driverCapacityThisTick);
         const dynamicSurgeMult = surgeRatio > 1.35 ? 1.3 : surgeRatio > 1.05 ? 1.15 : 1.0;
-        const avgFare = Math.round(18000 * prev.currentEvent.tariffMult * dynamicSurgeMult);
+        const diamondTariffMult = dPerks.tariffSultan ? 1.3 : 1.0;
+        const avgFare = Math.round(18000 * prev.currentEvent.tariffMult * dynamicSurgeMult * diamondTariffMult);
         const commissionEarned = Math.round(wholeOrders * avgFare * (prev.commissionRate / 100));
 
         const evChargerBonus = (prev.garageUpgrades?.evChargerLevel || 0) * 40000;
@@ -293,10 +302,11 @@ export function useOjolEngine(
           });
         }
 
+        const subsidyMult = dPerks.fuelWorkshopSubsidy ? 0.25 : 1.0;
         const autoServiceCost = survivingFleet.reduce((acc, u, idx) => {
           const old = prev.fleet[idx];
           if (old && u.condition === 100 && old.condition < 45) {
-            return acc + Math.round(350000 * workshopDiscountMult);
+            return acc + Math.round(350000 * workshopDiscountMult * subsidyMult);
           }
           return acc;
         }, 0);
@@ -466,7 +476,7 @@ export function useOjolEngine(
               ? survivingFleet.reduce((s, u) => s + (u.remainingInstallment > 0 ? u.monthlyInstallment : 200000), 0)
               : 0;
 
-          dailyExpenses += staffPayroll + serverDailyFee + branchUpkeep + campaignCost + installmentDue;
+          dailyExpenses += Math.round((staffPayroll + serverDailyFee + branchUpkeep + campaignCost) * subsidyMult) + installmentDue;
 
           const usersPerDriver = prev.activeUsers / Math.max(1, totalDrivers);
           const supplySaturationFactor =

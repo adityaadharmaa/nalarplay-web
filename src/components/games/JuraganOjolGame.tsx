@@ -45,7 +45,6 @@ import { PasarTab } from './juragan-ojol/tabs/PasarTab';
 import { RadarTab } from './juragan-ojol/tabs/RadarTab';
 import { useOjolEngine } from './juragan-ojol/useOjolEngine';
 import { VehicleArtwork } from './juragan-ojol/VehicleArtwork';
-import { DiamondShopModal } from './juragan-ojol/DiamondShopModal';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 
 interface Props {
@@ -460,7 +459,14 @@ export default function JuraganOjolGame({
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setShowDiamondShop(true)}
+              onClick={() => {
+                sfx.playTap();
+                setActiveTab('akun');
+                showToast('Menampilkan Fitur Eksklusif Berlian di tab Akun');
+                setTimeout(() => {
+                  document.getElementById('diamond-perks-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 80);
+              }}
               title="Buka Toko Berlian Juragan"
               className="flex items-center gap-1 rounded-full border border-cyan-400/40 bg-cyan-950/85 px-2.5 py-1 text-[11px] font-black text-cyan-300 transition hover:border-cyan-300 hover:bg-cyan-900/90 active:scale-95"
             >
@@ -543,7 +549,7 @@ export default function JuraganOjolGame({
         >
           <span className="truncate font-bold">{state.currentEvent.title}</span>
           <span className="shrink-0 text-[10px] font-semibold opacity-90">
-            Order {Math.round(state.currentEvent.demandMult * 100)}% • Tarif {Math.round(state.currentEvent.tariffMult * 100)}%
+            Order {Math.round(state.currentEvent.demandMult * (state.diamondPerks?.priorityOrder ? 1.35 : 1) * 100)}% • Tarif {Math.round(state.currentEvent.tariffMult * (state.diamondPerks?.tariffSultan ? 1.3 : 1) * 100)}%
           </span>
         </div>
       </header>
@@ -709,6 +715,11 @@ export default function JuraganOjolGame({
         <AkunTab
           state={state}
           portalCoins={portalCoins}
+            diamonds={liveDiamonds}
+            onDiamondsUpdated={(next) => setLiveDiamonds(next)}
+            setState={setState}
+            triggerCloudSave={triggerCloudSave}
+            showToast={showToast}
           busy={busy}
           onSpendCoins={handleSpendCoins}
           onToggleAutoService={() =>
@@ -905,17 +916,6 @@ export default function JuraganOjolGame({
           );
         })}
       </nav>
-    
-      <DiamondShopModal
-        isOpen={showDiamondShop}
-        onClose={() => setShowDiamondShop(false)}
-        diamonds={liveDiamonds}
-        onDiamondsUpdated={(next) => setLiveDiamonds(next)}
-        state={state}
-        setState={setState}
-        triggerCloudSave={triggerCloudSave}
-        showToast={showToast}
-      />
 </div>
   );
 }

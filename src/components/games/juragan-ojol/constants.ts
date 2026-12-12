@@ -536,6 +536,10 @@ export function hydrateState(raw?: Record<string, unknown> | null): OjolGameStat
     staff: mergedStaff,
     staffRoster: hydratedRoster,
     perks: { ...INITIAL_OJOL_STATE.perks, ...((raw.perks as OjolGameState['perks']) || {}) },
+    diamondPerks: {
+      ...INITIAL_OJOL_STATE.diamondPerks,
+      ...((raw?.diamondPerks as Record<string, unknown>) || {}),
+    } as OjolGameState['diamondPerks'],
     settings: { ...INITIAL_OJOL_STATE.settings, ...((raw.settings as OjolGameState['settings']) || {}) },
     activeCampaigns: Array.isArray(raw.activeCampaigns) ? (raw.activeCampaigns as ActiveCampaign[]) : [],
     fleet: hydratedFleet,
