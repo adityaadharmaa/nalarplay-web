@@ -1403,7 +1403,7 @@ export function DompetTabView({
         qrUrl: qrImg,
         payUrl: json.redirect_url || json.payment_url,
       });
-    } catch (e) { console.error(e);
+    } catch (e) { alert(e instanceof Error ? e.message : "Gagal memuat pembayaran. Cek koneksi atau konfigurasi Midtrans."); console.error(e);
       showToast(e instanceof Error ? e.message : 'Gagal membuat kode QRIS');
     } finally {
       setCreatingOrder(false);
