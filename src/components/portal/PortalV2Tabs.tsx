@@ -5,8 +5,7 @@ import ReferralMissionsCard from './ReferralMissionsCard';
 import CommunityPostOwnerActions from './CommunityPostOwnerActions';
 
 import { useCallback, useEffect, useState } from 'react';
-import {
-  Award,
+import { Diamond, Award,
   Bell,
   Bookmark,
   CalendarCheck,
@@ -35,8 +34,7 @@ import {
   Trophy,
   UserPlus,
   Video,
-  X,
-} from 'lucide-react';
+  X, } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import type { PortalGameMeta } from './GameDetailModal';
@@ -1506,7 +1504,7 @@ export function DompetTabView({
               <Crown className="h-6 w-6" />
             </div>
             <div>
-              <p className="text-xs font-black text-white">NalarPass VIP · Rp59.000</p>
+              <p className="text-xs font-black text-white">NalarPass VIP • 100 Berlian</p>
               <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-300">
                 Lencana VIP di Leaderboard, bonus langsung +500 Koin, & akses fitur eksklusif.
               </p>
@@ -1546,7 +1544,7 @@ export function DompetTabView({
         >
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#64F7B8]/15 text-[#64F7B8]">
-              <Coins className="h-5 w-5" />
+              <Diamond className="h-5 w-5" />
             </div>
             <div>
               <p className="text-xs font-extrabold text-white">Top-Up Berlian (Diamond)</p>
@@ -1568,8 +1566,8 @@ export function DompetTabView({
                 <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-extrabold text-[#64F7B8]">
                   {pkg.tag}
                 </span>
-                <div className="mt-1.5 flex items-center gap-1 text-sm font-black text-amber-300">
-                  <Coins className="h-3.5 w-3.5" />
+                <div className="mt-1.5 flex items-center gap-1 text-sm font-black text-cyan-300">
+                  <Diamond className="h-3.5 w-3.5" />
                   <span>{pkg.coins}</span>
                 </div>
                 {pkg.bonus > 0 && (
@@ -1779,7 +1777,7 @@ export function ProfilTabView({
           { key: 'akun' as const, title: 'Akun', desc: 'Profil, keamanan, dan sinkronisasi Google.', icon: Settings },
           { key: 'koleksi' as const, title: 'Koleksi', desc: `${favoriteGames.length} game favorit tersimpan.`, icon: Bookmark },
           { key: 'prestasi' as const, title: 'Prestasi Pemain', desc: 'Peringkat, rekor armada, dan lencana.', icon: Trophy },
-          { key: 'misi' as const, title: 'Misi & Undang Teman', desc: 'Absen harian, misi koin, dan kode referral.', icon: Gift },
+          
           { key: 'klip' as const, title: 'Klip untuk NalarPlay', desc: 'Unggah klip TikTok/Shorts dan dapat koin.', icon: Video },
         ].map((item) => {
           const IconComp = item.icon;
@@ -1813,7 +1811,7 @@ export function ProfilTabView({
                 {activeSubModal === 'akun' && 'Pengaturan Akun'}
                 {activeSubModal === 'koleksi' && 'Koleksi Game Favorit'}
                 {activeSubModal === 'prestasi' && 'Prestasi & Lencana'}
-                {activeSubModal === 'misi' && 'Misi Harian & Undang Teman'}
+                
                 {activeSubModal === 'klip' && 'Program Kreator Klip'}
               </h3>
               <button
