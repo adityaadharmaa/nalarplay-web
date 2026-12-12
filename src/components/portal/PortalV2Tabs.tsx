@@ -1498,6 +1498,14 @@ export function DompetTabView({
         <button
           type="button"
           onClick={async () => {
+              if (isVipMember) {
+                setVipModal({
+                  title: 'NalarPass VIP Aktif',
+                  message: 'Status VIP sudah aktif di akun kamu. Lencana emas VIP tampil otomatis di Profil dan Global Leaderboard.',
+                  reload: false,
+                });
+                return;
+              }
               const { error } = await supabase.rpc('unlock_vip_with_diamonds');
               if (error) {
                 setVipModal({ title: 'Aktivasi VIP Gagal', message: error.message || 'Saldo Berlian belum mencukupi (butuh 100 Berlian).', reload: false });
