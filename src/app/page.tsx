@@ -44,6 +44,44 @@ export default function NalarPlayPortal() {
 
   const [catalogGames, setCatalogGames] = useState<PortalGameMeta[]>([]);
   const [diamonds, setDiamonds] = useState<number>(5);
+  const [topupPackages, setTopupPackages] = useState(TOPUP_PACKAGES);
+    useEffect(() => {
+    let active = true;
+    fetch('/api/topup/packages', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((json) => {
+        if (active && Array.isArray(json?.packages) && json.packages.length > 0) {
+          setTopupPackages(json.packages);
+        }
+      })
+      .catch(() => {});
+
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tab') === 'dompet' || params.get('topup') === 'finish') {
+        setActiveTab('dompet');
+      }
+      const onWalletUpdated = (ev: Event) => {
+        const detail = (ev as CustomEvent<{ diamonds?: number; coins?: number }>).detail;
+        if (typeof detail?.diamonds === 'number') {
+          setDiamonds(detail.diamonds);
+        }
+        if (typeof detail?.coins === 'number') {
+          setCoinsOverride(detail.coins);
+        }
+      };
+      window.addEventListener('nalarplay:wallet-updated', onWalletUpdated);
+      return () => {
+        active = false;
+        window.removeEventListener('nalarplay:wallet-updated', onWalletUpdated);
+      };
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+
   const [coinsOverride, setCoinsOverride] = useState<number | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [unreadDmCount, setUnreadDmCount] = useState<number>(0);
@@ -554,7 +592,7 @@ return (
           onConvertDiamonds={handleConvertDiamonds}
           busy={busy}
           onCheckin={handleCheckin}
-          packages={TOPUP_PACKAGES}
+          packages={topupPackages}
           showToast={showToast}
         />
       )}

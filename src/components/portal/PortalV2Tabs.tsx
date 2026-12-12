@@ -1375,8 +1375,94 @@ export function DompetTabView({
   const isVipMember = useAccountVipStatus();
   const [sectionOpen, setSectionOpen] = useState<'none' | 'convert' | 'topup' | 'history' | 'pass'>('topup');
   const [convertAmount, setConvertAmount] = useState(5);
-  const [qrisModal, setQrisModal] = useState<{ title: string; amount: string; qrUrl: string; payUrl?: string } | null>(null);
+  const [qrisModal, setQrisModal] = useState<{ title: string; amount: string; qrUrl: string; payUrl?: string; orderId?: string } | null>(null);
+  const [syncingOrder, setSyncingOrder] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
+
+  const syncTopupStatus = async (explicitOrderId?: string, silent = false) => {
+    if (syncingOrder) return;
+    const savedOrder =
+      explicitOrderId ||
+      qrisModal?.orderId ||
+      (typeof window !== 'undefined' ? window.localStorage.getItem('nalarplay_pending_topup_order') || '' : '');
+    setSyncingOrder(true);
+    try {
+      const sb = getSupabaseBrowser();
+      const { data: { user } } = await sb.auth.getUser();
+      if (!savedOrder && !user?.id) return;
+
+      const res = await fetch('/api/topup/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: savedOrder || undefined,
+          userId: user?.id || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (json?.ok && json?.credited) {
+        if (typeof window !== 'undefined') {
+          window.localStorage.removeItem('nalarplay_pending_topup_order');
+          if (typeof json.diamonds === 'number') {
+            window.localStorage.setItem('nalarplay_diamonds', String(json.diamonds));
+          }
+          window.dispatchEvent(
+            new CustomEvent('nalarplay:wallet-updated', {
+              detail: {
+                diamonds: typeof json.diamonds === 'number' ? json.diamonds : undefined,
+                coins: typeof json.coins === 'number' ? json.coins : undefined,
+              },
+            })
+          );
+        }
+        setQrisModal(null);
+        setNoticeModal({
+          title: 'Top-Up Berhasil!',
+          message: typeof json.diamonds === 'number'
+            ? `Pembayaran terkonfirmasi! Saldo kamu sekarang ${json.diamonds} Berlian.`
+            : 'Pembayaran terkonfirmasi dan saldo berhasil ditambahkan ke akunmu!',
+          variant: 'success',
+        });
+      } else if (!silent) {
+        showToast(json?.error || `Status transaksi: ${json?.status || 'menunggu pembayaran'}`);
+      }
+    } catch (err) {
+      if (!silent) {
+        showToast(err instanceof Error ? err.message : 'Gagal memeriksa status pembayaran.');
+      }
+    } finally {
+      setSyncingOrder(false);
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const isFinish = params.get('topup') === 'finish';
+    const urlOrderId = params.get('order_id') || '';
+    const pendingOrder = window.localStorage.getItem('nalarplay_pending_topup_order') || '';
+
+    if (isFinish || urlOrderId) {
+      void syncTopupStatus(urlOrderId || pendingOrder, false);
+      params.delete('topup');
+      params.delete('order_id');
+      const cleanQuery = params.toString();
+      const nextUrl = window.location.pathname + (cleanQuery ? `?${cleanQuery}` : '');
+      window.history.replaceState({}, '', nextUrl);
+    } else if (pendingOrder) {
+      void syncTopupStatus(pendingOrder, true);
+    }
+
+    const onReturnFocus = () => {
+      const activeOrder = window.localStorage.getItem('nalarplay_pending_topup_order') || '';
+      if (activeOrder) {
+        void syncTopupStatus(activeOrder, true);
+      }
+    };
+    window.addEventListener('focus', onReturnFocus);
+    return () => window.removeEventListener('focus', onReturnFocus);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const startQrisCheckout = async (
     pkgId: string,
@@ -1425,11 +1511,16 @@ export function DompetTabView({
           ? String(qrRaw)
           : `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(String(qrRaw || payLink || 'NALARPLAY-QRIS'))}`;
 
+      const createdOrderId = String(payload.orderId || json.orderId || '');
+      if (createdOrderId && typeof window !== 'undefined') {
+        window.localStorage.setItem('nalarplay_pending_topup_order', createdOrderId);
+      }
       setQrisModal({
         title: label,
         amount: priceLabel,
         qrUrl: qrImg,
         payUrl: payLink,
+        orderId: createdOrderId,
       });
     } catch (e) {
       console.error(e);
@@ -1606,64 +1697,50 @@ export function DompetTabView({
 
         {sectionOpen === 'topup' && (
           <div className="mt-3 grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => void startQrisCheckout('berlian-140', '140 Berlian (+15 Bonus)', 'Rp25.000', 140, 15)}
-                className="flex flex-col items-center justify-between rounded-2xl border border-[#174A52] bg-[#06181B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
-              >
-                <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
-                  50 Berlian
-                </span>
-                <div className="my-2 flex flex-col items-center">
-                  <div className="flex items-center gap-1 text-base font-black text-white">
-                    <Diamond className="h-3.5 w-3.5 text-cyan-300" />
-                    <span>50</span>
+            {(packages && packages.length > 0
+              ? packages
+              : [
+                  { id: 'pkg-50', coins: 50, bonus: 0, price: 'Rp10.000', tag: '50 Berlian' },
+                  { id: 'pkg-150', coins: 140, bonus: 15, price: 'Rp25.000', tag: '140 Berlian' },
+                  { id: 'pkg-400', coins: 300, bonus: 60, price: 'Rp50.000', tag: '300 Berlian' },
+                ]
+            ).map((pkg, idx) => {
+              const fullLabel =
+                pkg.bonus > 0
+                  ? `${pkg.coins} Berlian (+${pkg.bonus} Bonus)`
+                  : `${pkg.coins} Berlian`;
+              return (
+                <button
+                  key={pkg.id || idx}
+                  type="button"
+                  onClick={() => void startQrisCheckout(pkg.id, fullLabel, pkg.price, pkg.coins, pkg.bonus)}
+                  className={`flex flex-col items-center justify-between rounded-2xl border p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer ${
+                    idx === 1
+                      ? 'border-[#64F7B8]/40 bg-[#0A262B]'
+                      : 'border-[#174A52] bg-[#06181B]'
+                  }`}
+                >
+                  <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
+                    {pkg.tag || `${pkg.coins} Berlian`}
+                  </span>
+                  <div className="my-2 flex flex-col items-center">
+                    <div className="flex items-center gap-1 text-base font-black text-white">
+                      <Diamond className="h-3.5 w-3.5 text-cyan-300" />
+                      <span>{pkg.coins}</span>
+                    </div>
+                    {pkg.bonus > 0 ? (
+                      <span className="mt-0.5 text-[9px] font-bold text-cyan-300">+{pkg.bonus} Bonus</span>
+                    ) : (
+                      <span className="mt-0.5 text-[9px] text-transparent select-none">-</span>
+                    )}
                   </div>
-                  <span className="mt-0.5 text-[9px] text-transparent select-none">-</span>
-                </div>
-                <span className="w-full rounded-xl bg-[#64F7B8] py-1 text-[10px] font-black text-[#041417]">
-                  Rp10.000
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void startQrisCheckout('berlian-50', '50 Berlian', 'Rp10.000', 50, 0)}
-                className="flex flex-col items-center justify-between rounded-2xl border border-[#64F7B8]/40 bg-[#0A262B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
-              >
-                <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
-                  140 Berlian
-                </span>
-                <div className="my-2 flex flex-col items-center">
-                  <div className="flex items-center gap-1 text-base font-black text-white">
-                    <Diamond className="h-3.5 w-3.5 text-cyan-300" />
-                    <span>140</span>
-                  </div>
-                  <span className="mt-0.5 text-[9px] font-bold text-cyan-300">+15 Bonus</span>
-                </div>
-                <span className="w-full rounded-xl bg-[#64F7B8] py-1 text-[10px] font-black text-[#041417]">
-                  Rp25.000
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void startQrisCheckout('berlian-140', '140 Berlian (+15 Bonus)', 'Rp25.000', 140, 15)}
-                className="flex flex-col items-center justify-between rounded-2xl border border-[#174A52] bg-[#06181B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
-              >
-                <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
-                  300 Berlian
-                </span>
-                <div className="my-2 flex flex-col items-center">
-                  <div className="flex items-center gap-1 text-base font-black text-white">
-                    <Diamond className="h-3.5 w-3.5 text-cyan-300" />
-                    <span>300</span>
-                  </div>
-                  <span className="mt-0.5 text-[9px] font-bold text-cyan-300">+60 Bonus</span>
-                </div>
-                <span className="w-full rounded-xl bg-[#64F7B8] py-1 text-[10px] font-black text-[#041417]">
-                  Rp50.000
-                </span>
-              </button>
-            </div>
+                  <span className="w-full rounded-xl bg-[#64F7B8] py-1 text-[10px] font-black text-[#041417]">
+                    {pkg.price}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         )}
 
         <button
@@ -1722,6 +1799,14 @@ export function DompetTabView({
                 Buka Halaman Pembayaran
               </a>
             )}
+            <button
+              type="button"
+              disabled={syncingOrder}
+              onClick={() => void syncTopupStatus(qrisModal.orderId, false)}
+              className="mt-2 w-full rounded-xl border border-[#64F7B8]/40 bg-[#0D2E34] py-2.5 text-xs font-extrabold text-[#64F7B8] transition hover:bg-[#13424B] disabled:opacity-50"
+            >
+              {syncingOrder ? 'Memeriksa Pembayaran...' : 'Cek Status & Klaim Berlian'}
+            </button>
           </div>
         </div>
       )}

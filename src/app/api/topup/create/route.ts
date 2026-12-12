@@ -39,6 +39,8 @@ export async function POST(req: NextRequest) {
     const supabase = getSupabaseAdmin();
     const prefix = provider === 'xendit' ? 'NP-XND' : 'NP-MID';
     const orderId = `${prefix}-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
+    const appOrigin = (req.headers.get('origin') || process.env.NEXT_PUBLIC_SITE_URL || 'https://nalarplay.vercel.app').replace(/\/$/, '');
+    const finishReturnUrl = `${appOrigin}/?tab=dompet&topup=finish&order_id=${encodeURIComponent(orderId)}`;
     const resolvedMidtransServerKey = (process.env.MIDTRANS_SERVER_KEY || '').replace(/\s+/g, '');
     const isSandboxByKey = resolvedMidtransServerKey.startsWith('SB-Mid-');
 
@@ -88,6 +90,9 @@ export async function POST(req: NextRequest) {
           customer_details: {
             email: userEmail || undefined,
           },
+          callbacks: {
+            finish: finishReturnUrl,
+          },
         }),
       });
 
@@ -131,8 +136,8 @@ export async function POST(req: NextRequest) {
           payer_email: userEmail || undefined,
           description: `${packageName} - ${coinsAmount + bonusCoins} Koin NalarPlay`,
           currency: 'IDR',
-          success_redirect_url: 'https://nalarplay.vercel.app/?topup=success',
-          failure_redirect_url: 'https://nalarplay.vercel.app/?topup=failed',
+          success_redirect_url: finishReturnUrl,
+          failure_redirect_url: `${appOrigin}/?tab=dompet&topup=failed`,
         }),
       });
 
