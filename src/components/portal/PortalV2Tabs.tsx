@@ -24,9 +24,14 @@ import ReferralMissionsCard from './ReferralMissionsCard';
 import CommunityPostOwnerActions from './CommunityPostOwnerActions';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Diamond, Award, Bell, Bookmark, CalendarCheck, Check, CheckCircle2, ChevronRight, Coins, Copy, Crown, Film, Flame, Gem, Gift, Heart, History, LogIn, LogOut, MessageCircle, MessageSquare, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trophy, UserPlus, Video, X } from 'lucide-react';
+import { Diamond, Award, Bell, Bookmark, CalendarCheck, Check, CheckCircle2, ChevronRight, Coins, Copy, Crown,
+  Camera,
+  ImagePlus,
+  ShieldCheck,
+  Trash2, Film, Flame, Gem, Gift, Heart, History, LogIn, LogOut, MessageCircle, MessageSquare, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trophy, UserPlus, Video, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
+import { getCachedProfileMedia, saveProfileDisplayName, setCachedProfileMedia, uploadProfileImage } from '@/lib/profileMediaUpload';
 import type { PortalGameMeta } from './GameDetailModal';
 
 export interface TopupPkg {
@@ -1698,13 +1703,125 @@ export function ProfilTabView({
   showToast: (msg: string) => void;
 }) {
   const isVipMember = useAccountVipStatus();
-  const [customName, setCustomName] = useState(playerName);
+  const [customName, setCustomName] = useState(() => getCachedProfileMedia().displayName || playerName);
+  const [avatarUrl, setAvatarUrl] = useState(() => getCachedProfileMedia().avatarUrl || '');
+  const [bannerUrl, setBannerUrl] = useState(() => getCachedProfileMedia().bannerUrl || '');
   const [avatarIdx, setAvatarIdx] = useState(0);
   const [coverIdx, setCoverIdx] = useState(0);
   const [editIdentityOpen, setEditIdentityOpen] = useState(false);
+  const [uploadingKind, setUploadingKind] = useState<null | 'avatar' | 'banner' | 'name'>(null);
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const [activeSubModal, setActiveSubModal] = useState<
     null | 'akun' | 'koleksi' | 'prestasi' | 'misi' | 'klip'
   >(null);
+
+  useEffect(() => {
+    let active = true;
+    const loadProfileMedia = async () => {
+      try {
+        const sb = getSupabaseBrowser();
+        const {
+          data: { user },
+        } = await sb.auth.getUser();
+        if (!user?.id || !active) return;
+
+        const { data: prof } = await sb
+          .from('profiles')
+          .select('display_name, avatar_url, banner_url')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        if (!active || !prof) return;
+        const dbName = String(prof.display_name || '');
+        const dbAvatar = String(prof.avatar_url || '');
+        const dbBanner = String(prof.banner_url || '');
+
+        if (dbName) setCustomName(dbName);
+        if (dbAvatar) setAvatarUrl(dbAvatar);
+        if (dbBanner) setBannerUrl(dbBanner);
+
+        setCachedProfileMedia({
+          displayName: dbName || playerName,
+          avatarUrl: dbAvatar,
+          bannerUrl: dbBanner,
+        });
+      } catch {
+        // Abaikan jika offline
+      }
+    };
+
+    void loadProfileMedia();
+    return () => {
+      active = false;
+    };
+  }, [playerName]);
+
+  const handleSelectMediaFile = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    kind: 'avatar' | 'banner'
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadingKind(kind);
+    try {
+      const url = await uploadProfileImage(file, kind);
+      if (kind === 'avatar') setAvatarUrl(url);
+      else setBannerUrl(url);
+      showToast(
+        kind === 'avatar'
+          ? 'Foto profil berhasil diperbarui!'
+          : 'Banner profil berhasil diperbarui!'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengupload gambar.');
+    } finally {
+      setUploadingKind(null);
+    }
+  };
+
+  const handleResetCustomMedia = async (kind: 'avatar' | 'banner') => {
+    setUploadingKind(kind);
+    try {
+      const sb = getSupabaseBrowser();
+      const {
+        data: { user },
+      } = await sb.auth.getUser();
+
+      if (kind === 'avatar') {
+        setAvatarUrl('');
+        setCachedProfileMedia({ avatarUrl: '' });
+        if (user?.id) {
+          await sb.from('profiles').update({ avatar_url: null }).eq('id', user.id);
+        }
+        showToast('Foto profil dikembalikan ke avatar bawaan.');
+      } else {
+        setBannerUrl('');
+        setCachedProfileMedia({ bannerUrl: '' });
+        if (user?.id) {
+          await sb.from('profiles').update({ banner_url: null }).eq('id', user.id);
+        }
+        showToast('Banner dikembalikan ke tema warna bawaan.');
+      }
+    } catch {
+      showToast('Gagal mereset tampilan.');
+    } finally {
+      setUploadingKind(null);
+    }
+  };
+
+  const handleSaveName = async () => {
+    setUploadingKind('name');
+    try {
+      await saveProfileDisplayName(customName || playerName);
+      showToast('Nama tampilan berhasil disimpan!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan nama.');
+    } finally {
+      setUploadingKind(null);
+    }
+  };
 
   const referralCode = `NALAR-${(customName || playerName || 'PLAY').replace(/[^a-zA-Z0-9]/g, '').slice(0, 5).toUpperCase()}88`;
   const favoriteGames = allGames.filter((g) => favorites.includes(g.slug));
@@ -1714,28 +1831,72 @@ export function ProfilTabView({
   return (
     <main className="space-y-4 px-4 pb-28 pt-4">
       <div className="overflow-hidden rounded-3xl border border-[#1E5964] bg-[#081E22] shadow-xl">
-        <div className={`relative h-28 bg-gradient-to-r ${activeCover.cls} p-3`}>
-          <button
-            type="button"
-            onClick={() => setEditIdentityOpen(!editIdentityOpen)}
-            className="ml-auto flex items-center gap-1 rounded-xl bg-black/50 px-2.5 py-1.5 text-[11px] font-bold text-white backdrop-blur"
-          >
-            <Sparkles className="h-3 w-3 text-[#64F7B8]" />
-            <span>Edit Tampilan</span>
-          </button>
+        <div
+          className={`relative h-32 bg-gradient-to-r ${activeCover.cls} bg-cover bg-center p-3`}
+          style={bannerUrl ? { backgroundImage: `url(${bannerUrl})` } : undefined}
+        >
+          {bannerUrl && <div className="absolute inset-0 bg-gradient-to-t from-[#081E22] via-black/25 to-black/30" />}
+
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-black/55 px-2.5 py-1.5 text-[11px] font-bold text-white backdrop-blur transition hover:bg-black/75">
+              <ImagePlus className="h-3.5 w-3.5 text-cyan-300" />
+              <span>{uploadingKind === 'banner' ? 'Mengupload...' : 'Upload Banner'}</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={uploadingKind !== null}
+                onChange={(e) => void handleSelectMediaFile(e, 'banner')}
+                className="hidden"
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={() => setEditIdentityOpen(!editIdentityOpen)}
+              className="flex items-center gap-1 rounded-xl bg-black/55 px-2.5 py-1.5 text-[11px] font-bold text-white backdrop-blur transition hover:bg-black/75"
+            >
+              <Sparkles className="h-3 w-3 text-[#64F7B8]" />
+              <span>{editIdentityOpen ? 'Tutup Edit' : 'Edit Tampilan'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="relative px-4 pb-4">
           <div className="-mt-9 flex items-end justify-between">
-            <div
-              className={`flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br ${activeAvatar.bg} text-2xl shadow-lg ring-4 ring-[#081E22]`}
-            >
-              <span>{activeAvatar.icon}</span>
+            <div className="relative">
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={customName || playerName}
+                  className="h-16 w-16 rounded-2xl object-cover shadow-lg ring-4 ring-[#081E22]"
+                />
+              ) : (
+                <div
+                  className={`flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br ${activeAvatar.bg} text-2xl shadow-lg ring-4 ring-[#081E22]`}
+                >
+                  <span>{activeAvatar.icon}</span>
+                </div>
+              )}
+
+              <label
+                title="Ganti Foto Profil"
+                className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-xl border border-[#1E5964] bg-[#0B2B31] text-[#64F7B8] shadow-md transition hover:scale-105"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={uploadingKind !== null}
+                  onChange={(e) => void handleSelectMediaFile(e, 'avatar')}
+                  className="hidden"
+                />
+              </label>
             </div>
+
             <div data-vip-badge-group="true" className="flex flex-wrap items-center justify-end gap-1.5">
               <span className="rounded-full bg-[#64F7B8]/15 px-3 py-1 text-[10px] font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30">
-              {isGoogleLinked ? 'Akun Google Terhubung' : 'Mode Tamu'}
-            </span>
+                {isGoogleLinked ? 'Akun Google Terhubung' : 'Mode Tamu'}
+              </span>
               {isVipMember && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-black text-amber-300">
                   <Crown className="h-3 w-3" /> MEMBER VIP
@@ -1744,30 +1905,105 @@ export function ProfilTabView({
             </div>
           </div>
 
-          <h1 className="mt-2.5 text-lg font-black text-white">{customName || playerName}</h1>
-          <p className="text-xs text-zinc-400">{playerEmail || 'Progres tersimpan di perangkat & cloud'}</p>
+          <div className="mt-2.5 flex items-start justify-between gap-2">
+            <div>
+              <h1 className="text-lg font-black text-white">{customName || playerName}</h1>
+              <p className="text-xs text-zinc-400">{playerEmail || 'Progres tersimpan di perangkat & cloud'}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveSubModal('akun')}
+              className="rounded-xl border border-[#1B525C] bg-[#0B262B] px-3 py-1.5 text-[11px] font-extrabold text-zinc-200 transition hover:border-[#64F7B8]/50 hover:text-white"
+            >
+              Pengaturan
+            </button>
+          </div>
 
           {editIdentityOpen && (
-            <div className="mt-3 space-y-2.5 rounded-2xl border border-[#1B525C] bg-[#061619] p-3 text-xs">
+            <div className="mt-3 space-y-3 rounded-2xl border border-[#1B525C] bg-[#061619] p-3 text-xs">
               <div>
                 <label className="font-bold text-zinc-300">Nama Tampilan</label>
-                <input
-                  type="text"
-                  value={customName}
-                  onChange={(e) => setCustomName(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#1B525C] bg-[#092227] px-3 py-1.5 text-white"
-                />
+                <div className="mt-1 flex gap-2">
+                  <input
+                    type="text"
+                    value={customName}
+                    onChange={(e) => setCustomName(e.target.value)}
+                    placeholder="Nama tampilanmu"
+                    className="flex-1 rounded-xl border border-[#1B525C] bg-[#092227] px-3 py-1.5 text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingKind !== null}
+                    onClick={() => void handleSaveName()}
+                    className="rounded-xl bg-[#64F7B8] px-3 py-1.5 font-extrabold text-[#05181B] disabled:opacity-60"
+                  >
+                    {uploadingKind === 'name' ? '...' : 'Simpan'}
+                  </button>
+                </div>
               </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-950/50 px-3 py-2 font-bold text-cyan-200 transition hover:bg-cyan-900/50">
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>{uploadingKind === 'avatar' ? 'Upload...' : 'Foto Profil'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploadingKind !== null}
+                    onChange={(e) => void handleSelectMediaFile(e, 'avatar')}
+                    className="hidden"
+                  />
+                </label>
+
+                <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#64F7B8]/35 bg-[#0D3037] px-3 py-2 font-bold text-[#64F7B8] transition hover:bg-[#12414A]">
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  <span>{uploadingKind === 'banner' ? 'Upload...' : 'Banner Sampul'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploadingKind !== null}
+                    onChange={(e) => void handleSelectMediaFile(e, 'banner')}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {(avatarUrl || bannerUrl) && (
+                <div className="flex flex-wrap gap-2">
+                  {avatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void handleResetCustomMedia('avatar')}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-300"
+                    >
+                      <Trash2 className="h-3 w-3" /> Hapus Foto Profil
+                    </button>
+                  )}
+                  {bannerUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void handleResetCustomMedia('banner')}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-300"
+                    >
+                      <Trash2 className="h-3 w-3" /> Hapus Banner
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div>
-                <label className="font-bold text-zinc-300">Pilih Avatar & Sampul</label>
-                <div className="mt-1.5 flex gap-2">
+                <label className="font-bold text-zinc-300">Atau Pilih Avatar & Tema Bawaan</label>
+                <div className="mt-1.5 flex items-center gap-2">
                   {AVATAR_PRESETS.map((av, idx) => (
                     <button
                       key={av.id}
                       type="button"
-                      onClick={() => setAvatarIdx(idx)}
+                      onClick={() => {
+                        setAvatarUrl('');
+                        setAvatarIdx(idx);
+                      }}
                       className={`flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br ${av.bg} text-base ${
-                        avatarIdx === idx ? 'ring-2 ring-white' : 'opacity-70'
+                        !avatarUrl && avatarIdx === idx ? 'ring-2 ring-white' : 'opacity-70'
                       }`}
                     >
                       {av.icon}
@@ -1775,10 +2011,13 @@ export function ProfilTabView({
                   ))}
                   <button
                     type="button"
-                    onClick={() => setCoverIdx((prev) => (prev + 1) % COVER_PRESETS.length)}
-                    className="ml-auto rounded-xl bg-[#10343B] px-2.5 py-1 text-[11px] font-bold text-[#64F7B8]"
+                    onClick={() => {
+                      setBannerUrl('');
+                      setCoverIdx((prev) => (prev + 1) % COVER_PRESETS.length);
+                    }}
+                    className="ml-auto rounded-xl border border-[#1E5964] bg-[#0B292E] px-3 py-1.5 font-bold text-[#64F7B8]"
                   >
-                    Ganti Sampul
+                    Ganti Warna Sampul
                   </button>
                 </div>
               </div>
@@ -1787,69 +2026,68 @@ export function ProfilTabView({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 divide-x divide-[#17464F] rounded-2xl border border-[#184B54] bg-[#081E22] py-3.5 text-center">
+      {/* Ringkasan Statistik */}
+      <div className="grid grid-cols-3 rounded-3xl border border-[#184B54] bg-[#081E22] p-3 text-center">
         <div>
-          <p className="text-base font-black text-white">{Math.max(1, gamesCount)}</p>
-          <p className="mt-0.5 text-[11px] text-zinc-400">Permainan</p>
+          <p className="text-base font-black text-white">{gamesCount}</p>
+          <p className="text-[11px] text-zinc-400">Permainan</p>
+        </div>
+        <div className="border-x border-[#16454E]">
+          <p className="text-base font-black text-cyan-300">{isGoogleLinked ? 'Aktif' : 'Lokal'}</p>
+          <p className="text-[11px] text-zinc-400">Cloud Save</p>
         </div>
         <div>
-          <p className="text-base font-black text-sky-300">Aktif</p>
-          <p className="mt-0.5 text-[11px] text-zinc-400">Cloud Save</p>
-        </div>
-        <div>
-          <p className="text-base font-black text-[#64F7B8]">{coins}</p>
-          <p className="mt-0.5 text-[11px] text-zinc-400">Koin</p>
+          <p className="text-base font-black text-amber-300">{coins}</p>
+          <p className="text-[11px] text-zinc-400">Koin</p>
         </div>
       </div>
 
-      <ReferralMissionsCard userId={""} isGoogleLinked={isGoogleLinked} showToast={showToast} />
+      {/* Menu Cepat Profil */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={() => setActiveSubModal('akun')}
+          className="flex items-center justify-between rounded-2xl border border-[#184B54] bg-[#081E22] p-3.5 text-left transition hover:border-[#64F7B8]/40"
+        >
+          <div>
+            <p className="text-xs font-black text-white">Pengaturan Akun</p>
+            <p className="mt-0.5 text-[11px] text-zinc-400">Foto, profil & logout</p>
+          </div>
+          <ShieldCheck className="h-4 w-4 text-[#64F7B8]" />
+        </button>
 
-      <div className="divide-y divide-[#143D45] overflow-hidden rounded-3xl border border-[#184B54] bg-[#081E22]">
-        {[
-          { key: 'akun' as const, title: 'Akun', desc: 'Profil, keamanan, dan sinkronisasi Google.', icon: Settings },
-          { key: 'koleksi' as const, title: 'Koleksi', desc: `${favoriteGames.length} game favorit tersimpan.`, icon: Bookmark },
-          { key: 'prestasi' as const, title: 'Prestasi Pemain', desc: 'Peringkat, rekor armada, dan lencana.', icon: Trophy },
-          
-          { key: 'klip' as const, title: 'Klip untuk NalarPlay', desc: 'Unggah klip TikTok/Shorts dan dapat koin.', icon: Video },
-        ].map((item) => {
-          const IconComp = item.icon;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => setActiveSubModal(item.key)}
-              className="flex w-full items-center justify-between p-4 text-left transition hover:bg-[#0B272C]"
-            >
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#64F7B8]/12 text-[#64F7B8]">
-                  <IconComp className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-xs font-extrabold text-white">{item.title}</p>
-                  <p className="mt-0.5 text-[11px] text-zinc-400">{item.desc}</p>
-                </div>
-              </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
-            </button>
-          );
-        })}
+        <button
+          type="button"
+          onClick={() => setActiveSubModal('misi')}
+          className="flex items-center justify-between rounded-2xl border border-[#184B54] bg-[#081E22] p-3.5 text-left transition hover:border-[#64F7B8]/40"
+        >
+          <div>
+            <p className="text-xs font-black text-white">Misi & Referral</p>
+            <p className="mt-0.5 text-[11px] text-zinc-400">Klaim koin harian</p>
+          </div>
+          <Gift className="h-4 w-4 text-amber-300" />
+        </button>
       </div>
 
+      {/* Modal Sub-Menu Profil */}
       {activeSubModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center">
-          <div className="max-h-[82vh] w-full max-w-[450px] overflow-y-auto rounded-3xl border border-[#1E5964] bg-[#081E22] p-4 text-white">
-            <div className="flex items-center justify-between border-b border-[#15424B] pb-3">
-              <h3 className="text-sm font-black capitalize text-[#64F7B8]">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center">
+          <div className="w-full max-w-[440px] rounded-3xl border border-[#1E5964] bg-[#071D21] p-4 text-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#16454E] pb-3">
+              <h3 className="text-sm font-black text-[#64F7B8]">
                 {activeSubModal === 'akun' && 'Pengaturan Akun'}
                 {activeSubModal === 'koleksi' && 'Koleksi Game Favorit'}
-                {activeSubModal === 'prestasi' && 'Prestasi & Lencana'}
-                
+                {activeSubModal === 'prestasi' && 'Lencana & Prestasi'}
+                {activeSubModal === 'misi' && 'Misi Harian & Undangan'}
                 {activeSubModal === 'klip' && 'Program Kreator Klip'}
               </h3>
               <button
                 type="button"
-                onClick={() => setActiveSubModal(null)}
-                className="rounded-lg bg-[#11373F] p-1.5 text-zinc-300"
+                onClick={() => {
+                  setConfirmLogout(false);
+                  setActiveSubModal(null);
+                }}
+                className="rounded-xl bg-[#0D2E34] p-1.5 text-zinc-300"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1857,57 +2095,128 @@ export function ProfilTabView({
 
             {activeSubModal === 'akun' && (
               <div className="mt-3 space-y-3 text-xs">
-                <div className="rounded-2xl bg-[#061619] p-3">
-                  <p className="text-zinc-400">Status Autentikasi</p>
-                  <p className="mt-0.5 font-extrabold text-white">
-                    {isGoogleLinked ? `Google (${playerEmail})` : 'Sesi Tamu Lokal'}
-                  </p>
+                <div className="flex items-center gap-3 rounded-2xl border border-[#184B54] bg-[#061619] p-3">
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={customName || playerName}
+                      className="h-12 w-12 rounded-2xl object-cover ring-2 ring-[#64F7B8]/40"
+                    />
+                  ) : (
+                    <div
+                      className={`flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br ${activeAvatar.bg} text-xl`}
+                    >
+                      {activeAvatar.icon}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-black text-white">{customName || playerName}</p>
+                    <p className="truncate text-[11px] text-zinc-400">
+                      {isGoogleLinked ? `Google (${playerEmail})` : 'Akun Tamu Lokal'}
+                    </p>
+                  </div>
                 </div>
-                {!isGoogleLinked && onSignInGoogle && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSubModal(null);
-                      onSignInGoogle();
-                    }}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#64F7B8] py-3 font-black text-[#05181B]"
-                  >
-                    <LogIn className="h-4 w-4" />
-                    <span>Hubungkan Akun Google</span>
-                  </button>
-                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-[#1E5964] bg-[#0B262B] px-3 py-2.5 font-bold text-cyan-200 transition hover:border-cyan-400/50">
+                    <Camera className="h-3.5 w-3.5 text-cyan-300" />
+                    <span>{uploadingKind === 'avatar' ? 'Upload...' : 'Ganti Foto Profil'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={uploadingKind !== null}
+                      onChange={(e) => void handleSelectMediaFile(e, 'avatar')}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-[#1E5964] bg-[#0B262B] px-3 py-2.5 font-bold text-[#64F7B8] transition hover:border-[#64F7B8]/50">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    <span>{uploadingKind === 'banner' ? 'Upload...' : 'Ganti Banner'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={uploadingKind !== null}
+                      onChange={(e) => void handleSelectMediaFile(e, 'banner')}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div className="rounded-2xl border border-[#184B54] bg-[#061619] p-3">
+                  <p className="text-[11px] text-zinc-400">Status Sinkronisasi Cloud</p>
+                  <p className="mt-0.5 font-extrabold text-white">
+                    {isGoogleLinked
+                      ? 'Terhubung penuh ke Supabase Cloud (Koin, Berlian & Save Game aman)'
+                      : 'Belum terhubung — hubungkan akun Google agar progres tidak hilang'}
+                  </p>
+                  {!isGoogleLinked && onSignInGoogle && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSubModal(null);
+                        onSignInGoogle();
+                      }}
+                      className="mt-2.5 w-full rounded-xl bg-[#64F7B8] py-2 font-black text-[#05181B]"
+                    >
+                      Hubungkan Akun Google
+                    </button>
+                  )}
+                </div>
+
                 {onSignOut && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSubModal(null);
-                      onSignOut();
-                    }}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-500/15 py-2.5 font-extrabold text-rose-300 ring-1 ring-rose-400/30"
-                  >
-                    <LogOut className="h-4 w-4" />
-                    <span>Keluar dari Sesi</span>
-                  </button>
+                  <div className="border-t border-[#16454E] pt-3">
+                    {!confirmLogout ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmLogout(true)}
+                        className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-500/40 bg-rose-950/35 py-2.5 font-extrabold text-rose-300 transition hover:bg-rose-900/45"
+                      >
+                        <LogOut className="h-4 w-4" />
+                        <span>Keluar dari Akun (Logout)</span>
+                      </button>
+                    ) : (
+                      <div className="space-y-2 rounded-2xl border border-rose-500/40 bg-rose-950/30 p-3">
+                        <p className="text-[11px] font-bold text-rose-200">
+                          Yakin ingin keluar dari sesi akun ini?
+                        </p>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmLogout(false)}
+                            className="flex-1 rounded-xl bg-[#0D2E34] py-2 font-bold text-zinc-300"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveSubModal(null);
+                              onSignOut();
+                            }}
+                            className="flex-1 rounded-xl bg-rose-500 py-2 font-black text-white"
+                          >
+                            Ya, Logout
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             )}
 
             {activeSubModal === 'koleksi' && (
-              <div className="mt-3 space-y-2.5 text-xs">
+              <div className="mt-3 space-y-2 text-xs">
                 {favoriteGames.length === 0 ? (
-                  <p className="py-6 text-center text-zinc-400">
-                    Belum ada game favorit. Tekan ikon hati di kartu game pada Beranda untuk menyimpannya.
-                  </p>
+                  <p className="text-zinc-400">Belum ada game favorit yang disimpan.</p>
                 ) : (
                   favoriteGames.map((g) => (
                     <div
                       key={g.slug}
                       className="flex items-center justify-between rounded-2xl border border-[#184B54] bg-[#061619] p-3"
                     >
-                      <div>
-                        <p className="font-extrabold text-white">{g.title}</p>
-                        <p className="text-[11px] text-zinc-400">{g.category || 'Simulasi'}</p>
-                      </div>
+                      <span className="font-bold text-white">{g.title}</span>
                       <button
                         type="button"
                         onClick={() => {

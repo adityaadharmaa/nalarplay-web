@@ -6,6 +6,7 @@ import { usePortalNotifications } from '@/components/portal/usePortalNotificatio
 type TabKey = 'beranda' | 'komunitas' | 'pesan' | 'dompet' | 'profil';
 import { GameDetailModal, PortalCatalogSection, resolveGameAssetUrl, type PortalGameMeta } from '@/components/portal/GameDetailModal';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
+import { getCachedProfileMedia, setCachedProfileMedia } from '@/lib/profileMediaUpload';
 import { useState, useEffect } from "react";
 import {
   CalendarCheck,
@@ -101,6 +102,15 @@ export default function NalarPlayPortal() {
   const [favorites, setFavorites] = useState<string[]>(['juragan-ojol']);
   const [hasResumeSession, setHasResumeSession] = useState<boolean>(false);
   const [notifOpen, setNotifOpen] = useState<boolean>(false);
+  const [headerAvatarUrl, setHeaderAvatarUrl] = useState<string>(() => getCachedProfileMedia().avatarUrl || '');
+  useEffect(() => {
+    const onMediaUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ avatarUrl?: string }>).detail;
+      if (typeof detail?.avatarUrl === 'string') setHeaderAvatarUrl(detail.avatarUrl);
+    };
+    window.addEventListener('nalarplay:profile-media-updated', onMediaUpdated);
+    return () => window.removeEventListener('nalarplay:profile-media-updated', onMediaUpdated);
+  }, []);
   const { notifications, pushNotification, markAllRead } = usePortalNotifications();
 
   useEffect(() => {
@@ -607,7 +617,19 @@ return (
             if (match) handleOpenGame(match);
           }}
           onSignInGoogle={signInWithGoogle}
-          onSignOut={undefined}
+          onSignOut={async () => {
+            try {
+              const sb = getSupabaseBrowser();
+              await sb.auth.signOut();
+              setCachedProfileMedia({ displayName: '', avatarUrl: '', bannerUrl: '' });
+              if (typeof window !== 'undefined') {
+                window.localStorage.removeItem('nalarplay_diamonds');
+                window.location.reload();
+              }
+            } catch {
+              showToast('Gagal keluar akun. Coba muat ulang halaman.');
+            }
+          }}
           onCheckin={handleCheckin}
           busy={busy}
           showToast={showToast}
