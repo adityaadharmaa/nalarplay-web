@@ -32,9 +32,9 @@ import { usePortal } from '@/hooks/usePortal';
 import type { GameItem } from '@/types/portal';
 
 const TOPUP_PACKAGES = [
-  { id: 'pkg-50', coins: 50, bonus: 0, price: 'Rp10.000', tag: 'Paket Rintis' },
-  { id: 'pkg-150', coins: 150, bonus: 15, price: 'Rp25.000', tag: 'Populer' },
-  { id: 'pkg-400', coins: 400, bonus: 60, price: 'Rp50.000', tag: 'Juragan' },
+  { id: 'pkg-50', coins: 50, bonus: 0, price: 'Rp10.000', tag: '50 Berlian' },
+  { id: 'pkg-150', coins: 150, bonus: 15, price: 'Rp25.000', tag: '140 Berlian' },
+  { id: 'pkg-400', coins: 400, bonus: 60, price: 'Rp50.000', tag: '300 Berlian' },
 ];
 
 export default function NalarPlayPortal() {
@@ -265,7 +265,7 @@ export default function NalarPlayPortal() {
   
   const V2_TOPUP_PACKAGES = [
     { id: 'pkg-50', coins: 50, bonus: 0, price: 'Rp10.000', tag: 'Hemat' },
-    { id: 'pkg-150', coins: 150, bonus: 15, price: 'Rp25.000', tag: 'Populer' },
+    { id: 'pkg-150', coins: 150, bonus: 15, price: 'Rp25.000', tag: '140 Berlian' },
     { id: 'pkg-350', coins: 350, bonus: 50, price: 'Rp50.000', tag: 'Sultan' },
   ];
 

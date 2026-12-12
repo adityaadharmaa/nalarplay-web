@@ -15,17 +15,17 @@ const DAILY_MISSIONS = [
   {
     key: 'daily_login',
     title: 'Login & Cek Portal Harian',
-    rewardLabel: '+15 Koin',
+    rewardLabel: '+5 Koin',
   },
   {
     key: 'community_post',
     title: 'Posting 1 Diskusi di Komunitas',
-    rewardLabel: '+25 Koin • +1 Berlian',
+    rewardLabel: '+10 Koin',
   },
   {
     key: 'play_game',
     title: 'Mainkan Game Simulasi Hari Ini',
-    rewardLabel: '+30 Koin • +1 Berlian',
+    rewardLabel: '+10 Koin',
   },
 ];
 
@@ -160,7 +160,7 @@ export default function ReferralMissionsCard({
 
       const res = data as { referrer_name?: string } | null;
       notify(
-        `Berhasil klaim kode dari ${res?.referrer_name || 'teman'}! +50 Koin & +1 Berlian masuk.`
+        `Berhasil klaim kode dari ${res?.referrer_name || 'teman'}! +25 Koin masuk.`
       );
       setInputCode('');
       await loadReferralAndMissions();
@@ -248,8 +248,8 @@ export default function ReferralMissionsCard({
         </div>
 
         <p className="mb-3 text-[11px] text-zinc-400">
-          Bagikan kodemu: teman dapat <strong className="text-white">+50 Koin & +1 Berlian</strong>,
-          kamu dapat <strong className="text-[#64F7B8]">+100 Koin & +2 Berlian</strong>.
+          Bagikan kodemu: teman dapat <strong className="text-white">+25 Koin</strong>,
+          kamu dapat <strong className="text-[#64F7B8]">+50 Koin</strong>. <span className="text-cyan-300">Berlian eksklusif didapat dari Top-Up.</span>
         </p>
 
         <div className="flex items-center justify-between rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2">

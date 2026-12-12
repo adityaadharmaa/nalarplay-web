@@ -1508,7 +1508,7 @@ export function DompetTabView({
             <div>
               <p className="text-xs font-black text-white">NalarPass VIP · Rp59.000</p>
               <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-300">
-                Diskon Rp40.000 member baru, +3.000 Koin bulanan, & diskon top-up 15%.
+                Lencana VIP di Leaderboard, bonus langsung +500 Koin, & akses fitur eksklusif.
               </p>
             </div>
           </div>
@@ -1549,8 +1549,8 @@ export function DompetTabView({
               <Coins className="h-5 w-5" />
             </div>
             <div>
-              <p className="text-xs font-extrabold text-white">Beli Koin</p>
-              <p className="text-[11px] text-zinc-400">Pilih paket koin dan bayar instan melalui QRIS.</p>
+              <p className="text-xs font-extrabold text-white">Top-Up Berlian (Diamond)</p>
+              <p className="text-[11px] text-zinc-400">Berlian eksklusif untuk aktivasi VIP, tukar Koin, & fitur premium.</p>
             </div>
           </div>
           <ChevronRight className="h-4 w-4 text-zinc-400" />
