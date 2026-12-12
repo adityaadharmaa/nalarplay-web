@@ -6,13 +6,12 @@ import { supabase } from '@/lib/supabase';
 
 interface LeaderboardPlayer {
   id: string;
-  username: string | null;
-  email: string | null;
-  coins: number;
-  diamonds: number;
-  avatar_url?: string | null;
-  is_vip?: boolean;
-  is_banned?: boolean;
+  username?: string | null;
+  email?: string | null;
+  coins?: number | null;
+  diamonds?: number | null;
+  is_vip?: boolean | null;
+  is_banned?: boolean | null;
 }
 
 interface LeaderboardPanelProps {
@@ -24,6 +23,7 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
   const [players, setPlayers] = useState<LeaderboardPlayer[]>([]);
   const [metric, setMetric] = useState<'coins' | 'diamonds'>('coins');
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedPlayer, setSelectedPlayer] = useState<{
     player: LeaderboardPlayer;
     rank: number;
@@ -34,25 +34,33 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
 
   const loadLeaderboard = useCallback(async () => {
     setLoading(true);
-    let meId = currentUserId || '';
-    if (!meId) {
-      const { data: authData } = await supabase.auth.getUser();
-      meId = authData.user?.id || '';
-    }
-    if (meId) setResolvedMeId(meId);
+    setFetchError(null);
+    try {
+      let meId = currentUserId || '';
+      if (!meId) {
+        const { data: authData } = await supabase.auth.getUser();
+        meId = authData.user?.id || '';
+      }
+      if (meId) setResolvedMeId(meId);
 
-    const { data } = await supabase
-      .from('profiles')
-      .select('id, username, email, coins, diamonds, avatar_url, is_vip, is_banned')
-      .not('email', 'is', null)
-      .order(metric, { ascending: false })
-      .limit(15);
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .not('email', 'is', null)
+        .order(metric, { ascending: false })
+        .limit(20);
 
-    if (Array.isArray(data)) {
-      const clean = (data as LeaderboardPlayer[]).filter((p) => Boolean(p.email) && !p.is_banned);
+      if (error) throw new Error(error.message);
+
+      const clean = ((data || []) as LeaderboardPlayer[]).filter(
+        (p) => Boolean(p.email) && !p.is_banned
+      );
       setPlayers(clean);
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : 'Gagal memuat papan peringkat.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [currentUserId, metric]);
 
   useEffect(() => {
@@ -130,9 +138,17 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
         </div>
       </div>
 
-      {players.length === 0 ? (
+      {loading ? (
         <p className="rounded-xl border border-[#133A40] bg-[#051417] p-3 text-center text-xs text-zinc-400">
           Memuat peringkat pemain...
+        </p>
+      ) : fetchError ? (
+        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-center text-xs text-rose-300">
+          {fetchError}
+        </p>
+      ) : players.length === 0 ? (
+        <p className="rounded-xl border border-[#133A40] bg-[#051417] p-3 text-center text-xs text-zinc-400">
+          Belum ada pemain terdaftar di papan peringkat.
         </p>
       ) : (
         <div className="space-y-1.5">
