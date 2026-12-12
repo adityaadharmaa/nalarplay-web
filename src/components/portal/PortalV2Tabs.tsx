@@ -1348,6 +1348,7 @@ export function PesanTabView({
 
 
 export function DompetTabView({
+  onOpenTopup,
   coins,
   diamonds,
   onConvertDiamonds,
@@ -1362,6 +1363,7 @@ export function DompetTabView({
   busy: boolean;
   onCheckin: () => void;
   packages: TopupPkg[];
+  onOpenTopup?: () => void;
   showToast: (msg: string) => void;
 }) {
   const [sectionOpen, setSectionOpen] = useState<'none' | 'convert' | 'topup' | 'history' | 'pass'>('topup');
@@ -1521,7 +1523,7 @@ export function DompetTabView({
             </ul>
             <button
               type="button"
-              onClick={() => void startQrisCheckout('nalarpass-vip', 'NalarPass VIP (Promo)', 'Rp19.000', 3000)}
+              onClick={() => onOpenTopup ? onOpenTopup() : void startQrisCheckout('nalarpass-vip', 'NalarPass VIP (Promo)', 'Rp19.000', 3000)}
               className="mt-3 w-full rounded-xl bg-amber-300 py-2.5 font-black text-[#05181B]"
             >
               Aktifkan NalarPass (Rp19.000 Promo Pertama)
@@ -1554,7 +1556,7 @@ export function DompetTabView({
               <button
                 key={pkg.id}
                 type="button"
-                onClick={() => void startQrisCheckout(pkg.id, `Top-Up ${pkg.coins} Koin`, pkg.price, pkg.coins + pkg.bonus)}
+                onClick={() => onOpenTopup ? onOpenTopup() : void startQrisCheckout(pkg.id, `Top-Up ${pkg.coins} Koin`, pkg.price, pkg.coins + pkg.bonus)}
                 className="flex flex-col items-center rounded-2xl border border-[#1B525C] bg-[#092227] p-2.5 text-center transition hover:border-[#64F7B8]"
               >
                 <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-extrabold text-[#64F7B8]">

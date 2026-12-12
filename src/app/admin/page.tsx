@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { resolveGameAssetUrl } from '@/components/portal/GameDetailModal';
+import AdminModerationPanel from '@/components/admin/AdminModerationPanel';
 
 type AdminTab = 'gateway' | 'games' | 'users' | 'topup';
 
@@ -1309,6 +1310,7 @@ export default function NalarPlayAdminPage() {
           </div>
         </div>
       )}
+          <AdminModerationPanel />
     </div>
   );
 }
