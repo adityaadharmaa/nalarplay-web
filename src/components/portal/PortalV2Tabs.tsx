@@ -1,4 +1,5 @@
 'use client';
+import NalarPlayNoticeModal, { type NalarPlayNoticeState } from '@/components/portal/NalarPlayNoticeModal';
 import LeaderboardPanel from './LeaderboardPanel';
 import ReferralMissionsCard from './ReferralMissionsCard';
 
@@ -1369,6 +1370,7 @@ export function DompetTabView({
   onOpenTopup?: () => void;
   showToast: (msg: string) => void;
 }) {
+  const [noticeModal, setNoticeModal] = useState<NalarPlayNoticeState | null>(null);
   const [vipModal, setVipModal] = useState<{ title: string; message: string; reload?: boolean } | null>(null);
   const isVipMember = useAccountVipStatus();
   const [sectionOpen, setSectionOpen] = useState<'none' | 'convert' | 'topup' | 'history' | 'pass'>('topup');
@@ -1377,6 +1379,7 @@ export function DompetTabView({
   const [creatingOrder, setCreatingOrder] = useState(false);
 
   const startQrisCheckout = async (pkgId: string, label: string, priceLabel: string, coinsAmt: number) => {
+    const numericPrice = Number(String(priceLabel || '').replace(/[^0-9]/g, '')) || 10000;
     if (creatingOrder) return;
     setCreatingOrder(true);
     try {
@@ -1389,6 +1392,10 @@ export function DompetTabView({
           userId: user?.id,
           packageId: pkgId,
           coins: coinsAmt,
+          price: numericPrice,
+          amount: numericPrice,
+          diamonds: coinsAmt,
+          currency: 'diamonds'
         }),
       });
       const json = await res.json();
@@ -1403,7 +1410,16 @@ export function DompetTabView({
         qrUrl: qrImg,
         payUrl: json.redirect_url || json.payment_url,
       });
-    } catch (e) { alert(e instanceof Error ? e.message : "Gagal memuat pembayaran. Cek koneksi atau konfigurasi Midtrans."); console.error(e);
+    } catch (e) { {
+      const _msg = String(e instanceof Error ? e.message : "Gagal memuat pembayaran. Cek koneksi atau konfigurasi Midtrans.");
+      const _isErr = /gagal|error|tidak|belum|habis|kurang|invalid|salah/i.test(_msg);
+      const _isOk = /berhasil|aktif|sukses|masuk|tersimpan|diklaim/i.test(_msg);
+      setNoticeModal({
+        title: _isErr ? 'Terjadi Kendala' : _isOk ? 'Berhasil' : 'Info NalarPlay',
+        message: _msg,
+        variant: _isErr ? 'error' : _isOk ? 'success' : 'info',
+      });
+    } console.error(e);
       showToast(e instanceof Error ? e.message : 'Gagal membuat kode QRIS');
     } finally {
       setCreatingOrder(false);
@@ -1721,6 +1737,8 @@ export function DompetTabView({
           </div>
         </div>
       )}
+
+      <NalarPlayNoticeModal notice={noticeModal} onClose={() => setNoticeModal(null)} />
 </main>
   );
 }
