@@ -154,7 +154,13 @@ export function usePortal() {
             user = freshUserData.user;
           }
         } else {
-          const { data: anonData, error: anonErr } = await supabase.auth.signInAnonymously();
+          const { data: anonData, error: anonErr } = await (async () => {
+        const isAutomatedBot =
+          typeof navigator !== 'undefined' &&
+          (navigator.webdriver || /bot|crawler|spider|lighthouse|headless|preview|vercel/i.test(navigator.userAgent));
+        if (isAutomatedBot) return { data: { user: null, session: null }, error: null };
+        return supabase.auth.signInAnonymously();
+      })();
           if (anonErr) throw anonErr;
           user = anonData.user;
         }
