@@ -481,6 +481,8 @@ export function KomunitasTabView({
         </p>
       </div>
 
+      <LeaderboardPanel currentUserId={""} />
+
       {/* Creator Clip Promo Bento */}
       <div className="relative overflow-hidden rounded-3xl border border-[#64F7B8]/40 bg-gradient-to-br from-[#0F3C44] via-[#0B2A30] to-[#07191C] p-4 shadow-[0_12px_30px_rgba(0,0,0,0.45)]">
         <div className="flex items-start justify-between gap-3">
@@ -1514,7 +1516,7 @@ export function DompetTabView({
         </button>
 
         {sectionOpen === 'pass' && (
-          <div className="rounded-2xl border border-amber-400/30 bg-[#071A1D] p-3.5 text-xs text-zinc-300">
+<div className="rounded-2xl border border-amber-400/30 bg-[#071A1D] p-3.5 text-xs text-zinc-300">
             <ul className="space-y-1.5">
               <li className="flex items-center gap-2">
                 <Check className="h-3.5 w-3.5 text-[#64F7B8]" />
@@ -1769,6 +1771,8 @@ export function ProfilTabView({
           <p className="mt-0.5 text-[11px] text-zinc-400">Koin</p>
         </div>
       </div>
+
+      <ReferralMissionsCard userId={""} isGoogleLinked={isGoogleLinked} showToast={showToast} />
 
       <div className="divide-y divide-[#143D45] overflow-hidden rounded-3xl border border-[#184B54] bg-[#081E22]">
         {[
