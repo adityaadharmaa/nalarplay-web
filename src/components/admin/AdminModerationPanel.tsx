@@ -1,7 +1,17 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, Film, MessageSquareWarning, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  Film,
+  Megaphone,
+  MessageSquareWarning,
+  RefreshCw,
+  Send,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
 interface CreatorClipRow {
@@ -29,6 +39,10 @@ export default function AdminModerationPanel() {
   const [clips, setClips] = useState<CreatorClipRow[]>([]);
   const [posts, setPosts] = useState<CommunityPostRow[]>([]);
   const [verifiedViews, setVerifiedViews] = useState<Record<string, string>>({});
+  const [newPostTitle, setNewPostTitle] = useState('');
+  const [newPostCategory, setNewPostCategory] = useState('Pengumuman');
+  const [newPostContent, setNewPostContent] = useState('');
+  const [postingAdmin, setPostingAdmin] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -60,6 +74,41 @@ export default function AdminModerationPanel() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const handleCreateOfficialPost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const content = newPostContent.trim();
+    if (!content) {
+      setFeedback('Isi pengumuman komunitas tidak boleh kosong.');
+      return;
+    }
+
+    setPostingAdmin(true);
+    setFeedback(null);
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      const uid = authData.user?.id;
+      if (!uid) throw new Error('Sesi admin tidak ditemukan.');
+
+      const { error } = await supabase.from('community_posts').insert({
+        user_id: uid,
+        author_name: 'Tim NalarPlay',
+        category: newPostCategory,
+        title: newPostTitle.trim() || 'Pengumuman Resmi NalarPlay',
+        content,
+      });
+      if (error) throw new Error(error.message);
+
+      setNewPostTitle('');
+      setNewPostContent('');
+      setFeedback('Pengumuman resmi berhasil diterbitkan ke Komunitas!');
+      await loadData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Gagal menerbitkan pengumuman.');
+    } finally {
+      setPostingAdmin(false);
+    }
+  };
 
   const handleApproveClip = async (clip: CreatorClipRow) => {
     const views = Math.max(0, Number(verifiedViews[clip.id] || clip.views_claimed || 0));
@@ -143,9 +192,9 @@ export default function AdminModerationPanel() {
       <div className="mb-4 flex items-center justify-between">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#64F7B8]">
-            Moderasi V2
+            Moderasi & CRUD V2
           </span>
-          <h2 className="text-base font-black">Verifikasi Klip Kreator & Forum Komunitas</h2>
+          <h2 className="text-base font-black">Klip Kreator & Forum Komunitas</h2>
         </div>
         <button
           type="button"
@@ -163,6 +212,52 @@ export default function AdminModerationPanel() {
         </div>
       )}
 
+      {/* Bagian 1: Buat Pengumuman Resmi Komunitas */}
+      <form
+        onSubmit={(e) => void handleCreateOfficialPost(e)}
+        className="mb-6 space-y-2.5 rounded-xl border border-[#154249] bg-[#051417] p-3 text-xs"
+      >
+        <div className="flex items-center gap-2 font-bold text-[#64F7B8]">
+          <Megaphone className="h-4 w-4" />
+          <span>Buat Postingan / Pengumuman Resmi Komunitas</span>
+        </div>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={newPostTitle}
+            onChange={(e) => setNewPostTitle(e.target.value)}
+            placeholder="Judul pengumuman..."
+            className="flex-1 rounded-lg border border-[#1B525C] bg-[#081E22] px-2.5 py-1.5 text-xs text-white"
+          />
+          <select
+            value={newPostCategory}
+            onChange={(e) => setNewPostCategory(e.target.value)}
+            className="rounded-lg border border-[#1B525C] bg-[#081E22] px-2 py-1.5 text-xs text-white"
+          >
+            <option value="Pengumuman">Pengumuman</option>
+            <option value="Update Game">Update Game</option>
+            <option value="Event">Event</option>
+            <option value="Umum">Umum</option>
+          </select>
+        </div>
+        <textarea
+          rows={2}
+          value={newPostContent}
+          onChange={(e) => setNewPostContent(e.target.value)}
+          placeholder="Tulis info update, event, atau pengumuman untuk seluruh pemain..."
+          className="w-full rounded-lg border border-[#1B525C] bg-[#081E22] px-2.5 py-1.5 text-xs text-white"
+        />
+        <button
+          type="submit"
+          disabled={postingAdmin}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#64F7B8] px-3 py-1.5 font-black text-[#05181B] disabled:opacity-50"
+        >
+          <Send className="h-3.5 w-3.5" />
+          {postingAdmin ? 'Menerbitkan...' : 'Terbitkan ke Komunitas'}
+        </button>
+      </form>
+
+      {/* Bagian 2: Klip Kreator */}
       <div className="mb-6">
         <div className="mb-2 flex items-center gap-2 text-xs font-bold text-zinc-300">
           <Film className="h-4 w-4 text-[#64F7B8]" />
@@ -253,6 +348,7 @@ export default function AdminModerationPanel() {
         )}
       </div>
 
+      {/* Bagian 3: Daftar & Hapus Postingan Komunitas */}
       <div>
         <div className="mb-2 flex items-center gap-2 text-xs font-bold text-zinc-300">
           <MessageSquareWarning className="h-4 w-4 text-amber-400" />
