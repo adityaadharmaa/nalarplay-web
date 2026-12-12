@@ -7,6 +7,7 @@ import {
   Building2,
   Car,
   Coins,
+  Diamond,
   Compass,
   Lock,
   Megaphone,
@@ -44,9 +45,12 @@ import { PasarTab } from './juragan-ojol/tabs/PasarTab';
 import { RadarTab } from './juragan-ojol/tabs/RadarTab';
 import { useOjolEngine } from './juragan-ojol/useOjolEngine';
 import { VehicleArtwork } from './juragan-ojol/VehicleArtwork';
+import { DiamondShopModal } from './juragan-ojol/DiamondShopModal';
+import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 
 interface Props {
   portalCoins: number;
+  diamonds?: number;
   initialSaveData?: Record<string, unknown> | null;
   onExit: () => void;
   onSaveProgress: (saveData: Record<string, unknown>, highScore: number) => Promise<void>;
@@ -55,6 +59,7 @@ interface Props {
 
 export default function JuraganOjolGame({
   portalCoins,
+  diamonds,
   initialSaveData,
   onExit,
   onSaveProgress,
@@ -68,6 +73,53 @@ export default function JuraganOjolGame({
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [renameInput, setRenameInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showDiamondShop, setShowDiamondShop] = useState(false);
+  const [liveDiamonds, setLiveDiamonds] = useState<number>(() => {
+    if (typeof diamonds === 'number') return diamonds;
+    if (typeof window !== 'undefined') {
+      const cached = Number(window.localStorage.getItem('nalarplay_diamonds') || '0');
+      if (!Number.isNaN(cached) && cached > 0) return cached;
+    }
+    return 0;
+  });
+
+  useEffect(() => {
+    if (typeof diamonds === 'number') {
+      setLiveDiamonds(diamonds);
+    }
+  }, [diamonds]);
+
+  useEffect(() => {
+    let active = true;
+    const sb = getSupabaseBrowser();
+    sb.auth.getUser().then(({ data: { user } }) => {
+      if (!user?.id || !active) return;
+      sb.from('profiles')
+        .select('diamonds')
+        .eq('id', user.id)
+        .maybeSingle()
+        .then(({ data: prof }) => {
+          if (active && typeof prof?.diamonds === 'number') {
+            setLiveDiamonds(prof.diamonds);
+            if (typeof window !== 'undefined') {
+              window.localStorage.setItem('nalarplay_diamonds', String(prof.diamonds));
+            }
+          }
+        });
+    });
+
+    const onWalletUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ diamonds?: number }>).detail;
+      if (typeof detail?.diamonds === 'number') {
+        setLiveDiamonds(detail.diamonds);
+      }
+    };
+    window.addEventListener('nalarplay:wallet-updated', onWalletUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('nalarplay:wallet-updated', onWalletUpdated);
+    };
+  }, []);
 
   const { state, setState, speed, setSpeed, toast, showToast, triggerCloudSave } = useOjolEngine(
     initialSaveData,
@@ -406,6 +458,16 @@ export default function JuraganOjolGame({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowDiamondShop(true)}
+              title="Buka Toko Berlian Juragan"
+              className="flex items-center gap-1 rounded-full border border-cyan-400/40 bg-cyan-950/85 px-2.5 py-1 text-[11px] font-black text-cyan-300 transition hover:border-cyan-300 hover:bg-cyan-900/90 active:scale-95"
+            >
+              <Diamond className="h-3 w-3 text-cyan-300" />
+              <span>{liveDiamonds.toLocaleString('id-ID')}</span>
+              <span className="ml-0.5 rounded bg-cyan-400/20 px-1 text-[9px] text-[#64F7B8]">+</span>
+            </button>
             <button
               onClick={() => {
                 const next = !state.settings.soundEnabled;
@@ -843,6 +905,17 @@ export default function JuraganOjolGame({
           );
         })}
       </nav>
-    </div>
+    
+      <DiamondShopModal
+        isOpen={showDiamondShop}
+        onClose={() => setShowDiamondShop(false)}
+        diamonds={liveDiamonds}
+        onDiamondsUpdated={(next) => setLiveDiamonds(next)}
+        state={state}
+        setState={setState}
+        triggerCloudSave={triggerCloudSave}
+        showToast={showToast}
+      />
+</div>
   );
 }
