@@ -84,7 +84,7 @@ export function HybridTopupModal({ isOpen, onClose, userId, userEmail = '' }: Hy
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Coins className="h-5 w-5 text-[#64F7B8]" />
-            <h3 className="text-sm font-black">Top-Up Koin NalarPlay</h3>
+            <h3 className="text-sm font-black">Top-Up Berlian (Diamond) NalarPlay</h3>
           </div>
           <button onClick={onClose} className="rounded-lg bg-[#11373F] p-1.5 text-zinc-300">
             <X className="h-4 w-4" />

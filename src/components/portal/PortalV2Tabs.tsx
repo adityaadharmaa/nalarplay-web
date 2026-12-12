@@ -1572,30 +1572,65 @@ export function DompetTabView({
         </button>
 
         {sectionOpen === 'topup' && (
-          <div className="grid grid-cols-3 gap-2 border-b border-[#143D45] bg-[#061619] p-3">
-            {packages.map((pkg) => (
+          <div className="mt-3 grid grid-cols-3 gap-2">
               <button
-                key={pkg.id}
                 type="button"
-                onClick={() => onOpenTopup ? onOpenTopup() : void startQrisCheckout(pkg.id, `Top-Up ${pkg.coins} Koin`, pkg.price, pkg.coins + pkg.bonus)}
-                className="flex flex-col items-center rounded-2xl border border-[#1B525C] bg-[#092227] p-2.5 text-center transition hover:border-[#64F7B8]"
+                onClick={() => onOpenTopup?.()}
+                className="flex flex-col items-center justify-between rounded-2xl border border-[#174A52] bg-[#06181B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
               >
-                <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-extrabold text-[#64F7B8]">
-                  {pkg.tag}
+                <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
+                  50 Berlian
                 </span>
-                <div className="mt-1.5 flex items-center gap-1 text-sm font-black text-cyan-300">
-                  <Diamond className="h-3.5 w-3.5" />
-                  <span>{pkg.coins}</span>
+                <div className="my-2 flex flex-col items-center">
+                  <div className="flex items-center gap-1 text-base font-black text-white">
+                    <Diamond className="h-3.5 w-3.5 text-cyan-300" />
+                    <span>50</span>
+                  </div>
+                  <span className="mt-0.5 text-[9px] text-transparent select-none">-</span>
                 </div>
-                {pkg.bonus > 0 && (
-                  <span className="text-[10px] font-bold text-emerald-400">+{pkg.bonus} Bonus</span>
-                )}
-                <span className="mt-1.5 rounded-lg bg-[#64F7B8] px-2 py-1 text-[10px] font-black text-[#05181B]">
-                  {pkg.price}
+                <span className="w-full rounded-xl bg-[#64F7B8] py-1 text-[10px] font-black text-[#041417]">
+                  Rp10.000
                 </span>
               </button>
-            ))}
-          </div>
+              <button
+                type="button"
+                onClick={() => onOpenTopup?.()}
+                className="flex flex-col items-center justify-between rounded-2xl border border-[#64F7B8]/40 bg-[#0A262B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
+              >
+                <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
+                  140 Berlian
+                </span>
+                <div className="my-2 flex flex-col items-center">
+                  <div className="flex items-center gap-1 text-base font-black text-white">
+                    <Diamond className="h-3.5 w-3.5 text-cyan-300" />
+                    <span>140</span>
+                  </div>
+                  <span className="mt-0.5 text-[9px] font-bold text-cyan-300">+15 Bonus</span>
+                </div>
+                <span className="w-full rounded-xl bg-[#64F7B8] py-1 text-[10px] font-black text-[#041417]">
+                  Rp25.000
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenTopup?.()}
+                className="flex flex-col items-center justify-between rounded-2xl border border-[#174A52] bg-[#06181B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
+              >
+                <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
+                  300 Berlian
+                </span>
+                <div className="my-2 flex flex-col items-center">
+                  <div className="flex items-center gap-1 text-base font-black text-white">
+                    <Diamond className="h-3.5 w-3.5 text-cyan-300" />
+                    <span>300</span>
+                  </div>
+                  <span className="mt-0.5 text-[9px] font-bold text-cyan-300">+60 Bonus</span>
+                </div>
+                <span className="w-full rounded-xl bg-[#64F7B8] py-1 text-[10px] font-black text-[#041417]">
+                  Rp50.000
+                </span>
+              </button>
+            </div>
         )}
 
         <button
@@ -1754,7 +1789,8 @@ export function ProfilTabView({
             >
               <span>{activeAvatar.icon}</span>
             </div>
-            <span className="rounded-full bg-[#64F7B8]/15 px-3 py-1 text-[10px] font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30">
+            <div data-vip-badge-group="true" className="flex flex-wrap items-center justify-end gap-1.5">
+              <span className="rounded-full bg-[#64F7B8]/15 px-3 py-1 text-[10px] font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30">
               {isGoogleLinked ? 'Akun Google Terhubung' : 'Mode Tamu'}
             </span>
               {isVipMember && (
@@ -1762,6 +1798,7 @@ export function ProfilTabView({
                   <Crown className="h-3 w-3" /> MEMBER VIP
                 </span>
               )}
+            </div>
           </div>
 
           <h1 className="mt-2.5 text-lg font-black text-white">{customName || playerName}</h1>
