@@ -1418,12 +1418,8 @@ export function DompetTabView({
 
       const payload = json?.data && typeof json.data === 'object' ? json.data : json;
       const qrRaw =
-        payload.qr_string ||
-        payload.qr_url ||
-        payload.payment_url ||
-        payload.redirect_url ||
-        '';
-      const payLink = payload.redirect_url || payload.payment_url || '';
+        payload.paymentUrl || payload.redirect_url || payload.payment_url || payload.qr_url || payload.qr_string || '';
+      const payLink = payload.paymentUrl || payload.redirect_url || payload.payment_url || '';
       const qrImg =
         String(qrRaw).startsWith('http') && /\.(png|jpg|jpeg|svg|webp)/i.test(String(qrRaw))
           ? String(qrRaw)

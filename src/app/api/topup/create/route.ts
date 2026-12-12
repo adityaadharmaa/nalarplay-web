@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
     let gatewayRefId = '';
 
     if (provider === 'midtrans') {
-      const serverKey = process.env.MIDTRANS_SERVER_KEY || '';
+      const serverKey = resolvedMidtransServerKey;
       if (!serverKey) {
         return NextResponse.json(
           { ok: false, error: 'MIDTRANS_SERVER_KEY belum diatur di Vercel Environment Variables.' },
@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
       }
       const isProd = Boolean(gwCfg?.midtrans_is_production);
       const snapBase = isProd
-        ? (!isSandboxByKey && process.env.MIDTRANS_IS_PRODUCTION === 'true' ? 'https://app.midtrans.com/snap/v1/transactions' : 'https://app.sandbox.midtrans.com/snap/v1/transactions')
+        ? (!isSandboxByKey && process.env.MIDTRANS_IS_PRODUCTION === "true" ? "https://app.midtrans.com/snap/v1/transactions" : "https://app.sandbox.midtrans.com/snap/v1/transactions")
         : 'https://app.sandbox.midtrans.com/snap/v1/transactions';
       const authHeader = Buffer.from(`${serverKey}:`).toString('base64');
 
@@ -82,7 +82,7 @@ export async function POST(req: NextRequest) {
               id: packageName.toLowerCase().replace(/\s+/g, '-'),
               price: Math.round(amountIdr),
               quantity: 1,
-              name: `${packageName} (${coinsAmount + bonusCoins} Koin)`,
+              name: `${packageName} (${coinsAmount + bonusCoins} Berlian)`,
             },
           ],
           customer_details: {
@@ -94,7 +94,7 @@ export async function POST(req: NextRequest) {
       const snapData = await snapRes.json();
       if (!snapRes.ok || !snapData.redirect_url) {
         return NextResponse.json(
-          { ok: false, error: snapData.error_messages?.[0] || `Gagal membuat transaksi Midtrans${!resolvedMidtransServerKey ? ' (MIDTRANS_SERVER_KEY belum terpasang di Vercel)' : ''}.` },
+          { ok: false, error: (Array.isArray(snapData?.error_messages) ? snapData.error_messages.join(', ') : snapData?.status_message) || `Gagal membuat transaksi Midtrans${!resolvedMidtransServerKey ? ' (MIDTRANS_SERVER_KEY belum terpasang di Vercel)' : ''}.` },
           { status: 502 }
         );
       }
@@ -162,7 +162,10 @@ export async function POST(req: NextRequest) {
       orderId,
       provider,
       paymentUrl,
+      payment_url: paymentUrl,
+      redirect_url: paymentUrl,
       gatewayRefId,
+      snapToken: gatewayRefId,
     });
   } catch (err) {
     return NextResponse.json(
