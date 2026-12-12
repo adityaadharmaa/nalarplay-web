@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Award, Crown, Diamond, Medal, MessageSquare, RefreshCw, Trophy, X } from 'lucide-react';
+import { Award, Crown, Diamond, Medal, MessageSquare, RefreshCw, Send, Trophy, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
 interface LeaderboardPlayer {
@@ -16,11 +16,11 @@ interface LeaderboardPlayer {
 }
 
 interface LeaderboardPanelProps {
-  currentUserId: string;
-  onStartDm?: (targetUser: { id: string; username: string }) => void;
+  currentUserId?: string;
 }
 
-export default function LeaderboardPanel({ currentUserId, onStartDm }: LeaderboardPanelProps) {
+export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProps) {
+  const [resolvedMeId, setResolvedMeId] = useState(currentUserId || '');
   const [players, setPlayers] = useState<LeaderboardPlayer[]>([]);
   const [metric, setMetric] = useState<'coins' | 'diamonds'>('coins');
   const [loading, setLoading] = useState(true);
@@ -28,9 +28,19 @@ export default function LeaderboardPanel({ currentUserId, onStartDm }: Leaderboa
     player: LeaderboardPlayer;
     rank: number;
   } | null>(null);
+  const [dmText, setDmText] = useState('');
+  const [sendingDm, setSendingDm] = useState(false);
+  const [dmFeedback, setDmFeedback] = useState<string | null>(null);
 
   const loadLeaderboard = useCallback(async () => {
     setLoading(true);
+    let meId = currentUserId || '';
+    if (!meId) {
+      const { data: authData } = await supabase.auth.getUser();
+      meId = authData.user?.id || '';
+    }
+    if (meId) setResolvedMeId(meId);
+
     const { data } = await supabase
       .from('profiles')
       .select('id, username, email, coins, diamonds, avatar_url, is_vip, is_banned')
@@ -43,7 +53,7 @@ export default function LeaderboardPanel({ currentUserId, onStartDm }: Leaderboa
       setPlayers(clean);
     }
     setLoading(false);
-  }, [metric]);
+  }, [currentUserId, metric]);
 
   useEffect(() => {
     void loadLeaderboard();
@@ -51,6 +61,27 @@ export default function LeaderboardPanel({ currentUserId, onStartDm }: Leaderboa
 
   const getDisplayName = (p: LeaderboardPlayer) =>
     p.username?.trim() || (p.email ? p.email.split('@')[0] : 'Juragan NalarPlay');
+
+  const handleSendDirectMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPlayer || !dmText.trim() || !resolvedMeId) return;
+    setSendingDm(true);
+    setDmFeedback(null);
+    try {
+      const { error } = await supabase.from('dm_messages').insert({
+        sender_id: resolvedMeId,
+        recipient_id: selectedPlayer.player.id,
+        body: dmText.trim(),
+      });
+      if (error) throw new Error(error.message);
+      setDmText('');
+      setDmFeedback('Pesan DM terkirim! Cek percakapan di tab Pesan.');
+    } catch (err) {
+      setDmFeedback(err instanceof Error ? err.message : 'Gagal mengirim pesan.');
+    } finally {
+      setSendingDm(false);
+    }
+  };
 
   return (
     <section className="mb-4 rounded-2xl border border-[#174A52] bg-gradient-to-b from-[#082226] to-[#051417] p-3.5 text-white">
@@ -105,15 +136,19 @@ export default function LeaderboardPanel({ currentUserId, onStartDm }: Leaderboa
         </p>
       ) : (
         <div className="space-y-1.5">
-          {players.slice(0, 5).map((p, idx) => {
+          {players.slice(0, 10).map((p, idx) => {
             const rank = idx + 1;
             const name = getDisplayName(p);
-            const isMe = p.id === currentUserId;
+            const isMe = p.id === resolvedMeId;
             return (
               <button
                 key={p.id}
                 type="button"
-                onClick={() => setSelectedPlayer({ player: p, rank })}
+                onClick={() => {
+                  setDmFeedback(null);
+                  setDmText('');
+                  setSelectedPlayer({ player: p, rank });
+                }}
                 className={`flex w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition ${
                   rank === 1
                     ? 'border-amber-400/40 bg-amber-400/10'
@@ -171,7 +206,7 @@ export default function LeaderboardPanel({ currentUserId, onStartDm }: Leaderboa
         </div>
       )}
 
-      {/* Modal Profil Publik */}
+      {/* Modal Profil Publik & Kirim Pesan DM */}
       {selectedPlayer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-2xl border border-[#1B525C] bg-[#07191C] p-4 text-white shadow-2xl">
@@ -182,9 +217,7 @@ export default function LeaderboardPanel({ currentUserId, onStartDm }: Leaderboa
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <h4 className="text-sm font-black">
-                      {getDisplayName(selectedPlayer.player)}
-                    </h4>
+                    <h4 className="text-sm font-black">{getDisplayName(selectedPlayer.player)}</h4>
                     {selectedPlayer.player.is_vip && (
                       <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
                         VIP
@@ -220,32 +253,39 @@ export default function LeaderboardPanel({ currentUserId, onStartDm }: Leaderboa
               </div>
             </div>
 
-            <div className="mt-4 flex gap-2">
-              {selectedPlayer.player.id !== currentUserId && onStartDm && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = {
-                      id: selectedPlayer.player.id,
-                      username: getDisplayName(selectedPlayer.player),
-                    };
-                    setSelectedPlayer(null);
-                    onStartDm(target);
-                  }}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#64F7B8] py-2.5 text-xs font-black text-[#05181B]"
-                >
-                  <MessageSquare className="h-4 w-4" />
-                  Kirim Pesan DM
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSelectedPlayer(null)}
-                className="rounded-xl border border-[#1B525C] bg-[#0A252A] px-4 py-2.5 text-xs font-bold text-zinc-300"
-              >
-                Tutup
-              </button>
-            </div>
+            {selectedPlayer.player.id !== resolvedMeId && (
+              <form onSubmit={(e) => void handleSendDirectMessage(e)} className="mt-4 space-y-2">
+                <label className="flex items-center gap-1.5 text-[11px] font-bold text-[#64F7B8]">
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  <span>Kirim Pesan DM Langsung</span>
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={dmText}
+                    onChange={(e) => setDmText(e.target.value)}
+                    placeholder={`Tulis pesan ke ${getDisplayName(selectedPlayer.player)}...`}
+                    className="flex-1 rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-xs text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sendingDm || !dmText.trim()}
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#64F7B8] px-3 py-2 text-xs font-black text-[#05181B] disabled:opacity-50"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {dmFeedback && <p className="text-[11px] font-bold text-[#64F7B8]">{dmFeedback}</p>}
+              </form>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSelectedPlayer(null)}
+              className="mt-3 w-full rounded-xl border border-[#1B525C] bg-[#0A252A] py-2 text-xs font-bold text-zinc-300"
+            >
+              Tutup
+            </button>
           </div>
         </div>
       )}
