@@ -5,36 +5,7 @@ import ReferralMissionsCard from './ReferralMissionsCard';
 import CommunityPostOwnerActions from './CommunityPostOwnerActions';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Diamond, Award,
-  Bell,
-  Bookmark,
-  CalendarCheck,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  Coins,
-  Copy,
-  Crown,
-  Film,
-  Flame,
-  Gem,
-  Gift,
-  Heart,
-  History,
-  LogIn,
-  LogOut,
-  MessageCircle,
-  MessageSquare,
-  Plus,
-  RefreshCw,
-  Search,
-  Send,
-  Settings,
-  Sparkles,
-  Trophy,
-  UserPlus,
-  Video,
-  X, } from 'lucide-react';
+import { Diamond, Award, Bell, Bookmark, CalendarCheck, Check, CheckCircle2, ChevronRight, Coins, Copy, Crown, Film, Flame, Gem, Gift, Heart, History, LogIn, LogOut, MessageCircle, MessageSquare, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trophy, UserPlus, Video, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import type { PortalGameMeta } from './GameDetailModal';
@@ -1398,6 +1369,7 @@ export function DompetTabView({
   onOpenTopup?: () => void;
   showToast: (msg: string) => void;
 }) {
+  const [vipModal, setVipModal] = useState<{ title: string; message: string; reload?: boolean } | null>(null);
   const isVipMember = useAccountVipStatus();
   const [sectionOpen, setSectionOpen] = useState<'none' | 'convert' | 'topup' | 'history' | 'pass'>('topup');
   const [convertAmount, setConvertAmount] = useState(5);
@@ -1528,10 +1500,10 @@ export function DompetTabView({
           onClick={async () => {
               const { error } = await supabase.rpc('unlock_vip_with_diamonds');
               if (error) {
-                alert(error.message);
+                setVipModal({ title: 'Aktivasi VIP Gagal', message: error.message || 'Saldo Berlian belum mencukupi (butuh 100 Berlian).', reload: false });
                 return;
               }
-              alert('Selamat! Status NalarPass VIP aktif & bonus +500 Koin masuk ke dompet!');
+              setVipModal({ title: 'Aktivasi VIP Berhasil!', message: 'Selamat! Status NalarPass VIP aktif & bonus +500 Koin langsung masuk ke dompetmu.', reload: true });
               window.location.reload();
             }}
           className="flex w-full items-center justify-between rounded-3xl border border-amber-400/35 bg-gradient-to-r from-[#1A2922] via-[#0B282C] to-[#081E22] p-4 text-left"
@@ -1677,7 +1649,36 @@ export function DompetTabView({
           </div>
         </div>
       )}
-    </main>
+    
+      {vipModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#040E10]/85 p-5 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-3xl border border-amber-400/40 bg-[#08191C] p-6 text-center shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-400/15 text-amber-300">
+              <Crown className="h-7 w-7" />
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-amber-300">
+              <Sparkles className="h-3 w-3" /> Membership Eksklusif
+            </span>
+            <h3 className="mt-2 text-lg font-black text-white">{vipModal.title}</h3>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-300">{vipModal.message}</p>
+            <div className="mt-4 rounded-2xl border border-[#174A52] bg-[#051214] px-3.5 py-2.5 text-[11px] text-amber-200/90">
+              Lencana VIP Leaderboard • Bonus +500 Koin • Fitur Eksklusif
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const shouldReload = Boolean(vipModal.reload);
+                setVipModal(null);
+                if (shouldReload) window.location.reload();
+              }}
+              className="mt-5 w-full rounded-2xl bg-[#64F7B8] py-3 text-xs font-black text-[#041417] transition hover:brightness-105 active:scale-95"
+            >
+              Mengerti
+            </button>
+          </div>
+        </div>
+      )}
+</main>
   );
 }
 
