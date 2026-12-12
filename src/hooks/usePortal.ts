@@ -51,7 +51,7 @@ export function usePortal() {
           const pendingGuestId = window.localStorage.getItem(PENDING_MERGE_KEY);
           if (pendingGuestId && pendingGuestId !== u.id) {
             window.localStorage.removeItem(PENDING_MERGE_KEY);
-            await supabase.rpc('merge_guest_into_user', { p_guest_id: pendingGuestId });
+            await supabase.rpc('cleanup_discarded_guest', { p_guest_id: pendingGuestId });
           } else if (pendingGuestId === u.id) {
             window.localStorage.removeItem(PENDING_MERGE_KEY);
           }
