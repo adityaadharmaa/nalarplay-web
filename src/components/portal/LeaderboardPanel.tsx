@@ -1,0 +1,254 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { Award, Crown, Diamond, Medal, MessageSquare, RefreshCw, Trophy, X } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+
+interface LeaderboardPlayer {
+  id: string;
+  username: string | null;
+  email: string | null;
+  coins: number;
+  diamonds: number;
+  avatar_url?: string | null;
+  is_vip?: boolean;
+  is_banned?: boolean;
+}
+
+interface LeaderboardPanelProps {
+  currentUserId: string;
+  onStartDm?: (targetUser: { id: string; username: string }) => void;
+}
+
+export default function LeaderboardPanel({ currentUserId, onStartDm }: LeaderboardPanelProps) {
+  const [players, setPlayers] = useState<LeaderboardPlayer[]>([]);
+  const [metric, setMetric] = useState<'coins' | 'diamonds'>('coins');
+  const [loading, setLoading] = useState(true);
+  const [selectedPlayer, setSelectedPlayer] = useState<{
+    player: LeaderboardPlayer;
+    rank: number;
+  } | null>(null);
+
+  const loadLeaderboard = useCallback(async () => {
+    setLoading(true);
+    const { data } = await supabase
+      .from('profiles')
+      .select('id, username, email, coins, diamonds, avatar_url, is_vip, is_banned')
+      .not('email', 'is', null)
+      .order(metric, { ascending: false })
+      .limit(15);
+
+    if (Array.isArray(data)) {
+      const clean = (data as LeaderboardPlayer[]).filter((p) => Boolean(p.email) && !p.is_banned);
+      setPlayers(clean);
+    }
+    setLoading(false);
+  }, [metric]);
+
+  useEffect(() => {
+    void loadLeaderboard();
+  }, [loadLeaderboard]);
+
+  const getDisplayName = (p: LeaderboardPlayer) =>
+    p.username?.trim() || (p.email ? p.email.split('@')[0] : 'Juragan NalarPlay');
+
+  return (
+    <section className="mb-4 rounded-2xl border border-[#174A52] bg-gradient-to-b from-[#082226] to-[#051417] p-3.5 text-white">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400/15 text-amber-300">
+            <Trophy className="h-4 w-4" />
+          </div>
+          <div>
+            <h3 className="text-xs font-black tracking-wide text-white">
+              Global Leaderboard Juragan
+            </h3>
+            <p className="text-[10px] text-zinc-400">Ketuk pemain untuk Profil Publik & DM</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <div className="flex rounded-xl border border-[#174A52] bg-[#051417] p-0.5 text-[10px] font-bold">
+            <button
+              type="button"
+              onClick={() => setMetric('coins')}
+              className={`rounded-lg px-2 py-1 transition ${
+                metric === 'coins' ? 'bg-[#64F7B8] text-[#05181B]' : 'text-zinc-400'
+              }`}
+            >
+              Sultan Koin
+            </button>
+            <button
+              type="button"
+              onClick={() => setMetric('diamonds')}
+              className={`rounded-lg px-2 py-1 transition ${
+                metric === 'diamonds' ? 'bg-cyan-400 text-[#05181B]' : 'text-zinc-400'
+              }`}
+            >
+              Berlian
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadLeaderboard()}
+            className="rounded-xl border border-[#174A52] bg-[#082024] p-1.5 text-[#64F7B8]"
+            title="Segarkan peringkat"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {players.length === 0 ? (
+        <p className="rounded-xl border border-[#133A40] bg-[#051417] p-3 text-center text-xs text-zinc-400">
+          Memuat peringkat pemain...
+        </p>
+      ) : (
+        <div className="space-y-1.5">
+          {players.slice(0, 5).map((p, idx) => {
+            const rank = idx + 1;
+            const name = getDisplayName(p);
+            const isMe = p.id === currentUserId;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setSelectedPlayer({ player: p, rank })}
+                className={`flex w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition ${
+                  rank === 1
+                    ? 'border-amber-400/40 bg-amber-400/10'
+                    : rank === 2
+                      ? 'border-zinc-300/30 bg-zinc-300/5'
+                      : rank === 3
+                        ? 'border-orange-400/30 bg-orange-400/5'
+                        : 'border-[#143D44] bg-[#06181B] hover:border-[#64F7B8]/40'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#0A2B30] text-[11px] font-black">
+                    {rank === 1 ? (
+                      <Crown className="h-3.5 w-3.5 text-amber-300" />
+                    ) : rank === 2 ? (
+                      <Medal className="h-3.5 w-3.5 text-zinc-200" />
+                    ) : rank === 3 ? (
+                      <Award className="h-3.5 w-3.5 text-orange-300" />
+                    ) : (
+                      <span className="text-zinc-400">#{rank}</span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 truncate text-xs font-bold text-white">
+                      <span className="truncate">{name}</span>
+                      {p.is_vip && (
+                        <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
+                          VIP
+                        </span>
+                      )}
+                      {isMe && (
+                        <span className="rounded bg-[#64F7B8]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#64F7B8]">
+                          Kamu
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="shrink-0 text-right text-xs font-black">
+                  {metric === 'coins' ? (
+                    <span className="text-[#64F7B8]">
+                      {Number(p.coins || 0).toLocaleString('id-ID')} Koin
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-cyan-300">
+                      <Diamond className="h-3 w-3" />
+                      {Number(p.diamonds || 0).toLocaleString('id-ID')}
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Modal Profil Publik */}
+      {selectedPlayer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-[#1B525C] bg-[#07191C] p-4 text-white shadow-2xl">
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#64F7B8]/40 bg-[#0B2D33] text-lg font-black text-[#64F7B8]">
+                  {getDisplayName(selectedPlayer.player).charAt(0).toUpperCase()}
+                </div>
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <h4 className="text-sm font-black">
+                      {getDisplayName(selectedPlayer.player)}
+                    </h4>
+                    {selectedPlayer.player.is_vip && (
+                      <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
+                        VIP
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] font-bold text-[#64F7B8]">
+                    Peringkat #{selectedPlayer.rank} Global
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPlayer(null)}
+                className="rounded-lg bg-[#0D3036] p-1.5 text-zinc-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl border border-[#154249] bg-[#051417] p-2.5">
+                <span className="text-[10px] text-zinc-400">Total Kekayaan</span>
+                <div className="mt-0.5 text-sm font-black text-[#64F7B8]">
+                  {Number(selectedPlayer.player.coins || 0).toLocaleString('id-ID')} Koin
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#154249] bg-[#051417] p-2.5">
+                <span className="text-[10px] text-zinc-400">Koleksi Berlian</span>
+                <div className="mt-0.5 text-sm font-black text-cyan-300">
+                  {Number(selectedPlayer.player.diamonds || 0).toLocaleString('id-ID')} Berlian
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 flex gap-2">
+              {selectedPlayer.player.id !== currentUserId && onStartDm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = {
+                      id: selectedPlayer.player.id,
+                      username: getDisplayName(selectedPlayer.player),
+                    };
+                    setSelectedPlayer(null);
+                    onStartDm(target);
+                  }}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#64F7B8] py-2.5 text-xs font-black text-[#05181B]"
+                >
+                  <MessageSquare className="h-4 w-4" />
+                  Kirim Pesan DM
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedPlayer(null)}
+                className="rounded-xl border border-[#1B525C] bg-[#0A252A] px-4 py-2.5 text-xs font-bold text-zinc-300"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

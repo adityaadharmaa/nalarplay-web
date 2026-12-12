@@ -1,4 +1,6 @@
 'use client';
+import LeaderboardPanel from './LeaderboardPanel';
+import ReferralMissionsCard from './ReferralMissionsCard';
 
 import CommunityPostOwnerActions from './CommunityPostOwnerActions';
 
