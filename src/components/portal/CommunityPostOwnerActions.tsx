@@ -32,10 +32,8 @@ export default function CommunityPostOwnerActions({
     }
     setBusy(true);
     try {
-      const payload: Record<string, string> = { content: cleanContent };
-      if (initialTitle !== undefined) {
-        payload.title = title.trim();
-      }
+      const payload: Record<string, string> = { body: cleanContent };
+      if (title.trim()) payload.title = title.trim();
       const { error } = await supabase.from('community_posts').update(payload).eq('id', postId);
       if (error) throw new Error(error.message);
       setEditing(false);
@@ -65,15 +63,13 @@ export default function CommunityPostOwnerActions({
   if (editing) {
     return (
       <div className="mt-2.5 space-y-2 rounded-xl border border-[#1B525C] bg-[#06181B] p-2.5">
-        {initialTitle !== undefined && (
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Judul postingan..."
-            className="w-full rounded-lg border border-[#174A52] bg-[#082024] px-2.5 py-1.5 text-xs text-white"
-          />
-        )}
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Judul postingan..."
+          className="w-full rounded-lg border border-[#174A52] bg-[#082024] px-2.5 py-1.5 text-xs text-white"
+        />
         <textarea
           rows={3}
           value={content}

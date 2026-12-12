@@ -30,8 +30,11 @@ interface CommunityPostRow {
   user_id: string;
   author_name?: string;
   category?: string;
+  tag?: string;
   title?: string;
-  content: string;
+  body?: string;
+  content?: string;
+  message?: string;
   created_at: string;
 }
 
@@ -77,8 +80,8 @@ export default function AdminModerationPanel() {
 
   const handleCreateOfficialPost = async (e: React.FormEvent) => {
     e.preventDefault();
-    const content = newPostContent.trim();
-    if (!content) {
+    const text = newPostContent.trim();
+    if (!text) {
       setFeedback('Isi pengumuman komunitas tidak boleh kosong.');
       return;
     }
@@ -90,13 +93,19 @@ export default function AdminModerationPanel() {
       const uid = authData.user?.id;
       if (!uid) throw new Error('Sesi admin tidak ditemukan.');
 
-      const { error } = await supabase.from('community_posts').insert({
+      const combinedText = newPostTitle.trim()
+        ? `[${newPostTitle.trim()}] ${text}`
+        : text;
+
+      const payload: Record<string, unknown> = {
         user_id: uid,
         author_name: 'Tim NalarPlay',
         category: newPostCategory,
-        title: newPostTitle.trim() || 'Pengumuman Resmi NalarPlay',
-        content,
-      });
+        body: text,
+      };
+      payload.title = newPostTitle.trim() || 'Pengumuman Resmi NalarPlay';
+
+      const { error } = await supabase.from('community_posts').insert(payload);
       if (error) throw new Error(error.message);
 
       setNewPostTitle('');
@@ -212,7 +221,6 @@ export default function AdminModerationPanel() {
         </div>
       )}
 
-      {/* Bagian 1: Buat Pengumuman Resmi Komunitas */}
       <form
         onSubmit={(e) => void handleCreateOfficialPost(e)}
         className="mb-6 space-y-2.5 rounded-xl border border-[#154249] bg-[#051417] p-3 text-xs"
@@ -257,7 +265,6 @@ export default function AdminModerationPanel() {
         </button>
       </form>
 
-      {/* Bagian 2: Klip Kreator */}
       <div className="mb-6">
         <div className="mb-2 flex items-center gap-2 text-xs font-bold text-zinc-300">
           <Film className="h-4 w-4 text-[#64F7B8]" />
@@ -348,7 +355,6 @@ export default function AdminModerationPanel() {
         )}
       </div>
 
-      {/* Bagian 3: Daftar & Hapus Postingan Komunitas */}
       <div>
         <div className="mb-2 flex items-center gap-2 text-xs font-bold text-zinc-300">
           <MessageSquareWarning className="h-4 w-4 text-amber-400" />
@@ -361,30 +367,34 @@ export default function AdminModerationPanel() {
           </p>
         ) : (
           <div className="space-y-2">
-            {posts.map((post) => (
-              <div
-                key={post.id}
-                className="flex items-start justify-between gap-3 rounded-xl border border-[#154249] bg-[#051417] p-3 text-xs"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="font-bold text-[#64F7B8]">
-                    {post.author_name || 'Pemain'}{' '}
-                    {post.category ? <span className="text-zinc-400">• {post.category}</span> : null}
-                  </div>
-                  {post.title && <div className="mt-0.5 font-bold text-white">{post.title}</div>}
-                  <p className="mt-0.5 line-clamp-2 text-zinc-300">{post.content}</p>
-                </div>
-                <button
-                  type="button"
-                  disabled={busyId === post.id}
-                  onClick={() => void handleDeletePost(post.id)}
-                  className="shrink-0 rounded-lg border border-rose-500/40 bg-rose-500/15 p-1.5 text-rose-300 hover:bg-rose-500/25 disabled:opacity-50"
-                  title="Hapus postingan"
+            {posts.map((post) => {
+              const postText = post.body || post.content || post.message || '';
+              const postCat = post.category || post.tag || '';
+              return (
+                <div
+                  key={post.id}
+                  className="flex items-start justify-between gap-3 rounded-xl border border-[#154249] bg-[#051417] p-3 text-xs"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-[#64F7B8]">
+                      {post.author_name || 'Pemain'}{' '}
+                      {postCat ? <span className="text-zinc-400">• {postCat}</span> : null}
+                    </div>
+                    {post.title && <div className="mt-0.5 font-bold text-white">{post.title}</div>}
+                    <p className="mt-0.5 line-clamp-2 text-zinc-300">{postText}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyId === post.id}
+                    onClick={() => void handleDeletePost(post.id)}
+                    className="shrink-0 rounded-lg border border-rose-500/40 bg-rose-500/15 p-1.5 text-rose-300 hover:bg-rose-500/25 disabled:opacity-50"
+                    title="Hapus postingan"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
