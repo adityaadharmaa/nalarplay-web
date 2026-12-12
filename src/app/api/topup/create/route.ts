@@ -39,6 +39,8 @@ export async function POST(req: NextRequest) {
     const supabase = getSupabaseAdmin();
     const prefix = provider === 'xendit' ? 'NP-XND' : 'NP-MID';
     const orderId = `${prefix}-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
+    const resolvedMidtransServerKey = (process.env.MIDTRANS_SERVER_KEY || '').trim();
+    const isSandboxByKey = resolvedMidtransServerKey.startsWith('SB-Mid-');
 
     const { data: gwCfg } = await supabase
       .from('payment_gateway_configs')
@@ -59,7 +61,7 @@ export async function POST(req: NextRequest) {
       }
       const isProd = Boolean(gwCfg?.midtrans_is_production);
       const snapBase = isProd
-        ? 'https://app.midtrans.com/snap/v1/transactions'
+        ? (!isSandboxByKey && process.env.MIDTRANS_IS_PRODUCTION === 'true' ? 'https://app.midtrans.com/snap/v1/transactions' : 'https://app.sandbox.midtrans.com/snap/v1/transactions')
         : 'https://app.sandbox.midtrans.com/snap/v1/transactions';
       const authHeader = Buffer.from(`${serverKey}:`).toString('base64');
 
@@ -92,7 +94,7 @@ export async function POST(req: NextRequest) {
       const snapData = await snapRes.json();
       if (!snapRes.ok || !snapData.redirect_url) {
         return NextResponse.json(
-          { ok: false, error: snapData.error_messages?.[0] || 'Gagal membuat transaksi Midtrans.' },
+          { ok: false, error: snapData.error_messages?.[0] || `Gagal membuat transaksi Midtrans${!resolvedMidtransServerKey ? ' (MIDTRANS_SERVER_KEY belum terpasang di Vercel)' : ''}.` },
           { status: 502 }
         );
       }
