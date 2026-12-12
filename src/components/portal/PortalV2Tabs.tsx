@@ -1575,7 +1575,7 @@ export function DompetTabView({
           <div className="mt-3 grid grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={() => onOpenTopup?.()}
+                onClick={() => void startQrisCheckout('berlian-140', '140 Berlian (+15 Bonus)', 'Rp25.000', 155)}
                 className="flex flex-col items-center justify-between rounded-2xl border border-[#174A52] bg-[#06181B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
               >
                 <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
@@ -1594,7 +1594,7 @@ export function DompetTabView({
               </button>
               <button
                 type="button"
-                onClick={() => onOpenTopup?.()}
+                onClick={() => void startQrisCheckout('berlian-50', '50 Berlian', 'Rp10.000', 50)}
                 className="flex flex-col items-center justify-between rounded-2xl border border-[#64F7B8]/40 bg-[#0A262B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
               >
                 <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
@@ -1613,7 +1613,7 @@ export function DompetTabView({
               </button>
               <button
                 type="button"
-                onClick={() => onOpenTopup?.()}
+                onClick={() => void startQrisCheckout('berlian-140', '140 Berlian (+15 Bonus)', 'Rp25.000', 155)}
                 className="flex flex-col items-center justify-between rounded-2xl border border-[#174A52] bg-[#06181B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
               >
                 <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
