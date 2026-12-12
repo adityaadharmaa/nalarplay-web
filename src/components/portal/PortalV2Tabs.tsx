@@ -1378,59 +1378,70 @@ export function DompetTabView({
   const [qrisModal, setQrisModal] = useState<{ title: string; amount: string; qrUrl: string; payUrl?: string } | null>(null);
   const [creatingOrder, setCreatingOrder] = useState(false);
 
-  const startQrisCheckout = async (pkgId: string, label: string, priceLabel: string, coinsAmt: number) => {
+  const startQrisCheckout = async (
+    pkgId: string,
+    label: string,
+    priceLabel: string,
+    coinsAmt: number,
+    bonusAmt = 0
+  ) => {
     const numericPrice = Number(String(priceLabel || '').replace(/[^0-9]/g, '')) || 10000;
-    const { data: authData } = await supabase.auth.getUser();
-    const resolvedUserId = authData.user?.id || '';
     if (creatingOrder) return;
     setCreatingOrder(true);
     try {
       const sb = getSupabaseBrowser();
       const { data: { user } } = await sb.auth.getUser();
+      if (!user?.id) {
+        throw new Error('Sesi akun belum siap. Muat ulang halaman lalu coba kembali.');
+      }
+
       const res = await fetch('/api/topup/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: resolvedUserId,
-          user_id: resolvedUserId,
+          userId: user.id,
+          userEmail: user.email || '',
+          provider: 'midtrans',
           packageId: pkgId,
-          pkgId,
-          package_id: pkgId,
           packageName: label,
-          package_name: label,
-          label,
-          price: numericPrice,
-          amount: numericPrice,
-          gross_amount: numericPrice,
-          coins: coinsAmt,
-          coinsAmt,
-          diamonds: coinsAmt,
+          amountIdr: numericPrice,
+          coinsAmount: coinsAmt,
+          bonusCoins: bonusAmt,
           currency: 'diamonds',
         }),
       });
+
       const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Gagal membuat transaksi QRIS');
-      const qrRaw = json.qr_string || json.qr_url || json.payment_url || json.redirect_url || '';
-      const qrImg = String(qrRaw).startsWith('http') && /.(png|jpg|svg)/i.test(String(qrRaw))
-        ? String(qrRaw)
-        : `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(String(qrRaw || 'NALARPLAY-QRIS'))}`;
+      if (!res.ok || json?.ok === false) {
+        throw new Error(json?.error || 'Gagal membuat transaksi pembayaran');
+      }
+
+      const payload = json?.data && typeof json.data === 'object' ? json.data : json;
+      const qrRaw =
+        payload.qr_string ||
+        payload.qr_url ||
+        payload.payment_url ||
+        payload.redirect_url ||
+        '';
+      const payLink = payload.redirect_url || payload.payment_url || '';
+      const qrImg =
+        String(qrRaw).startsWith('http') && /\.(png|jpg|jpeg|svg|webp)/i.test(String(qrRaw))
+          ? String(qrRaw)
+          : `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(String(qrRaw || payLink || 'NALARPLAY-QRIS'))}`;
+
       setQrisModal({
         title: label,
         amount: priceLabel,
         qrUrl: qrImg,
-        payUrl: json.redirect_url || json.payment_url,
+        payUrl: payLink,
       });
-    } catch (e) { {
-      const _msg = String(e instanceof Error ? e.message : "Gagal memuat pembayaran. Cek koneksi atau konfigurasi Midtrans.");
-      const _isErr = /gagal|error|tidak|belum|habis|kurang|invalid|salah/i.test(_msg);
-      const _isOk = /berhasil|aktif|sukses|masuk|tersimpan|diklaim/i.test(_msg);
+    } catch (e) {
+      console.error(e);
       setNoticeModal({
-        title: _isErr ? 'Terjadi Kendala' : _isOk ? 'Berhasil' : 'Info NalarPlay',
-        message: _msg,
-        variant: _isErr ? 'error' : _isOk ? 'success' : 'info',
+        title: 'Terjadi Kendala',
+        message: e instanceof Error ? e.message : 'Gagal membuat kode pembayaran Midtrans.',
+        variant: 'error',
       });
-    } console.error(e);
-      showToast(e instanceof Error ? e.message : 'Gagal membuat kode QRIS');
     } finally {
       setCreatingOrder(false);
     }
@@ -1601,7 +1612,7 @@ export function DompetTabView({
           <div className="mt-3 grid grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={() => void startQrisCheckout('berlian-140', '140 Berlian (+15 Bonus)', 'Rp25.000', 155)}
+                onClick={() => void startQrisCheckout('berlian-140', '140 Berlian (+15 Bonus)', 'Rp25.000', 140, 15)}
                 className="flex flex-col items-center justify-between rounded-2xl border border-[#174A52] bg-[#06181B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
               >
                 <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
@@ -1620,7 +1631,7 @@ export function DompetTabView({
               </button>
               <button
                 type="button"
-                onClick={() => void startQrisCheckout('berlian-50', '50 Berlian', 'Rp10.000', 50)}
+                onClick={() => void startQrisCheckout('berlian-50', '50 Berlian', 'Rp10.000', 50, 0)}
                 className="flex flex-col items-center justify-between rounded-2xl border border-[#64F7B8]/40 bg-[#0A262B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
               >
                 <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
@@ -1639,7 +1650,7 @@ export function DompetTabView({
               </button>
               <button
                 type="button"
-                onClick={() => void startQrisCheckout('berlian-140', '140 Berlian (+15 Bonus)', 'Rp25.000', 155)}
+                onClick={() => void startQrisCheckout('berlian-140', '140 Berlian (+15 Bonus)', 'Rp25.000', 140, 15)}
                 className="flex flex-col items-center justify-between rounded-2xl border border-[#174A52] bg-[#06181B] p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer"
               >
                 <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">

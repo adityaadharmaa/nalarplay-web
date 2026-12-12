@@ -4,13 +4,13 @@ import { getSupabaseAdmin } from '@/lib/supabaseServer';
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-  if (body && typeof body === 'object') {
-    body.userId = body.userId || body.user_id;
-    body.packageId = body.packageId || body.pkgId || body.package_id || body.id;
-    body.packageName = body.packageName || body.package_name || body.label || body.title;
-    body.amount = Number(body.amount || body.price || body.gross_amount || body.nominal || 0);
-    body.coins = Number(body.coins || body.diamonds || body.coinsAmt || body.coins_amount || 0);
-  }
+    if (body && typeof body === 'object') {
+      body.userId = body.userId || body.user_id;
+      body.packageName = body.packageName || body.package_name || body.label || 'Paket Berlian NalarPlay';
+      body.amountIdr = Number(body.amountIdr ?? body.amount ?? body.price ?? 0);
+      body.coinsAmount = Number(body.coinsAmount ?? body.diamonds ?? body.coins ?? 0);
+      body.bonusCoins = Number(body.bonusCoins ?? body.bonus ?? 0);
+    }
     const {
       userId,
       userEmail = '',
