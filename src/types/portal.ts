@@ -1,4 +1,7 @@
 export interface Profile {
+  is_banned?: boolean;
+  is_vip?: boolean;
+  email?: string | null;
   id: string;
   username: string;
   avatar_url: string | null;

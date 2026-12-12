@@ -106,6 +106,34 @@ function formatRelativeTime(iso?: string): string {
   return `${Math.floor(diffHr / 24)} hr lalu`;
 }
 
+
+function useAccountVipStatus() {
+  const [isVip, setIsVip] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getUser().then(({ data }) => {
+      const uid = data.user?.id;
+      if (!uid || !active) return;
+      supabase
+        .from('profiles')
+        .select('is_vip')
+        .eq('id', uid)
+        .maybeSingle()
+        .then(({ data: prof }) => {
+          if (active && prof) {
+            setIsVip(Boolean((prof as { is_vip?: boolean }).is_vip));
+          }
+        });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return isVip;
+}
+
 export function NotificationDrawer({
   open,
   notifications,
@@ -1370,6 +1398,7 @@ export function DompetTabView({
   onOpenTopup?: () => void;
   showToast: (msg: string) => void;
 }) {
+  const isVipMember = useAccountVipStatus();
   const [sectionOpen, setSectionOpen] = useState<'none' | 'convert' | 'topup' | 'history' | 'pass'>('topup');
   const [convertAmount, setConvertAmount] = useState(5);
   const [qrisModal, setQrisModal] = useState<{ title: string; amount: string; qrUrl: string; payUrl?: string } | null>(null);
@@ -1512,7 +1541,7 @@ export function DompetTabView({
               <Crown className="h-6 w-6" />
             </div>
             <div>
-              <p className="text-xs font-black text-white">NalarPass VIP • 100 Berlian</p>
+              <p className="text-xs font-black text-white">{isVipMember ? 'NalarPass VIP • AKTIF' : 'NalarPass VIP • 100 Berlian'}</p>
               <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-300">
                 Lencana VIP di Leaderboard, bonus langsung +500 Koin, & akses fitur eksklusif.
               </p>
@@ -1681,6 +1710,7 @@ export function ProfilTabView({
   busy: boolean;
   showToast: (msg: string) => void;
 }) {
+  const isVipMember = useAccountVipStatus();
   const [customName, setCustomName] = useState(playerName);
   const [avatarIdx, setAvatarIdx] = useState(0);
   const [coverIdx, setCoverIdx] = useState(0);
@@ -1718,6 +1748,11 @@ export function ProfilTabView({
             <span className="rounded-full bg-[#64F7B8]/15 px-3 py-1 text-[10px] font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/30">
               {isGoogleLinked ? 'Akun Google Terhubung' : 'Mode Tamu'}
             </span>
+              {isVipMember && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-black text-amber-300">
+                  <Crown className="h-3 w-3" /> MEMBER VIP
+                </span>
+              )}
           </div>
 
           <h1 className="mt-2.5 text-lg font-black text-white">{customName || playerName}</h1>

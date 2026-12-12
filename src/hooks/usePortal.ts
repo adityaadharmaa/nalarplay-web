@@ -59,8 +59,7 @@ export function usePortal() {
 
         // Perbarui baris profil yang sama (in-place update) dengan email & username Google
         const { data: existing } = await supabase
-          .from('profiles')
-          .select('id, username, email')
+          .from('profiles').select('id, username, email, is_vip, is_banned')
           .eq('id', u.id)
           .maybeSingle();
 

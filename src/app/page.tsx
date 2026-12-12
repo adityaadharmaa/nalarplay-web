@@ -1,4 +1,5 @@
 'use client';
+import BannedAccountScreen from '@/components/portal/BannedAccountScreen';
 
 import { DompetTabView, KomunitasTabView, NotificationDrawer, PesanTabView, ProfilTabView, type PortalNotificationItem } from '@/components/portal/PortalV2Tabs';
 type TabKey = 'beranda' | 'komunitas' | 'pesan' | 'dompet' | 'profil';
@@ -240,6 +241,7 @@ export default function NalarPlayPortal() {
   if (loading) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
+      {profile?.is_banned && <BannedAccountScreen email={profile.email ?? null} userId={profile.id ?? null} />}
         <img
           src="/icon.png"
           alt="NalarPlay"
