@@ -55,8 +55,8 @@ export async function POST(req: NextRequest) {
         credited: true,
         status: 'credited',
         orderId: targetOrderId,
-        diamonds: prof?.diamonds,
-        coins: prof?.coins,
+        diamonds: typeof prof?.diamonds === 'number' ? prof.diamonds : undefined,
+        coins: typeof prof?.coins === 'number' ? prof.coins : undefined,
       });
     }
 
@@ -111,8 +111,8 @@ export async function POST(req: NextRequest) {
         credited: true,
         status: 'credited',
         orderId: targetOrderId,
-        diamonds: prof?.diamonds,
-        coins: prof?.coins,
+        diamonds: typeof prof?.diamonds === 'number' ? prof.diamonds : undefined,
+        coins: typeof prof?.coins === 'number' ? prof.coins : undefined,
       });
     }
 

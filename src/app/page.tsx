@@ -69,6 +69,18 @@ export default function NalarPlayPortal() {
         if (typeof detail?.coins === 'number') {
           setCoinsOverride(detail.coins);
         }
+        const sb = getSupabaseBrowser();
+        sb.auth.getUser().then(({ data: { user } }) => {
+          if (!user?.id) return;
+          sb.from('profiles')
+            .select('diamonds, coins')
+            .eq('id', user.id)
+            .maybeSingle()
+            .then(({ data: prof }) => {
+              if (typeof prof?.diamonds === 'number') setDiamonds(prof.diamonds);
+              if (typeof prof?.coins === 'number') setCoinsOverride(prof.coins);
+            });
+        });
       };
       window.addEventListener('nalarplay:wallet-updated', onWalletUpdated);
       return () => {
