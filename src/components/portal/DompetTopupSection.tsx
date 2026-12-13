@@ -123,44 +123,29 @@ export default function DompetTopupSection({
     };
   }, []);
 
-  const broadcastLiveWallet = useCallback(async (explicitDiamonds?: number, explicitCoins?: number) => {
-    if (typeof window === 'undefined') return;
-    let finalDiamonds = explicitDiamonds;
-    let finalCoins = explicitCoins;
-
-    if (typeof finalDiamonds !== 'number') {
-      try {
-        const sb = getSupabaseBrowser();
-        const {
-          data: { user },
-        } = await sb.auth.getUser();
-        if (user?.id) {
-          const { data: prof } = await sb
-            .from('profiles')
-            .select('diamonds, coins')
-            .eq('id', user.id)
-            .maybeSingle();
-          if (typeof prof?.diamonds === 'number') finalDiamonds = prof.diamonds;
-          if (typeof prof?.coins === 'number') finalCoins = prof.coins;
-        }
-      } catch {
-        // Gunakan nilai dari response API sync
+  const broadcastLiveWallet = useCallback(
+    async (explicitDiamonds?: number, explicitCoins?: number) => {
+      if (typeof window === 'undefined') {
+        return { diamonds: explicitDiamonds, coins: explicitCoins };
       }
-    }
 
-    if (typeof finalDiamonds === 'number') {
-      window.localStorage.setItem('nalarplay_diamonds', String(finalDiamonds));
-    }
+      if (typeof explicitDiamonds === 'number') {
+        window.localStorage.setItem('nalarplay_diamonds', String(explicitDiamonds));
+      }
 
-    window.dispatchEvent(
-      new CustomEvent('nalarplay:wallet-updated', {
-        detail: {
-          diamonds: finalDiamonds,
-          coins: finalCoins,
-        },
-      })
-    );
-  }, []);
+      window.dispatchEvent(
+        new CustomEvent('nalarplay:wallet-updated', {
+          detail: {
+            diamonds: explicitDiamonds,
+            coins: explicitCoins,
+          },
+        })
+      );
+
+      return { diamonds: explicitDiamonds, coins: explicitCoins };
+    },
+    []
+  );
 
   const syncTopupStatus = useCallback(
     async (explicitOrderId?: string, silent = false) => {
