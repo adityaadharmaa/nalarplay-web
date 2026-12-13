@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
     const paymentUrl = String(snapData.redirect_url);
     const gatewayRefId = String(snapData.token || orderId);
 
-    const { error: insertErr } = await supabase.from('server_donations').insert({
+    const { error: donInsertErr } = await supabase.from('server_donations').insert({
       order_id: orderId,
       user_id: userId || null,
       donor_name: donorName,
@@ -114,8 +114,21 @@ export async function POST(req: NextRequest) {
       message: message || null,
     });
 
-    if (insertErr) {
-      return NextResponse.json({ ok: false, error: insertErr.message }, { status: 500 });
+    if (donInsertErr && userId) {
+      await supabase.from('topup_transactions').insert({
+        order_id: orderId,
+        user_id: userId,
+        user_email: userEmail,
+        provider: 'midtrans',
+        payment_channel: 'snap_hybrid',
+        package_name: 'Donasi Server NalarPlay',
+        amount_idr: amountIdr,
+        coins_amount: bonusDiamonds,
+        bonus_coins: 0,
+        status: 'pending',
+        gateway_ref_id: gatewayRefId,
+        payment_url: paymentUrl,
+      });
     }
 
     return NextResponse.json({

@@ -33,6 +33,7 @@ export default function ServerDonationSection({
   const [amountIdr, setAmountIdr] = useState<number>(10000);
   const [customInput, setCustomInput] = useState<string>('10000');
   const [donateMsg, setDonateMsg] = useState('');
+  const [modalError, setModalError] = useState<string | null>(null);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [syncingOrder, setSyncingOrder] = useState(false);
 
@@ -51,25 +52,10 @@ export default function ServerDonationSection({
 
   const loadCrowdfunding = useCallback(async () => {
     try {
-      const sb = getSupabaseBrowser();
-      const { data, error } = await sb
-        .from('server_crowdfunding')
-        .select('*')
-        .eq('id', 'main')
-        .maybeSingle();
-
-      if (!error && data) {
-        setServerCf({
-          total_idr: Number(data.total_idr || 0),
-          supporter_count: Number(data.supporter_count || 0),
-          target_idr: Number(data.target_idr || 6000000),
-          milestone_1_idr: Number(data.milestone_1_idr || 500000),
-          milestone_1_label: String(data.milestone_1_label || 'Server 1 Bulan'),
-          milestone_2_idr: Number(data.milestone_2_idr || 1500000),
-          milestone_2_label: String(data.milestone_2_label || 'Server 3 Bulan'),
-          milestone_3_idr: Number(data.milestone_3_idr || 6000000),
-          milestone_3_label: String(data.milestone_3_label || 'Server 1 Tahun'),
-        });
+      const res = await fetch('/api/donation/config', { cache: 'no-store' });
+      const json = await res.json();
+      if (json?.ok && json?.config) {
+        setServerCf((prev) => ({ ...prev, ...json.config }));
       }
     } finally {
       setLoadingCf(false);
@@ -132,17 +118,6 @@ export default function ServerDonationSection({
 
           setQrisModal(null);
           const bonusAmt = Number(json.bonusDiamonds || 0);
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(
-              new CustomEvent('nalarplay:push-notification', {
-                detail: {
-                  title: 'Donasi Server Berhasil',
-                  body: `Terima kasih atas dukungan server NalarPlay! Bonus +${bonusAmt} Berlian telah masuk ke akunmu.`,
-                  category: 'topup',
-                },
-              })
-            );
-          }
           setThankYouModal({
             title: 'Terima Kasih, Juragan!',
             message: `Donasi server telah terkonfirmasi dan tercatat di sistem. Bonus +${bonusAmt} Berlian telah ditambahkan ke akunmu!`,
@@ -190,11 +165,13 @@ export default function ServerDonationSection({
   }, [syncDonationStatus]);
 
   const handleSelectPreset = (val: number) => {
+    setModalError(null);
     setAmountIdr(val);
     setCustomInput(String(val));
   };
 
   const handleCustomAmountChange = (raw: string) => {
+    setModalError(null);
     const cleaned = raw.replace(/[^0-9]/g, '');
     setCustomInput(cleaned);
     setAmountIdr(Number(cleaned || 0));
@@ -202,8 +179,10 @@ export default function ServerDonationSection({
 
   const handleStartQrisDonation = async () => {
     if (creatingOrder) return;
+    setModalError(null);
+
     if (!amountIdr || amountIdr < 2000) {
-      showToast('Nominal donasi minimal Rp2.000.');
+      setModalError('Nominal donasi minimal Rp2.000.');
       return;
     }
 
@@ -228,7 +207,7 @@ export default function ServerDonationSection({
 
       const json = await res.json();
       if (!res.ok || !json?.ok) {
-        throw new Error(json?.error || 'Gagal membuat QRIS donasi.');
+        throw new Error(json?.error || `Gagal membuat QRIS donasi (HTTP ${res.status}).`);
       }
 
       const payUrl = String(json.paymentUrl || '');
@@ -252,7 +231,9 @@ export default function ServerDonationSection({
         orderId,
       });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal membuat pembayaran QRIS.');
+      const msg = err instanceof Error ? err.message : 'Gagal membuat pembayaran QRIS.';
+      setModalError(msg);
+      showToast(msg);
     } finally {
       setCreatingOrder(false);
     }
@@ -277,7 +258,7 @@ export default function ServerDonationSection({
             <h3 className="mt-0.5 text-sm font-black text-white">Dukung Biaya Server</h3>
             <p className="mt-0.5 text-xs text-zinc-300">
               {loadingCf ? (
-                <span className="text-zinc-400">Memuat data server dari database...</span>
+                <span className="text-zinc-400">Memuat data server...</span>
               ) : (
                 <>
                   <span className="font-extrabold text-[#64F7B8]">
@@ -290,7 +271,10 @@ export default function ServerDonationSection({
           </div>
           <button
             type="button"
-            onClick={() => setDonateModalOpen(true)}
+            onClick={() => {
+              setModalError(null);
+              setDonateModalOpen(true);
+            }}
             className="rounded-xl bg-[#113A42] px-3.5 py-2 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/40 transition hover:bg-[#174D57]"
           >
             Donasi
@@ -433,6 +417,12 @@ export default function ServerDonationSection({
                   <span>+{previewBonusDiamonds} Berlian</span>
                 </span>
               </div>
+
+              {modalError && (
+                <div className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-[11px] font-semibold text-rose-200">
+                  {modalError}
+                </div>
+              )}
 
               <button
                 type="button"
