@@ -1,22 +1,60 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { LogOut, ShieldBan } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { setCachedProfileMedia } from '@/lib/profileMediaUpload';
 
 interface BannedAccountScreenProps {
   email?: string | null;
   userId?: string | null;
 }
 
+export function clearUserLocalSessionData() {
+  if (typeof window === 'undefined') return;
+  try {
+    setCachedProfileMedia({ displayName: '', avatarUrl: '', bannerUrl: '' });
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (
+        k &&
+        (k === 'nalarplay_diamonds' ||
+          k === 'nalarplay_favorites' ||
+          k === 'nalarplay_persist_game' ||
+          k === 'nalarplay_ojol_local_backup' ||
+          k.startsWith('nalarplay_local_notifications') ||
+          k.startsWith('nalarplay_read_notif_ids'))
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      window.localStorage.removeItem(k);
+    }
+  } catch {
+    // Abaikan error storage
+  }
+}
+
 export default function BannedAccountScreen({ email, userId }: BannedAccountScreenProps) {
+  const [signingOut, setSigningOut] = useState(false);
+
   const handleSignOut = async () => {
-    await supabase.auth.signOut();
-    window.location.reload();
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // Tetap lanjutkan pembersihan sesi lokal
+    } finally {
+      clearUserLocalSessionData();
+      window.location.reload();
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-[999] flex items-center justify-center bg-[#040E10]/95 p-5 text-white backdrop-blur-md">
+    <div className="fixed inset-0 z-[999] flex items-center justify-center bg-[#040E10] p-5 text-white">
       <div className="w-full max-w-sm rounded-3xl border border-rose-500/40 bg-[#08191C] p-6 text-center shadow-2xl">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
           <ShieldBan className="h-7 w-7" />
@@ -39,11 +77,12 @@ export default function BannedAccountScreen({ email, userId }: BannedAccountScre
 
         <button
           type="button"
+          disabled={signingOut}
           onClick={() => void handleSignOut()}
-          className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-rose-500 py-3 text-xs font-black text-white transition hover:bg-rose-600 active:scale-95"
+          className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-rose-500 py-3 text-xs font-black text-white transition hover:bg-rose-600 active:scale-95 disabled:opacity-60"
         >
           <LogOut className="h-4 w-4" />
-          Keluar / Ganti Akun Google
+          {signingOut ? 'Mengalihkan Sesi...' : 'Keluar / Ganti Akun Google'}
         </button>
       </div>
     </div>

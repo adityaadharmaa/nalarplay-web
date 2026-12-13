@@ -1,5 +1,5 @@
 'use client';
-import BannedAccountScreen from '@/components/portal/BannedAccountScreen';
+import BannedAccountScreen, { clearUserLocalSessionData } from '@/components/portal/BannedAccountScreen';
 
 import { DompetTabView, KomunitasTabView, NotificationDrawer, PesanTabView, ProfilTabView } from '@/components/portal/PortalV2Tabs';
 import { usePortalNotifications } from '@/components/portal/usePortalNotifications';
@@ -284,7 +284,6 @@ export default function NalarPlayPortal() {
   if (loading) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
-      {profile?.is_banned && <BannedAccountScreen email={profile.email ?? null} userId={profile.id ?? null} />}
         <img
           src="/icon.png"
           alt="NalarPlay"
@@ -292,6 +291,15 @@ export default function NalarPlayPortal() {
         />
         <p className="text-sm text-zinc-400">Menyiapkan ruang bermain NalarPlay...</p>
       </div>
+    );
+  }
+
+  if (profile?.is_banned) {
+    return (
+      <BannedAccountScreen
+        email={profile.email ?? userEmail ?? null}
+        userId={profile.id ?? currentUserId ?? null}
+      />
     );
   }
 
@@ -621,9 +629,8 @@ return (
             try {
               const sb = getSupabaseBrowser();
               await sb.auth.signOut();
-              setCachedProfileMedia({ displayName: '', avatarUrl: '', bannerUrl: '' });
-              if (typeof window !== 'undefined') {
-                window.localStorage.removeItem('nalarplay_diamonds');
+              clearUserLocalSessionData();
+              if (typeof window !== undefined) {
                 window.location.reload();
               }
             } catch {
