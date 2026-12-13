@@ -1446,7 +1446,7 @@ export function DompetTabView({
           </div>
           <div>
             <p className="text-xs font-extrabold text-white">Tukar Berlian ke Koin</p>
-            <p className="text-[11px] text-zinc-400">Kurs aktif: 1 Berlian = 10 Koin (Sync Supabase)</p>
+            <p className="text-[11px] text-zinc-400">Kurs aktif: 1 Berlian = 10 Koin (Sync Cloud)</p>
           </div>
         </div>
         <ChevronRight className="h-4 w-4 text-zinc-400" />
@@ -2079,7 +2079,7 @@ export function ProfilTabView({
                   <p className="text-[11px] text-zinc-400">Status Sinkronisasi Cloud</p>
                   <p className="mt-0.5 font-extrabold text-white">
                     {isGoogleLinked
-                      ? 'Terhubung penuh ke Supabase Cloud (Koin, Berlian & Save Game aman)'
+                      ? 'Terhubung penuh ke Cloud (Koin, Berlian & Save Game aman)'
                       : 'Belum terhubung — hubungkan akun Google agar progres tidak hilang'}
                   </p>
                   {!isGoogleLinked && onSignInGoogle && (
