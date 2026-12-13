@@ -50,7 +50,7 @@ export default function NalarPlayPortal() {
   const [topupPackages, setTopupPackages] = useState(TOPUP_PACKAGES);
     useEffect(() => {
     let active = true;
-    fetch('/api/topup/packages', { cache: 'no-store' })
+    fetch('https://api.nalarplay.tech/topup/packages', { cache: 'no-store' })
       .then((r) => r.json())
       .then((json) => {
         if (active && Array.isArray(json?.packages) && json.packages.length > 0) {

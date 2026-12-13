@@ -1,15 +1,50 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ChevronRight, Diamond, X } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
+import { apiFetch } from '@/lib/apiClient';
 
 export interface TopupPackageItem {
   id: string;
-  coins: number;
-  bonus: number;
-  price: string;
+  coins?: number;
+  bonus?: number;
+  price?: string;
   tag?: string;
+  name?: string;
+  diamonds?: number;
+  bonusDiamonds?: number;
+  priceIdr?: number;
+  badge?: string;
+  popular?: boolean;
+  isActive?: boolean;
+}
+
+interface NormalizedPackage {
+  id: string;
+  diamonds: number;
+  bonusDiamonds: number;
+  priceIdr: number;
+  priceLabel: string;
+  badgeLabel: string;
+  popular: boolean;
+}
+
+interface TopupCreateOrder {
+  orderId: string;
+  packageId: string;
+  packageName: string;
+  diamonds: number;
+  bonusDiamonds: number;
+  totalDiamonds: number;
+  amountIdr: number;
+  status: string;
+  checkoutMode: 'qris' | 'snap' | string;
+  qrString?: string | null;
+  qrUrl?: string | null;
+  snapToken?: string | null;
+  redirectUrl?: string | null;
+  expiresAt?: string | null;
 }
 
 interface DompetTopupSectionProps {
@@ -18,16 +53,45 @@ interface DompetTopupSectionProps {
 }
 
 const FALLBACK_PACKAGES: TopupPackageItem[] = [
-  { id: 'pkg-50', coins: 50, bonus: 0, price: 'Rp10.000', tag: '50 Berlian' },
-  { id: 'pkg-150', coins: 140, bonus: 15, price: 'Rp25.000', tag: '140 Berlian' },
-  { id: 'pkg-400', coins: 300, bonus: 60, price: 'Rp50.000', tag: '300 Berlian' },
+  { id: 'pkg-50', name: '50 Berlian', diamonds: 50, bonusDiamonds: 0, priceIdr: 10000, badge: '50 Berlian' },
+  { id: 'pkg-150', name: '140 Berlian', diamonds: 140, bonusDiamonds: 15, priceIdr: 25000, badge: '140 Berlian', popular: true },
+  { id: 'pkg-400', name: '300 Berlian', diamonds: 300, bonusDiamonds: 60, priceIdr: 50000, badge: '300 Berlian' },
 ];
+
+const PENDING_TOPUP_KEY = 'nalarplay_pending_topup_order';
+
+function normalizePackages(rawList: TopupPackageItem[]): NormalizedPackage[] {
+  return rawList
+    .filter((item) => item && item.isActive !== false)
+    .map((item, idx) => {
+      const diamonds = Math.max(1, Math.round(Number(item.diamonds ?? item.coins ?? 50)));
+      const bonusDiamonds = Math.max(0, Math.round(Number(item.bonusDiamonds ?? item.bonus ?? 0)));
+      const parsedPrice =
+        typeof item.priceIdr === 'number' && item.priceIdr > 0
+          ? Math.round(item.priceIdr)
+          : Number(String(item.price || '').replace(/[^0-9]/g, '')) || 10000;
+      const priceLabel = `Rp${parsedPrice.toLocaleString('id-ID')}`;
+      const badgeLabel =
+        String(item.badge || item.name || item.tag || `${diamonds} Berlian`).trim() ||
+        `${diamonds} Berlian`;
+      return {
+        id: String(item.id || `pkg-${idx + 1}`),
+        diamonds,
+        bonusDiamonds,
+        priceIdr: parsedPrice,
+        priceLabel,
+        badgeLabel,
+        popular: typeof item.popular === 'boolean' ? item.popular : idx === 1,
+      };
+    });
+}
 
 export default function DompetTopupSection({
   packages,
   showToast,
 }: DompetTopupSectionProps) {
   const [expanded, setExpanded] = useState(true);
+  const [remotePackages, setRemotePackages] = useState<TopupPackageItem[] | null>(null);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [syncingOrder, setSyncingOrder] = useState(false);
   const [qrisModal, setQrisModal] = useState<{
@@ -35,7 +99,7 @@ export default function DompetTopupSection({
     amount: string;
     qrUrl: string;
     payUrl?: string;
-    orderId?: string;
+    orderId: string;
   } | null>(null);
   const [successModal, setSuccessModal] = useState<{
     title: string;
@@ -43,25 +107,45 @@ export default function DompetTopupSection({
     isError?: boolean;
   } | null>(null);
 
+  useEffect(() => {
+    let alive = true;
+    apiFetch<{ ok: boolean; packages?: TopupPackageItem[] }>('/api/topup/packages', {
+      cache: 'no-store',
+    })
+      .then((res) => {
+        if (alive && Array.isArray(res?.packages) && res.packages.length > 0) {
+          setRemotePackages(res.packages);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const broadcastLiveWallet = useCallback(async (explicitDiamonds?: number, explicitCoins?: number) => {
     if (typeof window === 'undefined') return;
     let finalDiamonds = explicitDiamonds;
     let finalCoins = explicitCoins;
 
-    try {
-      const sb = getSupabaseBrowser();
-      const { data: { user } } = await sb.auth.getUser();
-      if (user?.id) {
-        const { data: prof } = await sb
-          .from('profiles')
-          .select('diamonds, coins')
-          .eq('id', user.id)
-          .maybeSingle();
-        if (typeof prof?.diamonds === 'number') finalDiamonds = prof.diamonds;
-        if (typeof prof?.coins === 'number') finalCoins = prof.coins;
+    if (typeof finalDiamonds !== 'number') {
+      try {
+        const sb = getSupabaseBrowser();
+        const {
+          data: { user },
+        } = await sb.auth.getUser();
+        if (user?.id) {
+          const { data: prof } = await sb
+            .from('profiles')
+            .select('diamonds, coins')
+            .eq('id', user.id)
+            .maybeSingle();
+          if (typeof prof?.diamonds === 'number') finalDiamonds = prof.diamonds;
+          if (typeof prof?.coins === 'number') finalCoins = prof.coins;
+        }
+      } catch {
+        // Gunakan nilai dari response API sync
       }
-    } catch {
-      // Gunakan nilai explicit dari API sync jika query client tertunda
     }
 
     if (typeof finalDiamonds === 'number') {
@@ -84,56 +168,61 @@ export default function DompetTopupSection({
       const savedOrder =
         explicitOrderId ||
         qrisModal?.orderId ||
-        (typeof window !== 'undefined' ? window.localStorage.getItem('nalarplay_pending_topup_order') || '' : '');
+        (typeof window !== 'undefined' ? window.localStorage.getItem(PENDING_TOPUP_KEY) || '' : '');
+
+      if (!savedOrder) return;
 
       setSyncingOrder(true);
       try {
-        const sb = getSupabaseBrowser();
-        const { data: { user } } = await sb.auth.getUser();
-        if (!savedOrder && !user?.id) return;
-
-        const res = await fetch('/api/topup/sync', {
+        const json = await apiFetch<{
+          ok: boolean;
+          orderId: string;
+          status: string;
+          alreadyCredited?: boolean;
+          creditedDiamonds?: number;
+          wallet?: { diamonds?: number; coins?: number };
+        }>('/api/topup/sync', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            orderId: savedOrder || undefined,
-            userId: user?.id || undefined,
-          }),
+          body: JSON.stringify({ orderId: savedOrder }),
         });
-        const json = await res.json();
 
-        if (json?.ok && json?.credited) {
+        if (json?.status === 'paid') {
           if (typeof window !== 'undefined') {
-            window.localStorage.removeItem('nalarplay_pending_topup_order');
+            window.localStorage.removeItem(PENDING_TOPUP_KEY);
           }
-          await broadcastLiveWallet(
-            typeof json.diamonds === 'number' ? json.diamonds : undefined,
-            typeof json.coins === 'number' ? json.coins : undefined
-          );
+
+          const nextDiamonds =
+            typeof json.wallet?.diamonds === 'number' ? json.wallet.diamonds : undefined;
+          const nextCoins =
+            typeof json.wallet?.coins === 'number' ? json.wallet.coins : undefined;
+
+          await broadcastLiveWallet(nextDiamonds, nextCoins);
           setQrisModal(null);
+
           if (typeof window !== 'undefined') {
             window.dispatchEvent(
               new CustomEvent('nalarplay:push-notification', {
                 detail: {
                   title: 'Top-Up Berlian Berhasil',
                   body:
-                    typeof json.diamonds === 'number'
-                      ? `Pembayaran terkonfirmasi! Saldo aktifmu sekarang ${json.diamonds} Berlian.`
+                    typeof nextDiamonds === 'number'
+                      ? `Pembayaran terkonfirmasi! Saldo aktifmu sekarang ${nextDiamonds} Berlian.`
                       : 'Pembayaran telah terkonfirmasi dan Berlian telah masuk ke akunmu.',
                   category: 'topup',
                 },
               })
             );
           }
+
           setSuccessModal({
             title: 'Top-Up Berhasil!',
             message:
-              typeof json.diamonds === 'number'
-                ? `Pembayaran terkonfirmasi! Saldo kamu sekarang ${json.diamonds} Berlian.`
-                : 'Pembayaran terkonfirmasi dan saldo berhasil ditambahkan ke akunmu!',
+              typeof nextDiamonds === 'number'
+                ? `Pembayaran terkonfirmasi! Saldo kamu sekarang ${nextDiamonds} Berlian.`
+                : 'Pembayaran terkonfirmasi dan saldo Berlian berhasil ditambahkan ke akunmu!',
           });
         } else if (!silent) {
-          showToast(json?.error || `Status transaksi: ${json?.status || 'menunggu pembayaran'}`);
+          showToast(`Status transaksi: ${json?.status || 'menunggu pembayaran'}`);
         }
       } catch (err) {
         if (!silent) {
@@ -151,7 +240,7 @@ export default function DompetTopupSection({
     const params = new URLSearchParams(window.location.search);
     const isFinish = params.get('topup') === 'finish';
     const urlOrderId = params.get('order_id') || '';
-    const pendingOrder = window.localStorage.getItem('nalarplay_pending_topup_order') || '';
+    const pendingOrder = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
 
     if (isFinish || urlOrderId) {
       void syncTopupStatus(urlOrderId || pendingOrder, false);
@@ -165,7 +254,7 @@ export default function DompetTopupSection({
     }
 
     const onReturnFocus = () => {
-      const activeOrder = window.localStorage.getItem('nalarplay_pending_topup_order') || '';
+      const activeOrder = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
       if (activeOrder) {
         void syncTopupStatus(activeOrder, true);
       }
@@ -175,72 +264,92 @@ export default function DompetTopupSection({
   }, [syncTopupStatus]);
 
   const startQrisCheckout = useCallback(
-    async (
-      pkgId: string,
-      label: string,
-      priceLabel: string,
-      coinsAmt: number,
-      bonusAmt = 0
-    ) => {
-      const numericPrice = Number(String(priceLabel || '').replace(/[^0-9]/g, '')) || 10000;
+    async (pkgId: string, fallbackLabel: string, fallbackPriceLabel: string) => {
       if (creatingOrder) return;
       setCreatingOrder(true);
       try {
         const sb = getSupabaseBrowser();
-        const { data: { user } } = await sb.auth.getUser();
+        const {
+          data: { user },
+        } = await sb.auth.getUser();
         if (!user?.id) {
           throw new Error('Sesi akun belum siap. Muat ulang halaman lalu coba kembali.');
         }
 
-        const res = await fetch('/api/topup/create', {
+        const displayName =
+          String(
+            user.user_metadata?.full_name ||
+              user.user_metadata?.name ||
+              user.email?.split('@')[0] ||
+              ''
+          ).trim() || undefined;
+
+        const res = await apiFetch<{
+          ok: boolean;
+          order: TopupCreateOrder;
+        }>('/api/topup/create', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            userId: user.id,
-            userEmail: user.email || '',
-            provider: 'midtrans',
             packageId: pkgId,
-            packageName: label,
-            amountIdr: numericPrice,
-            coinsAmount: coinsAmt,
-            bonusCoins: bonusAmt,
-            currency: 'diamonds',
+            customerName: displayName,
+            customerEmail: user.email || undefined,
           }),
         });
 
-        const json = await res.json();
-        if (!res.ok || json?.ok === false) {
-          throw new Error(json?.error || 'Gagal membuat transaksi pembayaran.');
+        const order = res.order;
+        if (!order?.orderId) {
+          throw new Error('Respons order dari server tidak valid.');
         }
 
-        const payload = json?.data && typeof json.data === 'object' ? json.data : json;
-        const qrRaw =
-          payload.paymentUrl ||
-          payload.redirect_url ||
-          payload.payment_url ||
-          payload.qr_url ||
-          payload.qr_string ||
-          '';
-        const payLink = payload.paymentUrl || payload.redirect_url || payload.payment_url || '';
-        const qrImg =
-          String(qrRaw).startsWith('http') && /\.(png|jpg|jpeg|svg|webp)/i.test(String(qrRaw))
-            ? String(qrRaw)
-            : `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
-                String(qrRaw || payLink || 'NALARPLAY-QRIS')
-              )}`;
-
-        const createdOrderId = String(payload.orderId || json.orderId || '');
-        if (createdOrderId && typeof window !== 'undefined') {
-          window.localStorage.setItem('nalarplay_pending_topup_order', createdOrderId);
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem(PENDING_TOPUP_KEY, order.orderId);
         }
+
+        const amountLabel =
+          typeof order.amountIdr === 'number' && order.amountIdr > 0
+            ? `Rp${order.amountIdr.toLocaleString('id-ID')}`
+            : fallbackPriceLabel;
+        const titleLabel =
+          order.packageName ||
+          (order.totalDiamonds ? `${order.totalDiamonds} Berlian` : fallbackLabel);
+
+        const qrImg = order.qrUrl
+          ? String(order.qrUrl)
+          : `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
+              String(order.qrString || order.redirectUrl || order.orderId)
+            )}`;
 
         setQrisModal({
-          title: label,
-          amount: priceLabel,
+          title: titleLabel,
+          amount: amountLabel,
           qrUrl: qrImg,
-          payUrl: payLink,
-          orderId: createdOrderId,
+          payUrl: order.redirectUrl || undefined,
+          orderId: order.orderId,
         });
+
+        if (order.checkoutMode === 'snap' && order.snapToken && typeof window !== 'undefined') {
+          const snapObj = (
+            window as unknown as {
+              snap?: {
+                pay?: (
+                  token: string,
+                  callbacks?: {
+                    onSuccess?: () => void;
+                    onPending?: () => void;
+                    onClose?: () => void;
+                  }
+                ) => void;
+              };
+            }
+          ).snap;
+          if (typeof snapObj?.pay === 'function') {
+            snapObj.pay(order.snapToken, {
+              onSuccess: () => void syncTopupStatus(order.orderId, false),
+              onPending: () => void syncTopupStatus(order.orderId, true),
+              onClose: () => void syncTopupStatus(order.orderId, true),
+            });
+          }
+        }
       } catch (e) {
         setSuccessModal({
           title: 'Terjadi Kendala',
@@ -251,7 +360,7 @@ export default function DompetTopupSection({
         setCreatingOrder(false);
       }
     },
-    [creatingOrder]
+    [creatingOrder, syncTopupStatus]
   );
 
   useEffect(() => {
@@ -260,19 +369,15 @@ export default function DompetTopupSection({
       const detail = (
         ev as CustomEvent<{
           pkgId: string;
-          label: string;
-          priceLabel: string;
-          coinsAmt: number;
-          bonusAmt?: number;
+          label?: string;
+          priceLabel?: string;
         }>
       ).detail;
       if (!detail?.pkgId) return;
       void startQrisCheckout(
         detail.pkgId,
-        detail.label,
-        detail.priceLabel,
-        detail.coinsAmt,
-        detail.bonusAmt ?? 0
+        detail.label || 'Paket Berlian',
+        detail.priceLabel || ''
       );
     };
     window.addEventListener('nalarplay:start-checkout', onExternalCheckout);
@@ -284,7 +389,15 @@ export default function DompetTopupSection({
     void broadcastLiveWallet();
   };
 
-  const activePackages = packages && packages.length > 0 ? packages : FALLBACK_PACKAGES;
+  const activePackages = useMemo(() => {
+    const sourceList =
+      remotePackages && remotePackages.length > 0
+        ? remotePackages
+        : packages && packages.length > 0
+          ? packages
+          : FALLBACK_PACKAGES;
+    return normalizePackages(sourceList);
+  }, [packages, remotePackages]);
 
   return (
     <>
@@ -312,43 +425,41 @@ export default function DompetTopupSection({
 
         {expanded && (
           <div className="mt-3 grid grid-cols-3 gap-2">
-            {activePackages.map((pkg, idx) => {
+            {activePackages.map((pkg) => {
               const fullLabel =
-                pkg.bonus > 0
-                  ? `${pkg.coins} Berlian (+${pkg.bonus} Bonus)`
-                  : `${pkg.coins} Berlian`;
+                pkg.bonusDiamonds > 0
+                  ? `${pkg.diamonds} Berlian (+${pkg.bonusDiamonds} Bonus)`
+                  : `${pkg.diamonds} Berlian`;
               return (
                 <button
-                  key={pkg.id || idx}
+                  key={pkg.id}
                   type="button"
                   disabled={creatingOrder}
-                  onClick={() =>
-                    void startQrisCheckout(pkg.id, fullLabel, pkg.price, pkg.coins, pkg.bonus)
-                  }
+                  onClick={() => void startQrisCheckout(pkg.id, fullLabel, pkg.priceLabel)}
                   className={`flex flex-col items-center justify-between rounded-2xl border p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer disabled:opacity-60 ${
-                    idx === 1
+                    pkg.popular
                       ? 'border-[#64F7B8]/40 bg-[#0A262B]'
                       : 'border-[#174A52] bg-[#06181B]'
                   }`}
                 >
                   <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
-                    {pkg.tag || `${pkg.coins} Berlian`}
+                    {pkg.badgeLabel}
                   </span>
                   <div className="my-2 flex flex-col items-center">
                     <div className="flex items-center gap-1 text-base font-black text-white">
                       <Diamond className="h-3.5 w-3.5 text-cyan-300" />
-                      <span>{pkg.coins}</span>
+                      <span>{pkg.diamonds}</span>
                     </div>
-                    {pkg.bonus > 0 ? (
+                    {pkg.bonusDiamonds > 0 ? (
                       <span className="mt-0.5 text-[9px] font-bold text-cyan-300">
-                        +{pkg.bonus} Bonus
+                        +{pkg.bonusDiamonds} Bonus
                       </span>
                     ) : (
                       <span className="mt-0.5 text-[9px] text-transparent select-none">-</span>
                     )}
                   </div>
                   <span className="w-full rounded-xl bg-[#64F7B8] py-1 text-[10px] font-black text-[#041417]">
-                    {pkg.price}
+                    {pkg.priceLabel}
                   </span>
                 </button>
               );
@@ -379,7 +490,7 @@ export default function DompetTopupSection({
               />
             </div>
             <p className="mt-2.5 text-[11px] text-zinc-300">
-              Scan kode QRIS di atas atau buka halaman pembayaran QRIS. Saldo Berlian masuk otomatis setelah terbayar.
+              Scan kode QRIS di atas atau buka halaman pembayaran. Saldo Berlian masuk otomatis setelah terbayar.
             </p>
             {qrisModal.payUrl && (
               <a
