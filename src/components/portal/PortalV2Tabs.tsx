@@ -1544,98 +1544,7 @@ export function DompetTabView({
         )}
       </div>
 
-      <div className="overflow-hidden rounded-3xl border border-[#184B54] bg-[#081E22]">
-        <button
-          type="button"
-          onClick={() => setSectionOpen(sectionOpen === 'topup' ? 'none' : 'topup')}
-          className="flex w-full items-center justify-between border-b border-[#143D45] p-4 text-left"
-        >
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#64F7B8]/15 text-[#64F7B8]">
-              <Diamond className="h-5 w-5" />
-            </div>
-            <DompetTopupSection packages={packages} showToast={showToast} />
-          </div>
-          <ChevronRight className="h-4 w-4 text-zinc-400" />
-        </button>
-
-        {sectionOpen === 'topup' && (
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {(packages && packages.length > 0
-              ? packages
-              : [
-                  { id: 'pkg-50', coins: 50, bonus: 0, price: 'Rp10.000', tag: '50 Berlian' },
-                  { id: 'pkg-150', coins: 140, bonus: 15, price: 'Rp25.000', tag: '140 Berlian' },
-                  { id: 'pkg-400', coins: 300, bonus: 60, price: 'Rp50.000', tag: '300 Berlian' },
-                ]
-            ).map((pkg, idx) => {
-              const fullLabel =
-                pkg.bonus > 0
-                  ? `${pkg.coins} Berlian (+${pkg.bonus} Bonus)`
-                  : `${pkg.coins} Berlian`;
-              return (
-                <button
-                  key={pkg.id || idx}
-                  type="button"
-                  onClick={() => void triggerTopupCheckout(pkg.id, fullLabel, pkg.price, pkg.coins, pkg.bonus)}
-                  className={`flex flex-col items-center justify-between rounded-2xl border p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer ${
-                    idx === 1
-                      ? 'border-[#64F7B8]/40 bg-[#0A262B]'
-                      : 'border-[#174A52] bg-[#06181B]'
-                  }`}
-                >
-                  <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[9px] font-bold text-[#64F7B8]">
-                    {pkg.tag || `${pkg.coins} Berlian`}
-                  </span>
-                  <div className="my-2 flex flex-col items-center">
-                    <div className="flex items-center gap-1 text-base font-black text-white">
-                      <Diamond className="h-3.5 w-3.5 text-cyan-300" />
-                      <span>{pkg.coins}</span>
-                    </div>
-                    {pkg.bonus > 0 ? (
-                      <span className="mt-0.5 text-[9px] font-bold text-cyan-300">+{pkg.bonus} Bonus</span>
-                    ) : (
-                      <span className="mt-0.5 text-[9px] text-transparent select-none">-</span>
-                    )}
-                  </div>
-                  <span className="w-full rounded-xl bg-[#64F7B8] py-1 text-[10px] font-black text-[#041417]">
-                    {pkg.price}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setSectionOpen(sectionOpen === 'history' ? 'none' : 'history')}
-          className="flex w-full items-center justify-between p-4 text-left"
-        >
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-400/15 text-[#64F7B8]">
-              <History className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-xs font-extrabold text-white">Riwayat</p>
-              <p className="text-[11px] text-zinc-400">Riwayat transaksi koin, bonus absen, dan berlian.</p>
-            </div>
-          </div>
-          <ChevronRight className="h-4 w-4 text-zinc-400" />
-        </button>
-
-        {sectionOpen === 'history' && (
-          <div className="border-t border-[#143D45] bg-[#061619] p-3.5 text-xs text-zinc-300">
-            <div className="flex items-center justify-between py-1">
-              <span>Saldo Koin Aktif Terverifikasi</span>
-              <span className="font-black text-[#64F7B8]">{coins} Koin</span>
-            </div>
-            <p className="mt-1 text-[11px] text-zinc-400">
-              Semua mutasi top-up QRIS, konversi berlian, & donasi tercatat otomatis di server Supabase NalarPlay.
-            </p>
-          </div>
-        )}
-      </div>
+      <DompetTopupSection packages={packages} showToast={showToast} />
 
       
     
@@ -1823,7 +1732,6 @@ export function ProfilTabView({
     }
   };
 
-  const referralCode = `NALAR-${(customName || playerName || 'PLAY').replace(/[^a-zA-Z0-9]/g, '').slice(0, 5).toUpperCase()}88`;
   const favoriteGames = allGames.filter((g) => favorites.includes(g.slug));
   const activeAvatar = AVATAR_PRESETS[avatarIdx] || AVATAR_PRESETS[0];
   const activeCover = COVER_PRESETS[coverIdx] || COVER_PRESETS[0];
@@ -1835,7 +1743,9 @@ export function ProfilTabView({
           className={`relative h-32 bg-gradient-to-r ${activeCover.cls} bg-cover bg-center p-3`}
           style={bannerUrl ? { backgroundImage: `url(${bannerUrl})` } : undefined}
         >
-          {bannerUrl && <div className="absolute inset-0 bg-gradient-to-t from-[#081E22] via-black/25 to-black/30" />}
+          {bannerUrl && (
+            <div className="absolute inset-0 bg-gradient-to-t from-[#081E22] via-black/25 to-black/30" />
+          )}
 
           <div className="relative z-10 flex items-center justify-between gap-2">
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-black/55 px-2.5 py-1.5 text-[11px] font-bold text-white backdrop-blur transition hover:bg-black/75">
@@ -1905,19 +1815,8 @@ export function ProfilTabView({
             </div>
           </div>
 
-          <div className="mt-2.5 flex items-start justify-between gap-2">
-            <div>
-              <h1 className="text-lg font-black text-white">{customName || playerName}</h1>
-              <p className="text-xs text-zinc-400">{playerEmail || 'Progres tersimpan di perangkat & cloud'}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveSubModal('akun')}
-              className="rounded-xl border border-[#1B525C] bg-[#0B262B] px-3 py-1.5 text-[11px] font-extrabold text-zinc-200 transition hover:border-[#64F7B8]/50 hover:text-white"
-            >
-              Pengaturan
-            </button>
-          </div>
+          <h1 className="mt-2.5 text-lg font-black text-white">{customName || playerName}</h1>
+          <p className="text-xs text-zinc-400">{playerEmail || 'Progres tersimpan di perangkat & cloud'}</p>
 
           {editIdentityOpen && (
             <div className="mt-3 space-y-3 rounded-2xl border border-[#1B525C] bg-[#061619] p-3 text-xs">
@@ -2015,9 +1914,9 @@ export function ProfilTabView({
                       setBannerUrl('');
                       setCoverIdx((prev) => (prev + 1) % COVER_PRESETS.length);
                     }}
-                    className="ml-auto rounded-xl border border-[#1E5964] bg-[#0B292E] px-3 py-1.5 font-bold text-[#64F7B8]"
+                    className="ml-auto rounded-xl bg-[#10343B] px-2.5 py-1 text-[11px] font-bold text-[#64F7B8]"
                   >
-                    Ganti Warna Sampul
+                    Ganti Sampul
                   </button>
                 </div>
               </div>
@@ -2027,46 +1926,79 @@ export function ProfilTabView({
       </div>
 
       {/* Ringkasan Statistik */}
-      <div className="grid grid-cols-3 rounded-3xl border border-[#184B54] bg-[#081E22] p-3 text-center">
+      <div className="grid grid-cols-3 divide-x divide-[#17464F] rounded-2xl border border-[#184B54] bg-[#081E22] py-3.5 text-center">
         <div>
-          <p className="text-base font-black text-white">{gamesCount}</p>
-          <p className="text-[11px] text-zinc-400">Permainan</p>
-        </div>
-        <div className="border-x border-[#16454E]">
-          <p className="text-base font-black text-cyan-300">{isGoogleLinked ? 'Aktif' : 'Lokal'}</p>
-          <p className="text-[11px] text-zinc-400">Cloud Save</p>
+          <p className="text-base font-black text-white">{Math.max(1, gamesCount)}</p>
+          <p className="mt-0.5 text-[11px] text-zinc-400">Permainan</p>
         </div>
         <div>
-          <p className="text-base font-black text-amber-300">{coins}</p>
-          <p className="text-[11px] text-zinc-400">Koin</p>
+          <p className="text-base font-black text-sky-300">{isGoogleLinked ? 'Aktif' : 'Lokal'}</p>
+          <p className="mt-0.5 text-[11px] text-zinc-400">Cloud Save</p>
+        </div>
+        <div>
+          <p className="text-base font-black text-[#64F7B8]">{coins}</p>
+          <p className="mt-0.5 text-[11px] text-zinc-400">Koin</p>
         </div>
       </div>
 
-      {/* Menu Cepat Profil */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <button
-          type="button"
-          onClick={() => setActiveSubModal('akun')}
-          className="flex items-center justify-between rounded-2xl border border-[#184B54] bg-[#081E22] p-3.5 text-left transition hover:border-[#64F7B8]/40"
-        >
-          <div>
-            <p className="text-xs font-black text-white">Pengaturan Akun</p>
-            <p className="mt-0.5 text-[11px] text-zinc-400">Foto, profil & logout</p>
-          </div>
-          <ShieldCheck className="h-4 w-4 text-[#64F7B8]" />
-        </button>
+      {/* Misi Harian Otomatis */}
+      <ReferralMissionsCard userId={''} isGoogleLinked={isGoogleLinked} showToast={showToast} />
 
-        <button
-          type="button"
-          onClick={() => setActiveSubModal('misi')}
-          className="flex items-center justify-between rounded-2xl border border-[#184B54] bg-[#081E22] p-3.5 text-left transition hover:border-[#64F7B8]/40"
-        >
-          <div>
-            <p className="text-xs font-black text-white">Misi & Referral</p>
-            <p className="mt-0.5 text-[11px] text-zinc-400">Klaim koin harian</p>
-          </div>
-          <Gift className="h-4 w-4 text-amber-300" />
-        </button>
+      {/* Daftar Menu Profil Lengkap */}
+      <div className="divide-y divide-[#143D45] overflow-hidden rounded-3xl border border-[#184B54] bg-[#081E22]">
+        {[
+          {
+            key: 'akun' as const,
+            title: 'Akun',
+            desc: 'Foto profil, banner, keamanan & logout.',
+            icon: Settings,
+          },
+          {
+            key: 'koleksi' as const,
+            title: 'Koleksi',
+            desc: `${favoriteGames.length} game favorit tersimpan.`,
+            icon: Bookmark,
+          },
+          {
+            key: 'prestasi' as const,
+            title: 'Prestasi Pemain',
+            desc: 'Peringkat, rekor armada, dan lencana.',
+            icon: Trophy,
+          },
+          {
+            key: 'misi' as const,
+            title: 'Absen Harian',
+            desc: 'Klaim bonus koin harianmu setiap hari.',
+            icon: Gift,
+          },
+          {
+            key: 'klip' as const,
+            title: 'Klip untuk NalarPlay',
+            desc: 'Unggah klip TikTok/Shorts dan dapat koin.',
+            icon: Video,
+          },
+        ].map((item) => {
+          const IconComp = item.icon;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setActiveSubModal(item.key)}
+              className="flex w-full items-center justify-between p-4 text-left transition hover:bg-[#0B262B]"
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#0D3037] text-[#64F7B8]">
+                  <IconComp className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-extrabold text-white">{item.title}</p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">{item.desc}</p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 text-zinc-400" />
+            </button>
+          );
+        })}
       </div>
 
       {/* Modal Sub-Menu Profil */}
@@ -2078,7 +2010,7 @@ export function ProfilTabView({
                 {activeSubModal === 'akun' && 'Pengaturan Akun'}
                 {activeSubModal === 'koleksi' && 'Koleksi Game Favorit'}
                 {activeSubModal === 'prestasi' && 'Lencana & Prestasi'}
-                {activeSubModal === 'misi' && 'Misi Harian & Undangan'}
+                {activeSubModal === 'misi' && 'Absen Harian'}
                 {activeSubModal === 'klip' && 'Program Kreator Klip'}
               </h3>
               <button
@@ -2281,27 +2213,6 @@ export function ProfilTabView({
                   >
                     Klaim
                   </button>
-                </div>
-
-                <div className="rounded-2xl border border-[#184B54] bg-[#061619] p-3">
-                  <p className="font-extrabold text-white">Kode Undangan Teman</p>
-                  <p className="mt-0.5 text-[11px] text-zinc-400">
-                    Bagikan kode undanganmu untuk mendapatkan bonus koin saat teman bergabung.
-                  </p>
-                  <div className="mt-2 flex items-center justify-between rounded-xl bg-[#0A252A] px-3 py-2">
-                    <span className="font-mono font-black tracking-wider text-[#64F7B8]">{referralCode}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(referralCode);
-                        showToast(`Kode undangan ${referralCode} disalin!`);
-                      }}
-                      className="flex items-center gap-1 text-[11px] font-bold text-white"
-                    >
-                      <Copy className="h-3.5 w-3.5 text-[#64F7B8]" />
-                      <span>Salin</span>
-                    </button>
-                  </div>
                 </div>
               </div>
             )}
