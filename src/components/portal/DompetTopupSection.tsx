@@ -119,7 +119,7 @@ export default function DompetTopupSection({
                   body:
                     typeof json.diamonds === 'number'
                       ? `Pembayaran terkonfirmasi! Saldo aktifmu sekarang ${json.diamonds} Berlian.`
-                      : 'Pembayaran Midtrans terkonfirmasi dan Berlian telah masuk ke akunmu.',
+                      : 'Pembayaran telah terkonfirmasi dan Berlian telah masuk ke akunmu.',
                   category: 'topup',
                 },
               })
@@ -244,7 +244,7 @@ export default function DompetTopupSection({
       } catch (e) {
         setSuccessModal({
           title: 'Terjadi Kendala',
-          message: e instanceof Error ? e.message : 'Gagal membuat kode pembayaran Midtrans.',
+          message: e instanceof Error ? e.message : 'Gagal membuat kode pembayaran QRIS.',
           isError: true,
         });
       } finally {
@@ -379,7 +379,7 @@ export default function DompetTopupSection({
               />
             </div>
             <p className="mt-2.5 text-[11px] text-zinc-300">
-              Scan kode QRIS di atas atau buka halaman pembayaran Midtrans. Saldo Berlian masuk otomatis setelah terbayar.
+              Scan kode QRIS di atas atau buka halaman pembayaran QRIS. Saldo Berlian masuk otomatis setelah terbayar.
             </p>
             {qrisModal.payUrl && (
               <a

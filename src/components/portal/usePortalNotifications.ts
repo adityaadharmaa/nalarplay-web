@@ -35,6 +35,12 @@ function readIdsKey(uid: string) {
   return `nalarplay_read_notif_ids_${uid}`;
 }
 
+function sanitizeNotifCopy(text: string): string {
+  return text
+    .replace(/pembayaran\s+midtrans/gi, 'Pembayaran')
+    .replace(/\bmidtrans\b/gi, 'QRIS');
+}
+
 function formatRelativeTime(iso?: string | null): string {
   if (!iso) return 'Baru saja';
   const ts = Date.parse(iso);
@@ -144,8 +150,8 @@ export function usePortalNotifications() {
         const id = String(row.id);
         return {
           id,
-          title: String(row.title || 'Notifikasi NalarPlay'),
-          body: String(row.body || ''),
+          title: sanitizeNotifCopy(String(row.title || 'Notifikasi NalarPlay')),
+          body: sanitizeNotifCopy(String(row.body || '')),
           time: formatRelativeTime(row.created_at ? String(row.created_at) : null),
           unread: !Boolean(row.is_read) && !readSet.has(id),
         };
@@ -181,8 +187,8 @@ export function usePortalNotifications() {
     const tempId = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newItem: PortalNotificationItem = {
       id: tempId,
-      title: payload.title,
-      body: payload.body,
+      title: sanitizeNotifCopy(payload.title),
+      body: sanitizeNotifCopy(payload.body),
       time: 'Baru saja',
       unread: true,
     };
@@ -200,8 +206,8 @@ export function usePortalNotifications() {
         .from('portal_notifications')
         .insert({
           user_id: uid,
-          title: payload.title,
-          body: payload.body,
+          title: sanitizeNotifCopy(payload.title),
+          body: sanitizeNotifCopy(payload.body),
           category: payload.category || 'system',
           is_read: false,
         })
