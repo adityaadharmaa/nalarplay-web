@@ -368,14 +368,8 @@ export default function AdminGatewayTab({
               className="w-full rounded-xl border border-[#1B535D] bg-[#051214] px-3 py-2 text-white"
             />
           </div>
-          <div>
-            <label className="mb-1 block text-[10px] font-bold text-zinc-400">Nilai 1 Koin Donasi (Rp)</label>
-            <input
-              type="number"
-              value={cfForm.coin_to_idr_rate}
-              onChange={(e) => setCfForm({ ...cfForm, coin_to_idr_rate: Number(e.target.value) })}
-              className="w-full rounded-xl border border-[#1B535D] bg-[#051214] px-3 py-2 text-white"
-            />
+          <div className="flex items-center rounded-xl border border-[#1B535D] bg-[#051214] px-3 py-2 text-[10px] text-zinc-400">
+            Metode Donasi: QRIS Rupiah Otomatis (+1 Berlian / Rp1.000)
           </div>
         </div>
 

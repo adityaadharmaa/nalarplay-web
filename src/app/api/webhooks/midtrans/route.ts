@@ -32,6 +32,31 @@ export async function POST(req: NextRequest) {
       transaction_status === 'settlement' ||
       (transaction_status === 'capture' && (!fraud_status || fraud_status === 'accept'));
 
+    if (String(order_id || '').startsWith('NP-DON-')) {
+      if (isPaid) {
+        const { data, error } = await supabase.rpc('credit_server_donation_by_order_id', {
+          p_order_id: order_id,
+          p_gateway_ref: transaction_id || '',
+          p_raw_webhook: payload,
+        });
+        if (error) {
+          return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+        }
+        return NextResponse.json({ ok: true, result: data });
+      }
+      if (['deny', 'cancel', 'expire'].includes(transaction_status)) {
+        await supabase
+          .from('server_donations')
+          .update({
+            status: transaction_status === 'expire' ? 'expired' : 'failed',
+            raw_webhook: payload,
+          })
+          .eq('order_id', order_id)
+          .neq('status', 'paid');
+      }
+      return NextResponse.json({ ok: true, status: transaction_status });
+    }
+
     if (isPaid) {
       const { data, error } = await supabase.rpc('credit_topup_by_order_id', {
         p_order_id: order_id,

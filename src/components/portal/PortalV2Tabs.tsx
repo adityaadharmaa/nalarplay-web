@@ -1,4 +1,5 @@
 'use client';
+import ServerDonationSection from '@/components/portal/ServerDonationSection';
 import DompetTopupSection from './DompetTopupSection';
 
 function triggerTopupCheckout(
@@ -590,68 +591,8 @@ export function KomunitasTabView({
         </div>
       </div>
 
-      {/* Server Support Crowdfunding Bento */}
-      <div className="rounded-3xl border border-[#1B525C] bg-[#092024]/90 p-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <p className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
-              INFRASTRUKTUR CLOUD NALARPLAY
-            </p>
-            <h3 className="mt-0.5 text-sm font-black text-white">Dukung Biaya Server</h3>
-            <p className="mt-0.5 text-xs text-zinc-300">
-              {loadingServerCf ? (
-                <span className="text-zinc-400">Memuat data server dari database...</span>
-              ) : (
-                <>
-                  <span className="font-extrabold text-[#64F7B8]">
-                    Rp{totalServerIdr.toLocaleString('id-ID')}
-                  </span>{' '}
-                  dari Rp{serverCf.target_idr.toLocaleString('id-ID')} · {supporterCount} pendukung
-                </>
-              )}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setDonateModalOpen(true)}
-            className="rounded-xl bg-[#113A42] px-3.5 py-2 text-xs font-extrabold text-[#64F7B8] ring-1 ring-[#64F7B8]/40"
-          >
-            Donasi
-          </button>
-        </div>
-
-        <div className="mt-3.5">
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#051316] p-0.5 ring-1 ring-[#184B54]">
-            <div
-              style={{ width: `${serverProgressPct}%` }}
-              className="h-full rounded-full bg-gradient-to-r from-[#64F7B8] to-sky-400 transition-all"
-            />
-          </div>
-          <div className="mt-2.5 space-y-1.5 text-[11px]">
-            <div className={`flex items-center justify-between ${totalServerIdr >= serverCf.milestone_1_idr ? 'text-[#64F7B8]' : 'text-zinc-400'}`}>
-              <span className="flex items-center gap-1.5 font-bold">
-                {totalServerIdr >= serverCf.milestone_1_idr && <CheckCircle2 className="h-3.5 w-3.5" />}
-                <span>Rp{serverCf.milestone_1_idr.toLocaleString('id-ID')} · {serverCf.milestone_1_label}</span>
-              </span>
-              <span className="font-extrabold">{totalServerIdr >= serverCf.milestone_1_idr ? 'Tercapai' : 'Target Berikutnya'}</span>
-            </div>
-            <div className={`flex items-center justify-between ${totalServerIdr >= serverCf.milestone_2_idr ? 'text-[#64F7B8]' : 'text-zinc-400'}`}>
-              <span className="flex items-center gap-1.5 font-bold">
-                {totalServerIdr >= serverCf.milestone_2_idr && <CheckCircle2 className="h-3.5 w-3.5" />}
-                <span>Rp{serverCf.milestone_2_idr.toLocaleString('id-ID')} · {serverCf.milestone_2_label}</span>
-              </span>
-              <span className="font-extrabold">{totalServerIdr >= serverCf.milestone_2_idr ? 'Tercapai' : 'Target Berikutnya'}</span>
-            </div>
-            <div className={`flex items-center justify-between ${totalServerIdr >= serverCf.milestone_3_idr ? 'text-[#64F7B8]' : 'text-zinc-500'}`}>
-              <span className="flex items-center gap-1.5 font-bold">
-                {totalServerIdr >= serverCf.milestone_3_idr && <CheckCircle2 className="h-3.5 w-3.5" />}
-                <span>Rp{serverCf.milestone_3_idr.toLocaleString('id-ID')} · {serverCf.milestone_3_label}</span>
-              </span>
-              <span className="font-extrabold">{totalServerIdr >= serverCf.milestone_3_idr ? 'Tercapai' : 'Terkunci'}</span>
-            </div>
-          </div>
-        </div>
-      </div>
+      {/* Server Support Crowdfunding Bento (QRIS Checkout) */}
+      <ServerDonationSection playerName={playerName} showToast={showToast} />
 
       {/* Forum Search & Filter */}
       <div className="space-y-2.5">
@@ -775,59 +716,6 @@ export function KomunitasTabView({
           <span>Postingan Baru</span>
         </button>
       </div>
-
-      {/* Modal Donasi Server via Koin */}
-      {donateModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-[420px] rounded-3xl border border-[#1E5964] bg-[#081E22] p-4 text-white">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black text-[#64F7B8]">Dukung Server dengan Koin</h3>
-              <button onClick={() => setDonateModalOpen(false)} className="rounded-lg bg-[#11373F] p-1.5">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-3 space-y-3 text-xs">
-              <p className="text-zinc-300">
-                Saldo aktifmu: <span className="font-black text-amber-300">{coins} Koin</span> (1 Koin =
-                Rp{serverCf.coin_to_idr_rate.toLocaleString('id-ID')} dukungan server).
-              </p>
-              <div className="grid grid-cols-3 gap-2">
-                {[10, 25, 50].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => setDonateCoins(amt)}
-                    className={`rounded-xl py-2 font-black ${
-                      donateCoins === amt
-                        ? 'bg-[#64F7B8] text-[#05181B]'
-                        : 'bg-[#0F3138] text-zinc-200'
-                    }`}
-                  >
-                    {amt} Koin
-                  </button>
-                ))}
-              </div>
-              <input
-                type="text"
-                value={donateMsg}
-                onChange={(e) => setDonateMsg(e.target.value)}
-                placeholder="Pesan dukungan singkat (opsional)..."
-                className="w-full rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
-              />
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleServerDonation()}
-                className="w-full rounded-xl bg-[#64F7B8] py-2.5 font-black text-[#05181B]"
-              >
-                {submitting
-                  ? 'Memproses...'
-                  : `Kirim Dukungan ${donateCoins} Koin (Rp${(donateCoins * 200).toLocaleString('id-ID')})`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Modal Submit Klip */}
       {clipModalOpen && (
