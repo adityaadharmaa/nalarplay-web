@@ -121,6 +121,25 @@ export default function AdminGamesTab({
     }
   };
 
+  const handleApproveDevBuild = async (g: AdminGameItem, approve: boolean) => {
+    const nextReview = approve ? 'approved' : 'rejected';
+    const nextStatus = approve ? 'published' : 'coming_soon';
+    const { error } = await supabase
+      .from('games')
+      .update({ review_status: nextReview, status: nextStatus, is_active: approve })
+      .eq('id', g.id);
+    if (error) {
+      showToast(error.message);
+      return;
+    }
+    showToast(
+      approve
+        ? `Game "${g.title}" disetujui & tayang di katalog Beranda!`
+        : `Build "${g.title}" ditolak.`
+    );
+    await onRefresh();
+  };
+
   const handleToggleStatus = async (g: AdminGameItem) => {
     const cur = normalizeGameStatus(g.status);
     const nextStatus = cur === 'published' ? 'coming_soon' : 'published';
@@ -298,11 +317,45 @@ export default function AdminGamesTab({
                 <div className="min-w-0">
                   <div className="truncate font-bold text-white">{g.title}</div>
                   <div className="truncate text-[11px] text-zinc-400">
-                    {g.category || 'Simulasi'} • {g.slug || g.id.slice(0, 8)}
+                    {g.category || 'Simulasi'} • {g.developer_name ? `Dev: ${g.developer_name}` : (g.slug || g.id.slice(0, 8))}
+                    {g.review_status === 'pending_review' && (
+                      <span className="ml-1.5 rounded bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
+                        PENDING REVIEW
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {g.build_url && (
+                  <a
+                    href={g.build_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-lg bg-emerald-500/15 px-2 py-1 text-[10px] font-black text-emerald-300"
+                    title="Buka pratinjau build WebGL"
+                  >
+                    Coba
+                  </a>
+                )}
+                {g.review_status === 'pending_review' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleApproveDevBuild(g, true)}
+                      className="rounded-lg bg-[#64F7B8] px-2 py-1 text-[10px] font-black text-[#041417]"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleApproveDevBuild(g, false)}
+                      className="rounded-lg bg-rose-500/20 px-2 py-1 text-[10px] font-black text-rose-300"
+                    >
+                      Tolak
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleToggleStatus(g)}

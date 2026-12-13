@@ -22,6 +22,13 @@ export interface GameItem {
   category: string;
   status: 'published' | 'coming_soon' | 'maintenance';
   sort_order: number;
+  build_url?: string | null;
+  orientation?: 'portrait' | 'landscape' | null;
+  developer_id?: string | null;
+  developer_name?: string | null;
+  version?: string | null;
+  engine_type?: string | null;
+  review_status?: 'approved' | 'pending_review' | 'rejected' | null;
 }
 
 export interface CoinTransaction {

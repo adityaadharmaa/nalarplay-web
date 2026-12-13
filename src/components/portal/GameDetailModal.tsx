@@ -129,9 +129,30 @@ export function PortalCatalogSection({
     };
   }, [onGamesLoaded]);
 
+  const extraPublishedMetas: PortalGameMeta[] = fallbackGames
+    .filter(
+      (fg) =>
+        fg.status === 'published' &&
+        (fg.review_status ?? 'approved') === 'approved' &&
+        !remoteGames.some((rg) => rg.slug === fg.slug)
+    )
+    .map((fg) => ({
+      slug: fg.slug,
+      title: fg.title,
+      tagline: fg.tagline || '',
+      category: fg.category,
+      description: fg.description,
+      how_to_play: ['Mainkan langsung di portal NalarPlay dan kumpulkan Koin!'],
+      thumbnail_url: resolveGameAssetUrl(fg.thumbnail_url || ''),
+      screenshots: [],
+      status: 'active',
+    }));
+
+  const mergedRemoteGames: PortalGameMeta[] = [...remoteGames, ...extraPublishedMetas];
+
   const visibleEntries =
-    loaded && remoteGames.length > 0
-      ? remoteGames
+    loaded && mergedRemoteGames.length > 0
+      ? mergedRemoteGames
           .map((rg) => {
             const base = fallbackGames.find((f) => f.slug === rg.slug);
             const item = {
@@ -279,6 +300,21 @@ export function PortalCatalogSection({
           </div>
         );
       })}
+    
+      <a
+        href="/developer"
+        className="mt-3 flex items-center justify-between rounded-2xl border border-[#1B535D] bg-gradient-to-r from-[#071D21] to-[#0B2E35] p-3.5 text-xs transition hover:border-[#64F7B8]/60"
+      >
+        <div>
+          <div className="font-black text-white">Punya Game 2D atau 3D WebGL?</div>
+          <div className="mt-0.5 text-[11px] text-zinc-400">
+            Unggah build .zip kamu via NalarPlay Developer Studio
+          </div>
+        </div>
+        <span className="shrink-0 rounded-xl bg-[#64F7B8]/15 px-3 py-1.5 text-[11px] font-black text-[#64F7B8]">
+          Upload →
+        </span>
+      </a>
     </section>
   );
 }

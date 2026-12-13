@@ -1,5 +1,6 @@
 'use client';
 import BannedAccountScreen, { clearUserLocalSessionData } from '@/components/portal/BannedAccountScreen';
+import ExternalGamePlayer from '@/components/portal/ExternalGamePlayer';
 
 import { DompetTabView, KomunitasTabView, NotificationDrawer, PesanTabView, ProfilTabView } from '@/components/portal/PortalV2Tabs';
 import { usePortalNotifications } from '@/components/portal/usePortalNotifications';
@@ -311,6 +312,26 @@ export default function NalarPlayPortal() {
         onExit={() => { localStorage.removeItem("nalarplay_persist_game"); setActiveGame(null); }}
         onSaveProgress={(data, score) => saveGameProgress('juragan-ojol', data, score)}
         onSpendPortalCoins={spendPortalCoins}
+      />
+    );
+  }
+
+  if (activeGame && activeGame.build_url) {
+    return (
+      <ExternalGamePlayer
+        game={activeGame}
+        profile={profile}
+        portalCoins={activeCoins}
+        portalDiamonds={diamonds}
+        initialSaveData={loadedSaveData}
+        onExit={() => {
+          localStorage.removeItem('nalarplay_persist_game');
+          setActiveGame(null);
+        }}
+        onSaveProgress={(data, score) => saveGameProgress(activeGame.slug, data, score)}
+        onSpendPortalCoins={spendPortalCoins}
+        onCoinsChanged={(nextCoins) => setCoinsOverride(nextCoins)}
+        loadGameSave={loadGameSave}
       />
     );
   }

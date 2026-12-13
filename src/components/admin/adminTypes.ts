@@ -35,6 +35,11 @@ export interface AdminGameItem {
   status?: string | null;
   is_active?: boolean | null;
   sort_order?: number | null;
+  build_url?: string | null;
+  developer_name?: string | null;
+  engine_type?: string | null;
+  orientation?: string | null;
+  review_status?: string | null;
   created_at?: string | null;
 }
 
