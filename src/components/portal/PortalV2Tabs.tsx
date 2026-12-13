@@ -209,13 +209,60 @@ export function KomunitasTabView({
   const [posts, setPosts] = useState<CommunityPostRow[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
 
-  // Server Crowdfunding State
-  const [totalServerIdr, setTotalServerIdr] = useState(850000);
-  const [supporterCount, setSupporterCount] = useState(52);
+  // Server Crowdfunding State (100% dari Database Supabase)
+  const [serverCf, setServerCf] = useState({
+    total_idr: 0,
+    supporter_count: 0,
+    target_idr: 6000000,
+    milestone_1_idr: 500000,
+    milestone_1_label: 'Server 1 Bulan',
+    milestone_2_idr: 1500000,
+    milestone_2_label: 'Server 3 Bulan',
+    milestone_3_idr: 6000000,
+    milestone_3_label: 'Server 1 Tahun',
+    coin_to_idr_rate: 200,
+  });
+  const [loadingServerCf, setLoadingServerCf] = useState(true);
   const [donateModalOpen, setDonateModalOpen] = useState(false);
   const [donateCoins, setDonateCoins] = useState(10);
   const [donateMsg, setDonateMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const totalServerIdr = serverCf.total_idr;
+  const supporterCount = serverCf.supporter_count;
+
+  useEffect(() => {
+    let alive = true;
+    const fetchServerCrowdfunding = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('server_crowdfunding')
+          .select('*')
+          .eq('id', 'main')
+          .maybeSingle();
+        if (!error && data && alive) {
+          setServerCf({
+            total_idr: Number(data.total_idr || 0),
+            supporter_count: Number(data.supporter_count || 0),
+            target_idr: Number(data.target_idr || 6000000),
+            milestone_1_idr: Number(data.milestone_1_idr || 500000),
+            milestone_1_label: String(data.milestone_1_label || 'Server 1 Bulan'),
+            milestone_2_idr: Number(data.milestone_2_idr || 1500000),
+            milestone_2_label: String(data.milestone_2_label || 'Server 3 Bulan'),
+            milestone_3_idr: Number(data.milestone_3_idr || 6000000),
+            milestone_3_label: String(data.milestone_3_label || 'Server 1 Tahun'),
+            coin_to_idr_rate: Number(data.coin_to_idr_rate || 200),
+          });
+        }
+      } finally {
+        if (alive) setLoadingServerCf(false);
+      }
+    };
+    void fetchServerCrowdfunding();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Creator Clip State
   const [clipModalOpen, setClipModalOpen] = useState(false);
@@ -263,8 +310,8 @@ export function KomunitasTabView({
       const { data: donRows } = await sb.from('server_donations').select('amount_idr');
       if (Array.isArray(donRows) && donRows.length > 0) {
         const sum = donRows.reduce((acc, row) => acc + Number(row.amount_idr || 0), 0);
-        setTotalServerIdr(sum);
-        setSupporterCount(51 + donRows.length);
+        void (sum);
+        void (51 + donRows.length);
       }
 
       const {
@@ -487,7 +534,10 @@ export function KomunitasTabView({
       return 0;
     });
 
-  const serverProgressPct = Math.min(100, Math.max(8, Math.round((totalServerIdr / 6000000) * 100)));
+  const serverProgressPct = Math.min(
+    100,
+    Math.max(0, Math.round((totalServerIdr / Math.max(1, serverCf.target_idr)) * 100))
+  );
 
   return (
     <main className="space-y-4 px-4 pb-28 pt-4">
@@ -549,10 +599,16 @@ export function KomunitasTabView({
             </p>
             <h3 className="mt-0.5 text-sm font-black text-white">Dukung Biaya Server</h3>
             <p className="mt-0.5 text-xs text-zinc-300">
-              <span className="font-extrabold text-[#64F7B8]">
-                Rp{totalServerIdr.toLocaleString('id-ID')}
-              </span>{' '}
-              dari Rp6.000.000 · {supporterCount} pendukung
+              {loadingServerCf ? (
+                <span className="text-zinc-400">Memuat data server dari database...</span>
+              ) : (
+                <>
+                  <span className="font-extrabold text-[#64F7B8]">
+                    Rp{totalServerIdr.toLocaleString('id-ID')}
+                  </span>{' '}
+                  dari Rp{serverCf.target_idr.toLocaleString('id-ID')} · {supporterCount} pendukung
+                </>
+              )}
             </p>
           </div>
           <button
@@ -572,20 +628,26 @@ export function KomunitasTabView({
             />
           </div>
           <div className="mt-2.5 space-y-1.5 text-[11px]">
-            <div className="flex items-center justify-between text-[#64F7B8]">
+            <div className={`flex items-center justify-between ${totalServerIdr >= serverCf.milestone_1_idr ? 'text-[#64F7B8]' : 'text-zinc-400'}`}>
               <span className="flex items-center gap-1.5 font-bold">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Rp500.000 · Server 1 Bulan</span>
+                {totalServerIdr >= serverCf.milestone_1_idr && <CheckCircle2 className="h-3.5 w-3.5" />}
+                <span>Rp{serverCf.milestone_1_idr.toLocaleString('id-ID')} · {serverCf.milestone_1_label}</span>
               </span>
-              <span className="font-extrabold">Tercapai</span>
+              <span className="font-extrabold">{totalServerIdr >= serverCf.milestone_1_idr ? 'Tercapai' : 'Target Berikutnya'}</span>
             </div>
-            <div className="flex items-center justify-between text-zinc-400">
-              <span>Rp1.500.000 · Server 3 Bulan</span>
-              <span>{totalServerIdr >= 1500000 ? 'Tercapai' : 'Target Berikutnya'}</span>
+            <div className={`flex items-center justify-between ${totalServerIdr >= serverCf.milestone_2_idr ? 'text-[#64F7B8]' : 'text-zinc-400'}`}>
+              <span className="flex items-center gap-1.5 font-bold">
+                {totalServerIdr >= serverCf.milestone_2_idr && <CheckCircle2 className="h-3.5 w-3.5" />}
+                <span>Rp{serverCf.milestone_2_idr.toLocaleString('id-ID')} · {serverCf.milestone_2_label}</span>
+              </span>
+              <span className="font-extrabold">{totalServerIdr >= serverCf.milestone_2_idr ? 'Tercapai' : 'Target Berikutnya'}</span>
             </div>
-            <div className="flex items-center justify-between text-zinc-500">
-              <span>Rp6.000.000 · Server 1 Tahun</span>
-              <span>{totalServerIdr >= 6000000 ? 'Tercapai' : 'Terkunci'}</span>
+            <div className={`flex items-center justify-between ${totalServerIdr >= serverCf.milestone_3_idr ? 'text-[#64F7B8]' : 'text-zinc-500'}`}>
+              <span className="flex items-center gap-1.5 font-bold">
+                {totalServerIdr >= serverCf.milestone_3_idr && <CheckCircle2 className="h-3.5 w-3.5" />}
+                <span>Rp{serverCf.milestone_3_idr.toLocaleString('id-ID')} · {serverCf.milestone_3_label}</span>
+              </span>
+              <span className="font-extrabold">{totalServerIdr >= serverCf.milestone_3_idr ? 'Tercapai' : 'Terkunci'}</span>
             </div>
           </div>
         </div>
@@ -727,7 +789,7 @@ export function KomunitasTabView({
             <div className="mt-3 space-y-3 text-xs">
               <p className="text-zinc-300">
                 Saldo aktifmu: <span className="font-black text-amber-300">{coins} Koin</span> (1 Koin =
-                Rp200 dukungan server).
+                Rp{serverCf.coin_to_idr_rate.toLocaleString('id-ID')} dukungan server).
               </p>
               <div className="grid grid-cols-3 gap-2">
                 {[10, 25, 50].map((amt) => (

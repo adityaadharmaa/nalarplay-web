@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Diamond, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { Diamond, Plus, Save, Server, ShieldCheck, Trash2 } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
 
 interface AdminGatewayTabProps {
   accessToken: string;
@@ -34,6 +35,72 @@ export default function AdminGatewayTab({
 
   const [packages, setPackages] = useState<EditableTopupPackage[]>(DEFAULT_PACKAGES);
   const [savingPackages, setSavingPackages] = useState(false);
+  const [cfForm, setCfForm] = useState({
+    total_idr: 856000,
+    supporter_count: 55,
+    target_idr: 6000000,
+    milestone_1_idr: 500000,
+    milestone_1_label: 'Server 1 Bulan',
+    milestone_2_idr: 1500000,
+    milestone_2_label: 'Server 3 Bulan',
+    milestone_3_idr: 6000000,
+    milestone_3_label: 'Server 1 Tahun',
+    coin_to_idr_rate: 200,
+  });
+  const [savingCf, setSavingCf] = useState(false);
+
+  useEffect(() => {
+    supabase
+      .from('server_crowdfunding')
+      .select('*')
+      .eq('id', 'main')
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) {
+          setCfForm({
+            total_idr: Number(data.total_idr || 0),
+            supporter_count: Number(data.supporter_count || 0),
+            target_idr: Number(data.target_idr || 6000000),
+            milestone_1_idr: Number(data.milestone_1_idr || 500000),
+            milestone_1_label: String(data.milestone_1_label || 'Server 1 Bulan'),
+            milestone_2_idr: Number(data.milestone_2_idr || 1500000),
+            milestone_2_label: String(data.milestone_2_label || 'Server 3 Bulan'),
+            milestone_3_idr: Number(data.milestone_3_idr || 6000000),
+            milestone_3_label: String(data.milestone_3_label || 'Server 1 Tahun'),
+            coin_to_idr_rate: Number(data.coin_to_idr_rate || 200),
+          });
+        }
+      });
+  }, []);
+
+  const handleSaveServerCf = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCf(true);
+    try {
+      const { error } = await supabase
+        .from('server_crowdfunding')
+        .upsert({
+          id: 'main',
+          total_idr: Math.max(0, Math.round(Number(cfForm.total_idr) || 0)),
+          supporter_count: Math.max(0, Math.round(Number(cfForm.supporter_count) || 0)),
+          target_idr: Math.max(10000, Math.round(Number(cfForm.target_idr) || 6000000)),
+          milestone_1_idr: Math.max(10000, Math.round(Number(cfForm.milestone_1_idr) || 500000)),
+          milestone_1_label: cfForm.milestone_1_label.trim() || 'Server 1 Bulan',
+          milestone_2_idr: Math.max(10000, Math.round(Number(cfForm.milestone_2_idr) || 1500000)),
+          milestone_2_label: cfForm.milestone_2_label.trim() || 'Server 3 Bulan',
+          milestone_3_idr: Math.max(10000, Math.round(Number(cfForm.milestone_3_idr) || 6000000)),
+          milestone_3_label: cfForm.milestone_3_label.trim() || 'Server 1 Tahun',
+          coin_to_idr_rate: Math.max(1, Math.round(Number(cfForm.coin_to_idr_rate) || 200)),
+          updated_at: new Date().toISOString(),
+        });
+      if (error) throw new Error(error.message);
+      showToast('Data Dukung Biaya Server berhasil disimpan ke database!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan data server.');
+    } finally {
+      setSavingCf(false);
+    }
+  };
 
   useEffect(() => {
     fetch('/api/topup/packages', { cache: 'no-store' })
@@ -262,6 +329,117 @@ export default function AdminGatewayTab({
           </pre>
         )}
       </div>
+    
+      {/* Pengaturan Crowdfunding Dukung Biaya Server */}
+      <form
+        onSubmit={(e) => void handleSaveServerCf(e)}
+        className="space-y-3 rounded-2xl border border-[#174A52] bg-[#07191C] p-4 text-xs"
+      >
+        <div className="flex items-center gap-2 font-black text-white">
+          <Server className="h-4 w-4 text-sky-400" />
+          <span>Pengaturan Dukung Biaya Server (Tab Komunitas)</span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="mb-1 block text-[10px] font-bold text-zinc-400">Dana Terkumpul (Rp)</label>
+            <input
+              type="number"
+              value={cfForm.total_idr}
+              onChange={(e) => setCfForm({ ...cfForm, total_idr: Number(e.target.value) })}
+              className="w-full rounded-xl border border-[#1B535D] bg-[#051214] px-3 py-2 text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-bold text-zinc-400">Jumlah Pendukung</label>
+            <input
+              type="number"
+              value={cfForm.supporter_count}
+              onChange={(e) => setCfForm({ ...cfForm, supporter_count: Number(e.target.value) })}
+              className="w-full rounded-xl border border-[#1B535D] bg-[#051214] px-3 py-2 text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-bold text-zinc-400">Target Utama (Rp)</label>
+            <input
+              type="number"
+              value={cfForm.target_idr}
+              onChange={(e) => setCfForm({ ...cfForm, target_idr: Number(e.target.value) })}
+              className="w-full rounded-xl border border-[#1B535D] bg-[#051214] px-3 py-2 text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-bold text-zinc-400">Nilai 1 Koin Donasi (Rp)</label>
+            <input
+              type="number"
+              value={cfForm.coin_to_idr_rate}
+              onChange={(e) => setCfForm({ ...cfForm, coin_to_idr_rate: Number(e.target.value) })}
+              className="w-full rounded-xl border border-[#1B535D] bg-[#051214] px-3 py-2 text-white"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-2 border-t border-[#143E46] pt-2.5">
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="number"
+              value={cfForm.milestone_1_idr}
+              onChange={(e) => setCfForm({ ...cfForm, milestone_1_idr: Number(e.target.value) })}
+              placeholder="Milestone 1 (Rp)"
+              className="rounded-xl border border-[#1B535D] bg-[#051214] px-2.5 py-1.5 text-white"
+            />
+            <input
+              type="text"
+              value={cfForm.milestone_1_label}
+              onChange={(e) => setCfForm({ ...cfForm, milestone_1_label: e.target.value })}
+              placeholder="Label Milestone 1"
+              className="rounded-xl border border-[#1B535D] bg-[#051214] px-2.5 py-1.5 text-white"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="number"
+              value={cfForm.milestone_2_idr}
+              onChange={(e) => setCfForm({ ...cfForm, milestone_2_idr: Number(e.target.value) })}
+              placeholder="Milestone 2 (Rp)"
+              className="rounded-xl border border-[#1B535D] bg-[#051214] px-2.5 py-1.5 text-white"
+            />
+            <input
+              type="text"
+              value={cfForm.milestone_2_label}
+              onChange={(e) => setCfForm({ ...cfForm, milestone_2_label: e.target.value })}
+              placeholder="Label Milestone 2"
+              className="rounded-xl border border-[#1B535D] bg-[#051214] px-2.5 py-1.5 text-white"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="number"
+              value={cfForm.milestone_3_idr}
+              onChange={(e) => setCfForm({ ...cfForm, milestone_3_idr: Number(e.target.value) })}
+              placeholder="Milestone 3 (Rp)"
+              className="rounded-xl border border-[#1B535D] bg-[#051214] px-2.5 py-1.5 text-white"
+            />
+            <input
+              type="text"
+              value={cfForm.milestone_3_label}
+              onChange={(e) => setCfForm({ ...cfForm, milestone_3_label: e.target.value })}
+              placeholder="Label Milestone 3"
+              className="rounded-xl border border-[#1B535D] bg-[#051214] px-2.5 py-1.5 text-white"
+            />
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={savingCf}
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-sky-400 py-2.5 text-xs font-black text-[#041417] disabled:opacity-50"
+        >
+          <Save className="h-3.5 w-3.5" />
+          <span>{savingCf ? 'Menyimpan...' : 'Simpan Pengaturan Biaya Server'}</span>
+        </button>
+      </form>
+
     </div>
   );
 }
