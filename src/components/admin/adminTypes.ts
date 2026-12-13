@@ -3,6 +3,8 @@ export type AdminTabKey = 'topup' | 'users' | 'games' | 'moderasi' | 'gateway';
 export interface AdminProfile {
   id: string;
   username?: string | null;
+  display_name?: string | null;
+  avatar_url?: string | null;
   email?: string | null;
   coins?: number | null;
   diamonds?: number | null;

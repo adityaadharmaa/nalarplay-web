@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, RefreshCw, Search, ShieldCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, RefreshCw, Search, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type { AdminProfile, AdminTopupTx, ConfirmDialogState } from './adminTypes';
 
@@ -31,8 +31,10 @@ export default function AdminTopupTab({
     return transactions.filter((tx) => {
       const st = (tx.status || 'pending').toLowerCase();
       if (statusFilter === 'pending' && !['pending', 'paid', 'waiting'].includes(st)) return false;
-      if (statusFilter === 'credited' && st !== 'credited') return false;
-      if (statusFilter === 'rejected' && !['rejected', 'expired', 'failed'].includes(st)) return false;
+      if (statusFilter === 'credited' && !['credited', 'settlement'].includes(st)) return false;
+      if (statusFilter === 'rejected' && !['rejected', 'expired', 'failed', 'cancelled'].includes(st)) {
+        return false;
+      }
       if (!q) return true;
       const prof = profilesMap[tx.user_id];
       return (
@@ -69,7 +71,7 @@ export default function AdminTopupTab({
           'Content-Type': 'application/json',
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
-        body: JSON.stringify({ order_id: tx.order_id }),
+        body: JSON.stringify({ orderId: tx.order_id, order_id: tx.order_id }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'Verifikasi gateway gagal.');
@@ -103,6 +105,24 @@ export default function AdminTopupTab({
     });
   };
 
+  const handleDeleteTx = (tx: AdminTopupTx) => {
+    onRequestConfirm({
+      title: 'Hapus Riwayat Transaksi?',
+      message: `Catatan order ${tx.order_id} akan dihapus permanen dari log database.`,
+      confirmLabel: 'Hapus Permanen',
+      variant: 'danger',
+      onConfirm: async () => {
+        const { error } = await supabase.from('topup_transactions').delete().eq('id', tx.id);
+        if (error) {
+          showToast(error.message);
+          return;
+        }
+        showToast(`Catatan ${tx.order_id} dihapus.`);
+        await onRefresh();
+      },
+    });
+  };
+
   return (
     <div className="space-y-3">
       <div className="flex gap-2">
@@ -120,6 +140,7 @@ export default function AdminTopupTab({
           type="button"
           onClick={() => void onRefresh()}
           className="rounded-xl border border-[#174A52] bg-[#07191C] px-3 text-[#64F7B8]"
+          title="Muat ulang transaksi"
         >
           <RefreshCw className="h-3.5 w-3.5" />
         </button>
@@ -158,8 +179,8 @@ export default function AdminTopupTab({
           {filtered.map((tx) => {
             const prof = profilesMap[tx.user_id];
             const st = (tx.status || 'pending').toLowerCase();
-            const isCredited = st === 'credited';
-            const isRejected = ['rejected', 'expired', 'failed'].includes(st);
+            const isCredited = ['credited', 'settlement'].includes(st);
+            const isRejected = ['rejected', 'expired', 'failed', 'cancelled'].includes(st);
 
             return (
               <div
@@ -176,20 +197,30 @@ export default function AdminTopupTab({
                       </span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-zinc-400">
-                      {prof?.username || prof?.email || tx.user_id.slice(0, 8)}
+                      {prof?.display_name || prof?.username || prof?.email || tx.user_id.slice(0, 8)}
                     </div>
                   </div>
-                  <span
-                    className={`rounded-lg px-2 py-0.5 text-[10px] font-black uppercase ${
-                      isCredited
-                        ? 'bg-emerald-500/15 text-emerald-300'
-                        : isRejected
-                          ? 'bg-rose-500/15 text-rose-300'
-                          : 'bg-amber-400/15 text-amber-300'
-                    }`}
-                  >
-                    {st}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`rounded-lg px-2 py-0.5 text-[10px] font-black uppercase ${
+                        isCredited
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : isRejected
+                            ? 'bg-rose-500/15 text-rose-300'
+                            : 'bg-amber-400/15 text-amber-300'
+                      }`}
+                    >
+                      {st}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteTx(tx)}
+                      className="rounded-lg bg-rose-500/15 p-1 text-rose-400 hover:bg-rose-500/25"
+                      title="Hapus catatan order"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 {!isCredited && !isRejected && (

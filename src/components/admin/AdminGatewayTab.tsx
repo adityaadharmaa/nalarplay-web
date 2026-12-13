@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Diamond, Save, ShieldCheck } from 'lucide-react';
+import { Diamond, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
 
 interface AdminGatewayTabProps {
   accessToken: string;
@@ -50,6 +50,28 @@ export default function AdminGatewayTab({
     setPackages((prev) =>
       prev.map((item, i) => (i === idx ? { ...item, [field]: value } : item))
     );
+  };
+
+  const handleAddPackage = () => {
+    const nextNum = packages.length + 1;
+    setPackages((prev) => [
+      ...prev,
+      {
+        id: `pkg-${Date.now().toString().slice(-4)}`,
+        coins: 650,
+        bonus: 100,
+        price: 'Rp100.000',
+        tag: `Paket #${nextNum}`,
+      },
+    ]);
+  };
+
+  const handleRemovePackage = (idx: number) => {
+    if (packages.length <= 1) {
+      showToast('Minimal harus ada 1 paket top-up aktif.');
+      return;
+    }
+    setPackages((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleSavePackages = async (e: React.FormEvent) => {
@@ -109,31 +131,51 @@ export default function AdminGatewayTab({
 
   return (
     <div className="space-y-4 text-xs">
-      {/* EDITOR PAKET TOP-UP BERLIAN & HARGA */}
-      <form onSubmit={handleSavePackages} className="rounded-2xl border border-[#174A52] bg-[#07191C] p-4 space-y-3">
+      {/* CRUD PAKET TOP-UP BERLIAN & HARGA */}
+      <form
+        onSubmit={handleSavePackages}
+        className="space-y-3 rounded-2xl border border-[#174A52] bg-[#07191C] p-4"
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-black text-white">
             <Diamond className="h-4 w-4 text-cyan-300" />
-            <span>Atur Paket Top-Up Berlian & Harga</span>
+            <span>Atur Paket Top-Up Berlian</span>
           </div>
-          <span className="rounded-full bg-[#64F7B8]/15 px-2 py-0.5 text-[10px] font-bold text-[#64F7B8]">
-            Live Sync
-          </span>
+          <button
+            type="button"
+            onClick={handleAddPackage}
+            className="inline-flex items-center gap-1 rounded-xl bg-[#0D3238] px-2.5 py-1.5 text-[11px] font-black text-[#64F7B8]"
+          >
+            <Plus className="h-3.5 w-3.5" /> Tambah Paket
+          </button>
         </div>
         <p className="text-[11px] text-zinc-400">
-          Ubah jumlah Berlian, bonus, label, dan harga Rupiah yang tampil di tab Dompet pengguna.
+          Tambah, ubah, atau hapus paket Berlian, bonus, label, dan harga Rupiah yang tampil di tab Dompet pemain.
         </p>
 
         <div className="space-y-2.5">
           {packages.map((pkg, idx) => (
-            <div key={pkg.id || idx} className="rounded-xl border border-[#143F46] bg-[#051214] p-3 space-y-2">
+            <div
+              key={pkg.id || idx}
+              className="space-y-2 rounded-xl border border-[#143F46] bg-[#051214] p-3"
+            >
               <div className="flex items-center justify-between text-[11px] font-bold text-[#64F7B8]">
                 <span>Paket #{idx + 1}</span>
-                <span className="text-zinc-500">{pkg.id}</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-zinc-500">{pkg.id}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemovePackage(idx)}
+                    className="rounded bg-rose-500/15 p-1 text-rose-400 hover:bg-rose-500/25"
+                    title="Hapus paket"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[10px] text-zinc-400 mb-1">Jumlah Berlian</label>
+                  <label className="mb-1 block text-[10px] text-zinc-400">Jumlah Berlian</label>
                   <input
                     type="number"
                     min={1}
@@ -143,7 +185,7 @@ export default function AdminGatewayTab({
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] text-zinc-400 mb-1">Bonus Berlian</label>
+                  <label className="mb-1 block text-[10px] text-zinc-400">Bonus Berlian</label>
                   <input
                     type="number"
                     min={0}
@@ -153,7 +195,7 @@ export default function AdminGatewayTab({
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] text-zinc-400 mb-1">Harga (Rp)</label>
+                  <label className="mb-1 block text-[10px] text-zinc-400">Harga (Rp)</label>
                   <input
                     type="text"
                     value={pkg.price}
@@ -163,7 +205,7 @@ export default function AdminGatewayTab({
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] text-zinc-400 mb-1">Label Badge</label>
+                  <label className="mb-1 block text-[10px] text-zinc-400">Label Badge</label>
                   <input
                     type="text"
                     value={pkg.tag}
@@ -183,7 +225,7 @@ export default function AdminGatewayTab({
           className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#64F7B8] py-2.5 text-xs font-black text-[#041417] transition hover:brightness-105 disabled:opacity-50"
         >
           <Save className="h-3.5 w-3.5" />
-          <span>{savingPackages ? 'Menyimpan Paket...' : 'Simpan Paket Top-Up'}</span>
+          <span>{savingPackages ? 'Menyimpan Paket...' : 'Simpan Semua Paket Top-Up'}</span>
         </button>
       </form>
 

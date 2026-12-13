@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Gamepad2, Plus, Trash2, Upload } from 'lucide-react';
+import { Edit3, Gamepad2, Plus, Save, Trash2, Upload, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type { AdminGameItem, ConfirmDialogState } from './adminTypes';
 
@@ -12,20 +12,51 @@ interface AdminGamesTabProps {
   onRequestConfirm: (cfg: Omit<ConfirmDialogState, 'open'>) => void;
 }
 
+function normalizeGameStatus(raw?: string | null): 'published' | 'coming_soon' | 'maintenance' {
+  const s = (raw || '').toLowerCase();
+  if (s === 'published' || s === 'rilis') return 'published';
+  if (s === 'maintenance') return 'maintenance';
+  return 'coming_soon';
+}
+
 export default function AdminGamesTab({
   games,
   onRefresh,
   showToast,
   onRequestConfirm,
 }: AdminGamesTabProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [slug, setSlug] = useState('');
   const [category, setCategory] = useState('Simulasi Bisnis');
   const [description, setDescription] = useState('');
-  const [status, setStatus] = useState<'RILIS' | 'SEGERA'>('RILIS');
+  const [status, setStatus] = useState<'published' | 'coming_soon' | 'maintenance'>('published');
+  const [sortOrder, setSortOrder] = useState('0');
   const [coverUrl, setCoverUrl] = useState('');
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setTitle('');
+    setSlug('');
+    setCategory('Simulasi Bisnis');
+    setDescription('');
+    setStatus('published');
+    setSortOrder('0');
+    setCoverUrl('');
+  };
+
+  const startEditGame = (g: AdminGameItem) => {
+    setEditingId(g.id);
+    setTitle(g.title || '');
+    setSlug(g.slug || '');
+    setCategory(g.category || 'Simulasi Bisnis');
+    setDescription(g.description || '');
+    setStatus(normalizeGameStatus(g.status));
+    setSortOrder(String(g.sort_order ?? 0));
+    setCoverUrl(g.cover_url || '');
+  };
 
   const handleUploadCover = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -48,7 +79,7 @@ export default function AdminGamesTab({
     }
   };
 
-  const handleAddGame = async (e: React.FormEvent) => {
+  const handleSubmitGame = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
@@ -59,40 +90,49 @@ export default function AdminGamesTab({
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/(^-|-$)/g, '');
-      const { error } = await supabase.from('games').insert({
+
+      const payload = {
         title: title.trim(),
         slug: cleanSlug,
-        category,
+        category: category.trim() || 'Simulasi Bisnis',
         description: description.trim(),
         status,
-        is_active: status === 'RILIS',
-        cover_url: coverUrl || null,
-      });
-      if (error) throw new Error(error.message);
-      setTitle('');
-      setSlug('');
-      setDescription('');
-      setCoverUrl('');
-      showToast('Game baru ditambahkan ke katalog!');
+        is_active: status === 'published',
+        sort_order: parseInt(sortOrder || '0', 10) || 0,
+        cover_url: coverUrl.trim() || null,
+      };
+
+      if (editingId) {
+        const { error } = await supabase.from('games').update(payload).eq('id', editingId);
+        if (error) throw new Error(error.message);
+        showToast(`Game "${payload.title}" berhasil diperbarui!`);
+      } else {
+        const { error } = await supabase.from('games').insert(payload);
+        if (error) throw new Error(error.message);
+        showToast(`Game baru "${payload.title}" ditambahkan ke katalog!`);
+      }
+
+      resetForm();
       await onRefresh();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menambahkan game.');
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan game.');
     } finally {
       setSaving(false);
     }
   };
 
   const handleToggleStatus = async (g: AdminGameItem) => {
-    const nextStatus = g.status === 'RILIS' ? 'SEGERA' : 'RILIS';
+    const cur = normalizeGameStatus(g.status);
+    const nextStatus = cur === 'published' ? 'coming_soon' : 'published';
     const { error } = await supabase
       .from('games')
-      .update({ status: nextStatus, is_active: nextStatus === 'RILIS' })
+      .update({ status: nextStatus, is_active: nextStatus === 'published' })
       .eq('id', g.id);
     if (error) {
       showToast(error.message);
       return;
     }
-    showToast(`Status ${g.title} diubah ke ${nextStatus}.`);
+    showToast(`Status ${g.title} diubah ke ${nextStatus === 'published' ? 'RILIS' : 'SEGERA'}.`);
     await onRefresh();
   };
 
@@ -108,6 +148,7 @@ export default function AdminGamesTab({
           showToast(error.message);
           return;
         }
+        if (editingId === g.id) resetForm();
         showToast('Game dihapus dari katalog.');
         await onRefresh();
       },
@@ -117,12 +158,27 @@ export default function AdminGamesTab({
   return (
     <div className="space-y-4">
       <form
-        onSubmit={(e) => void handleAddGame(e)}
+        onSubmit={(e) => void handleSubmitGame(e)}
         className="space-y-2.5 rounded-2xl border border-[#174A52] bg-[#07191C] p-3.5 text-xs"
       >
-        <div className="flex items-center gap-2 font-black text-white">
-          <Plus className="h-4 w-4 text-[#64F7B8]" />
-          <span>Tambah Judul Simulasi Baru</span>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 font-black text-white">
+            {editingId ? (
+              <Edit3 className="h-4 w-4 text-amber-300" />
+            ) : (
+              <Plus className="h-4 w-4 text-[#64F7B8]" />
+            )}
+            <span>{editingId ? 'Edit Judul Simulasi' : 'Tambah Judul Simulasi Baru'}</span>
+          </div>
+          {editingId && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#0D3036] px-2 py-1 text-[11px] font-bold text-zinc-300"
+            >
+              <X className="h-3 w-3" /> Batal Edit
+            </button>
+          )}
         </div>
 
         <input
@@ -139,26 +195,37 @@ export default function AdminGamesTab({
             type="text"
             value={slug}
             onChange={(e) => setSlug(e.target.value)}
-            placeholder="Slug (opsional)"
+            placeholder="Slug (juragan-kost)"
             className="rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
           />
           <select
             value={status}
-            onChange={(e) => setStatus(e.target.value as 'RILIS' | 'SEGERA')}
+            onChange={(e) => setStatus(e.target.value as 'published' | 'coming_soon' | 'maintenance')}
             className="rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
           >
-            <option value="RILIS">RILIS</option>
-            <option value="SEGERA">SEGERA</option>
+            <option value="published">RILIS (Published)</option>
+            <option value="coming_soon">SEGERA (Coming Soon)</option>
+            <option value="maintenance">MAINTENANCE</option>
           </select>
         </div>
 
-        <input
-          type="text"
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          placeholder="Kategori (Simulasi Bisnis / Manajemen / Tycoon)"
-          className="w-full rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
-        />
+        <div className="grid grid-cols-3 gap-2">
+          <input
+            type="text"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            placeholder="Kategori"
+            className="col-span-2 rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
+          />
+          <input
+            type="number"
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value)}
+            placeholder="Urutan"
+            title="Urutan Tampil"
+            className="rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
+          />
+        </div>
 
         <textarea
           rows={2}
@@ -168,61 +235,108 @@ export default function AdminGamesTab({
           className="w-full rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-white"
         />
 
+        {coverUrl && (
+          <div className="flex items-center gap-2 rounded-xl border border-[#143E45] bg-[#051417] p-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={coverUrl} alt="Preview Cover" className="h-10 w-16 rounded-lg object-cover" />
+            <span className="flex-1 truncate text-[10px] text-zinc-400">{coverUrl}</span>
+            <button
+              type="button"
+              onClick={() => setCoverUrl('')}
+              className="rounded bg-rose-500/15 px-2 py-1 text-[10px] font-bold text-rose-300"
+            >
+              Hapus
+            </button>
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-2">
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#1B525C] bg-[#0A292E] px-3 py-2 font-bold text-[#64F7B8]">
             <Upload className="h-3.5 w-3.5" />
-            <span>{uploading ? 'Mengunggah...' : coverUrl ? 'Cover Siap ✓' : 'Unggah Cover'}</span>
-            <input type="file" accept="image/*" onChange={(e) => void handleUploadCover(e)} className="hidden" />
+            <span>{uploading ? 'Mengunggah...' : coverUrl ? 'Ganti Cover' : 'Unggah Cover'}</span>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handleUploadCover(e)}
+              className="hidden"
+            />
           </label>
           <button
             type="submit"
             disabled={saving}
-            className="rounded-xl bg-[#64F7B8] px-4 py-2 font-black text-[#05181B]"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#64F7B8] px-4 py-2 font-black text-[#05181B]"
           >
-            {saving ? 'Menyimpan...' : 'Simpan Game'}
+            <Save className="h-3.5 w-3.5" />
+            <span>{saving ? 'Menyimpan...' : editingId ? 'Update Game' : 'Simpan Game'}</span>
           </button>
         </div>
       </form>
 
       <div className="space-y-2">
-        {games.map((g) => (
-          <div
-            key={g.id}
-            className="flex items-center justify-between gap-2 rounded-2xl border border-[#174A52] bg-[#07191C] p-3 text-xs"
-          >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0D3238] text-[#64F7B8]">
-                <Gamepad2 className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="truncate font-bold text-white">{g.title}</div>
-                <div className="truncate text-[11px] text-zinc-400">
-                  {g.category || 'Simulasi'} • {g.slug || g.id.slice(0, 8)}
+        {games.map((g) => {
+          const st = normalizeGameStatus(g.status);
+          return (
+            <div
+              key={g.id}
+              className={`flex items-center justify-between gap-2 rounded-2xl border bg-[#07191C] p-3 text-xs ${
+                editingId === g.id ? 'border-amber-400/60' : 'border-[#174A52]'
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                {g.cover_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={g.cover_url}
+                    alt={g.title}
+                    className="h-10 w-10 shrink-0 rounded-xl object-cover ring-1 ring-[#1E5964]"
+                  />
+                ) : (
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0D3238] text-[#64F7B8]">
+                    <Gamepad2 className="h-4 w-4" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="truncate font-bold text-white">{g.title}</div>
+                  <div className="truncate text-[11px] text-zinc-400">
+                    {g.category || 'Simulasi'} • {g.slug || g.id.slice(0, 8)}
+                  </div>
                 </div>
               </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleStatus(g)}
+                  className={`rounded-lg px-2 py-1 text-[10px] font-black uppercase ${
+                    st === 'published'
+                      ? 'bg-[#64F7B8]/20 text-[#64F7B8]'
+                      : st === 'maintenance'
+                        ? 'bg-rose-500/20 text-rose-300'
+                        : 'bg-amber-400/20 text-amber-300'
+                  }`}
+                  title="Klik untuk ubah status Rilis / Segera"
+                >
+                  {st === 'published' ? 'RILIS' : st === 'maintenance' ? 'MAINT' : 'SEGERA'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startEditGame(g)}
+                  className="rounded-lg bg-cyan-400/15 p-1.5 text-cyan-300 hover:bg-cyan-400/25"
+                  title="Edit game"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteGame(g)}
+                  className="rounded-lg bg-rose-500/15 p-1.5 text-rose-400 hover:bg-rose-500/25"
+                  title="Hapus game"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => void handleToggleStatus(g)}
-                className={`rounded-lg px-2.5 py-1 text-[10px] font-black ${
-                  g.status === 'RILIS'
-                    ? 'bg-[#64F7B8]/20 text-[#64F7B8]'
-                    : 'bg-amber-400/20 text-amber-300'
-                }`}
-              >
-                {g.status || 'RILIS'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDeleteGame(g)}
-                className="rounded-lg bg-rose-500/15 p-1.5 text-rose-400"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
