@@ -129,20 +129,41 @@ export default function DompetTopupSection({
         return { diamonds: explicitDiamonds, coins: explicitCoins };
       }
 
-      if (typeof explicitDiamonds === 'number') {
-        window.localStorage.setItem('nalarplay_diamonds', String(explicitDiamonds));
+      let finalDiamonds = explicitDiamonds;
+      let finalCoins = explicitCoins;
+
+      if (typeof finalDiamonds !== 'number') {
+        try {
+          const walletRes = await apiFetch<{
+            ok: boolean;
+            wallet?: { diamonds?: number; coins?: number; is_vip?: boolean };
+          }>('/api/wallet', { cache: 'no-store' });
+
+          if (typeof walletRes?.wallet?.diamonds === 'number') {
+            finalDiamonds = walletRes.wallet.diamonds;
+          }
+          if (typeof walletRes?.wallet?.coins === 'number') {
+            finalCoins = walletRes.wallet.coins;
+          }
+        } catch {
+          // Abaikan jika sesi tamu belum memiliki token
+        }
+      }
+
+      if (typeof finalDiamonds === 'number') {
+        window.localStorage.setItem('nalarplay_diamonds', String(finalDiamonds));
       }
 
       window.dispatchEvent(
         new CustomEvent('nalarplay:wallet-updated', {
           detail: {
-            diamonds: explicitDiamonds,
-            coins: explicitCoins,
+            diamonds: finalDiamonds,
+            coins: finalCoins,
           },
         })
       );
 
-      return { diamonds: explicitDiamonds, coins: explicitCoins };
+      return { diamonds: finalDiamonds, coins: finalCoins };
     },
     []
   );
@@ -176,23 +197,31 @@ export default function DompetTopupSection({
             window.localStorage.removeItem(PENDING_TOPUP_KEY);
           }
 
-          const nextDiamonds =
+          const apiDiamonds =
             typeof json.wallet?.diamonds === 'number' ? json.wallet.diamonds : undefined;
-          const nextCoins =
+          const apiCoins =
             typeof json.wallet?.coins === 'number' ? json.wallet.coins : undefined;
 
-          await broadcastLiveWallet(nextDiamonds, nextCoins);
+          const liveWallet = await broadcastLiveWallet(apiDiamonds, apiCoins);
+          const nextDiamonds = liveWallet?.diamonds;
+          const creditedAmt =
+            typeof json.creditedDiamonds === 'number' && json.creditedDiamonds > 0
+              ? json.creditedDiamonds
+              : 0;
+
           setQrisModal(null);
+
+          const statusText =
+            typeof nextDiamonds === 'number'
+              ? `Pembayaran terkonfirmasi${creditedAmt > 0 ? ` (+${creditedAmt.toLocaleString('id-ID')} Berlian)` : ''}! Saldo aktifmu sekarang ${nextDiamonds.toLocaleString('id-ID')} Berlian.`
+              : 'Pembayaran telah terkonfirmasi dan Berlian telah masuk ke akunmu.';
 
           if (typeof window !== 'undefined') {
             window.dispatchEvent(
               new CustomEvent('nalarplay:push-notification', {
                 detail: {
                   title: 'Top-Up Berlian Berhasil',
-                  body:
-                    typeof nextDiamonds === 'number'
-                      ? `Pembayaran terkonfirmasi! Saldo aktifmu sekarang ${nextDiamonds} Berlian.`
-                      : 'Pembayaran telah terkonfirmasi dan Berlian telah masuk ke akunmu.',
+                  body: statusText,
                   category: 'topup',
                 },
               })
@@ -201,10 +230,7 @@ export default function DompetTopupSection({
 
           setSuccessModal({
             title: 'Top-Up Berhasil!',
-            message:
-              typeof nextDiamonds === 'number'
-                ? `Pembayaran terkonfirmasi! Saldo kamu sekarang ${nextDiamonds} Berlian.`
-                : 'Pembayaran terkonfirmasi dan saldo Berlian berhasil ditambahkan ke akunmu!',
+            message: statusText,
           });
         } else if (!silent) {
           showToast(`Status transaksi: ${json?.status || 'menunggu pembayaran'}`);

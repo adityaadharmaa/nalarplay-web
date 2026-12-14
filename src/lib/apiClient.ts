@@ -9,7 +9,7 @@ export const API_BASE_URL = (
  * Tambahkan prefix di sini (misal: '/topup', '/donation', '/developer')
  * saat endpoint-nya selesai dibuat di backend Hono.
  */
-const MIGRATED_PREFIXES: string[] = ['/topup'];
+const MIGRATED_PREFIXES: string[] = ['/topup', '/wallet'];
 
 /**
  * Set true jika route di Hono tidak memakai awalan '/api'
