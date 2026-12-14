@@ -13,7 +13,7 @@ const MIGRATED_PREFIXES: string[] = ['/topup', '/wallet'];
 
 /**
  * Set true jika route di Hono tidak memakai awalan '/api'
- * (misal '/api/topup/create' di frontend -> 'https://api.nalarplay.tech/topup/create')
+ * (misal '/api/topup|/api/donation|/api/developer/create' di frontend -> 'https://api.nalarplay.tech/topup/create')
  */
 const STRIP_API_PREFIX = true;
 

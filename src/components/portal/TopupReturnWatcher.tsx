@@ -6,6 +6,7 @@ import { apiFetch } from '@/lib/apiClient';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 
 const PENDING_TOPUP_KEY = 'nalarplay_pending_topup_order';
+const PENDING_DONATION_KEY = 'nalarplay_pending_donation_order';
 
 interface TopupReturnWatcherProps {
   showToast: (msg: string) => void;
@@ -16,8 +17,11 @@ export default function TopupReturnWatcher({
   showToast,
   onWalletSync,
 }: TopupReturnWatcherProps) {
-  const inFlightRef = useRef(false);
-  const errorCountRef = useRef(0);
+  const topupInFlightRef = useRef(false);
+  const topupErrorCountRef = useRef(0);
+  const donationInFlightRef = useRef(false);
+  const donationErrorCountRef = useRef(0);
+
   const [banner, setBanner] = useState<{ text: string; tone: 'success' | 'info' } | null>(null);
 
   const displayBanner = useCallback(
@@ -58,8 +62,8 @@ export default function TopupReturnWatcher({
 
   const checkPendingTopup = useCallback(
     async (explicitOrderId?: string, notifyWhenPending = false) => {
-      if (typeof window === 'undefined' || inFlightRef.current) return;
-      if (!notifyWhenPending && errorCountRef.current >= 2) return;
+      if (typeof window === 'undefined' || topupInFlightRef.current) return;
+      if (!notifyWhenPending && topupErrorCountRef.current >= 2) return;
 
       const targetOrderId =
         explicitOrderId || window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
@@ -75,7 +79,7 @@ export default function TopupReturnWatcher({
         return;
       }
 
-      inFlightRef.current = true;
+      topupInFlightRef.current = true;
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 10000);
 
@@ -92,7 +96,8 @@ export default function TopupReturnWatcher({
           signal: controller.signal,
         });
 
-        errorCountRef.current = 0;
+        topupErrorCountRef.current = 0;
+
         if (res?.status === 'paid') {
           window.localStorage.removeItem(PENDING_TOPUP_KEY);
 
@@ -136,15 +141,111 @@ export default function TopupReturnWatcher({
           displayBanner(toastMsg, 'success');
         } else if (notifyWhenPending) {
           displayBanner(
-            `Memverifikasi pembayaran (${res?.status || 'pending'})...`,
+            `Memverifikasi pembayaran top-up (${res?.status || 'pending'})...`,
             'info'
           );
         }
       } catch {
-        errorCountRef.current += 1;
+        topupErrorCountRef.current += 1;
       } finally {
         window.clearTimeout(timeoutId);
-        inFlightRef.current = false;
+        topupInFlightRef.current = false;
+      }
+    },
+    [applyWalletUpdate, displayBanner]
+  );
+
+  const checkPendingDonation = useCallback(
+    async (explicitOrderId?: string, notifyWhenPending = false) => {
+      if (typeof window === 'undefined' || donationInFlightRef.current) return;
+      if (!notifyWhenPending && donationErrorCountRef.current >= 2) return;
+
+      const targetOrderId =
+        explicitOrderId || window.localStorage.getItem(PENDING_DONATION_KEY) || '';
+      if (!targetOrderId) return;
+
+      donationInFlightRef.current = true;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+
+      try {
+        const res = await apiFetch<{
+          ok: boolean;
+          orderId: string;
+          status: string;
+          amountIdr?: number;
+          bonusDiamonds?: number;
+          config?: {
+            currentAmount?: number;
+            targetAmount?: number;
+            supporterCount?: number;
+            percentage?: number;
+          };
+          wallet?: { diamonds?: number; coins?: number };
+        }>('/api/donation/sync', {
+          method: 'POST',
+          body: JSON.stringify({ orderId: targetOrderId }),
+          signal: controller.signal,
+        });
+
+        donationErrorCountRef.current = 0;
+
+        if (res?.status === 'paid') {
+          window.localStorage.removeItem(PENDING_DONATION_KEY);
+
+          const nextDiamonds =
+            typeof res.wallet?.diamonds === 'number' ? res.wallet.diamonds : undefined;
+          const nextCoins =
+            typeof res.wallet?.coins === 'number' ? res.wallet.coins : undefined;
+          const bonus =
+            typeof res.bonusDiamonds === 'number' && res.bonusDiamonds > 0
+              ? res.bonusDiamonds
+              : 0;
+
+          if (typeof nextDiamonds === 'number' || typeof nextCoins === 'number') {
+            applyWalletUpdate(nextDiamonds, nextCoins);
+          }
+
+          const toastMsg =
+            bonus > 0
+              ? `Terima kasih atas donasi server! Bonus +${bonus.toLocaleString('id-ID')} Berlian telah ditambahkan.`
+              : 'Terima kasih! Donasi biaya server telah terkonfirmasi.';
+
+          window.dispatchEvent(
+            new CustomEvent('nalarplay:donation-paid', {
+              detail: {
+                orderId: targetOrderId,
+                amountIdr: res.amountIdr,
+                bonusDiamonds: bonus,
+                config: res.config,
+                wallet: res.wallet,
+                message: toastMsg,
+              },
+            })
+          );
+
+          window.dispatchEvent(
+            new CustomEvent('nalarplay:push-notification', {
+              detail: {
+                title: 'Donasi Biaya Server Diterima',
+                body: toastMsg,
+                category: 'system',
+              },
+            })
+          );
+
+          displayBanner(toastMsg, 'success');
+        } else if (notifyWhenPending) {
+          displayBanner(
+            `Memverifikasi donasi server (${res?.status || 'pending'})...`,
+            'info'
+          );
+        }
+      } catch {
+        donationErrorCountRef.current += 1;
+      } finally {
+        window.clearTimeout(timeoutId);
+        donationInFlightRef.current = false;
       }
     },
     [applyWalletUpdate, displayBanner]
@@ -170,38 +271,58 @@ export default function TopupReturnWatcher({
     };
 
     window.addEventListener('nalarplay:topup-paid', onGlobalToast);
+    window.addEventListener('nalarplay:donation-paid', onGlobalToast);
     window.addEventListener('nalarplay:show-banner-toast', onGlobalToast);
 
     const params = new URLSearchParams(window.location.search);
     const topupState = params.get('topup');
+    const donationState = params.get('donation');
     const urlOrderId = params.get('order_id') || '';
 
+    const isDonationUrl =
+      donationState === 'finish' || urlOrderId.startsWith('NP-DON-');
+    const isTopupUrl =
+      topupState === 'finish' || urlOrderId.startsWith('NP-MID-');
+
     if (urlOrderId) {
-      window.localStorage.setItem(PENDING_TOPUP_KEY, urlOrderId);
+      if (isDonationUrl) {
+        window.localStorage.setItem(PENDING_DONATION_KEY, urlOrderId);
+      } else {
+        window.localStorage.setItem(PENDING_TOPUP_KEY, urlOrderId);
+      }
     }
 
-    const storedOrderId = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
+    const storedTopupId = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
+    const storedDonationId = window.localStorage.getItem(PENDING_DONATION_KEY) || '';
 
-    if (topupState === 'finish' || urlOrderId) {
-      void checkPendingTopup(urlOrderId || storedOrderId, true);
+    if (isTopupUrl || isDonationUrl || urlOrderId) {
+      if (isDonationUrl) {
+        void checkPendingDonation(urlOrderId || storedDonationId, true);
+      } else {
+        void checkPendingTopup(urlOrderId || storedTopupId, true);
+      }
+
       params.delete('topup');
+      params.delete('donation');
       params.delete('order_id');
       params.delete('status_code');
       params.delete('transaction_status');
       const cleanQs = params.toString();
       const nextUrl = window.location.pathname + (cleanQs ? `?${cleanQs}` : '');
       window.history.replaceState({}, '', nextUrl);
-    } else if (storedOrderId) {
-      void checkPendingTopup(storedOrderId, false);
+    } else {
+      if (storedTopupId) void checkPendingTopup(storedTopupId, false);
+      if (storedDonationId) void checkPendingDonation(storedDonationId, false);
     }
 
     const onResumePage = () => {
       if (document.visibilityState === 'hidden') return;
-      errorCountRef.current = 0;
-      const activeOrder = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
-      if (activeOrder) {
-        void checkPendingTopup(activeOrder, false);
-      }
+      topupErrorCountRef.current = 0;
+      donationErrorCountRef.current = 0;
+      const activeTopup = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
+      const activeDonation = window.localStorage.getItem(PENDING_DONATION_KEY) || '';
+      if (activeTopup) void checkPendingTopup(activeTopup, false);
+      if (activeDonation) void checkPendingDonation(activeDonation, false);
     };
 
     window.addEventListener('focus', onResumePage);
@@ -213,22 +334,24 @@ export default function TopupReturnWatcher({
       data: { subscription },
     } = sb.auth.onAuthStateChange((_event, session) => {
       if (session?.access_token) {
-        const activeOrder = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
-        if (activeOrder) {
-          void checkPendingTopup(activeOrder, false);
-        }
+        const activeTopup = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
+        const activeDonation = window.localStorage.getItem(PENDING_DONATION_KEY) || '';
+        if (activeTopup) void checkPendingTopup(activeTopup, false);
+        if (activeDonation) void checkPendingDonation(activeDonation, false);
       }
     });
 
     const bgPoller = window.setInterval(() => {
-      const activeOrder = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
-      if (activeOrder) {
-        void checkPendingTopup(activeOrder, false);
-      }
-    }, 2500);
+      if (document.visibilityState === 'hidden') return;
+      const activeTopup = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
+      const activeDonation = window.localStorage.getItem(PENDING_DONATION_KEY) || '';
+      if (activeTopup) void checkPendingTopup(activeTopup, false);
+      if (activeDonation) void checkPendingDonation(activeDonation, false);
+    }, 3000);
 
     return () => {
       window.removeEventListener('nalarplay:topup-paid', onGlobalToast);
+      window.removeEventListener('nalarplay:donation-paid', onGlobalToast);
       window.removeEventListener('nalarplay:show-banner-toast', onGlobalToast);
       window.removeEventListener('focus', onResumePage);
       window.removeEventListener('pageshow', onResumePage);
@@ -236,7 +359,7 @@ export default function TopupReturnWatcher({
       subscription.unsubscribe();
       window.clearInterval(bgPoller);
     };
-  }, [applyWalletUpdate, checkPendingTopup]);
+  }, [applyWalletUpdate, checkPendingDonation, checkPendingTopup]);
 
   if (!banner) return null;
 
