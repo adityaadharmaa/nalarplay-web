@@ -154,7 +154,8 @@ export default function DompetTopupSection({
   const [remotePackages, setRemotePackages] = useState<TopupPackageItem[] | null>(null);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [syncingOrder, setSyncingOrder] = useState(false);
-  const syncLockRef = useRef(false);
+  const [modalNotice, setModalNotice] = useState<string | null>(null);
+  const silentLockRef = useRef(false);
 
   const [checkoutModal, setCheckoutModal] = useState<{
     title: string;
@@ -172,7 +173,6 @@ export default function DompetTopupSection({
     isError?: boolean;
   } | null>(null);
 
-  // Preload Midtrans Snap SDK agar popup terbuka instan saat paket diklik
   useEffect(() => {
     void ensureMidtransSnapLoaded();
   }, []);
@@ -238,18 +238,44 @@ export default function DompetTopupSection({
     []
   );
 
+  const emitBannerToast = useCallback(
+    (message: string, tone: 'success' | 'info' = 'success') => {
+      showToast(message);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('nalarplay:show-banner-toast', {
+            detail: { message, tone },
+          })
+        );
+      }
+    },
+    [showToast]
+  );
+
   const syncTopupStatus = useCallback(
     async (explicitOrderId?: string, silent = false) => {
-      if (syncLockRef.current) return;
+      // Hanya cegah tumpang tindih antar polling diam-diam; klik manual selalu dieksekusi
+      if (silent && silentLockRef.current) return;
+      if (!silent && syncingOrder) return;
+
       const savedOrder =
         explicitOrderId ||
         checkoutModal?.orderId ||
         (typeof window !== 'undefined' ? window.localStorage.getItem(PENDING_TOPUP_KEY) || '' : '');
 
-      if (!savedOrder) return;
+      if (!savedOrder) {
+        if (!silent) {
+          setModalNotice('ID pesanan tidak ditemukan.');
+        }
+        return;
+      }
 
-      syncLockRef.current = true;
-      if (!silent) setSyncingOrder(true);
+      if (silent) {
+        silentLockRef.current = true;
+      } else {
+        setSyncingOrder(true);
+        setModalNotice(null);
+      }
 
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 10000);
@@ -291,6 +317,7 @@ export default function DompetTopupSection({
               : 'Pembayaran telah terkonfirmasi dan Berlian telah masuk ke akunmu.';
 
           setCheckoutModal(null);
+          setModalNotice(null);
 
           if (typeof window !== 'undefined') {
             window.dispatchEvent(
@@ -314,34 +341,39 @@ export default function DompetTopupSection({
             );
           }
 
-          showToast(statusText);
+          emitBannerToast(statusText, 'success');
           setSuccessModal({
             title: 'Top-Up Berhasil!',
             message: statusText,
           });
         } else if (!silent) {
-          showToast(`Status transaksi: ${json?.status || 'menunggu pembayaran'}`);
+          const msg = `Status saat ini: "${json?.status || 'pending'}". Selesaikan pembayaran di Midtrans lalu ketuk Cek Status kembali.`;
+          setModalNotice(msg);
+          emitBannerToast(msg, 'info');
         }
       } catch (err) {
         if (!silent) {
-          showToast(
+          const errMsg =
             err instanceof Error && err.name === 'AbortError'
               ? 'Koneksi lambat, silakan ketuk Cek Status & Klaim lagi.'
               : err instanceof Error
                 ? err.message
-                : 'Gagal memeriksa status pembayaran.'
-          );
+                : 'Gagal memeriksa status pembayaran.';
+          setModalNotice(errMsg);
+          emitBannerToast(errMsg, 'info');
         }
       } finally {
         window.clearTimeout(timeoutId);
-        syncLockRef.current = false;
-        setSyncingOrder(false);
+        if (silent) {
+          silentLockRef.current = false;
+        } else {
+          setSyncingOrder(false);
+        }
       }
     },
-    [broadcastLiveWallet, checkoutModal?.orderId, showToast]
+    [broadcastLiveWallet, checkoutModal?.orderId, emitBannerToast, syncingOrder]
   );
 
-  // Dengarkan sinyal lunas dari TopupReturnWatcher
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onTopupPaid = (ev: Event) => {
@@ -352,6 +384,7 @@ export default function DompetTopupSection({
         }>
       ).detail;
       setCheckoutModal(null);
+      setModalNotice(null);
       setSyncingOrder(false);
       setSuccessModal({
         title: 'Top-Up Berhasil!',
@@ -364,7 +397,6 @@ export default function DompetTopupSection({
     return () => window.removeEventListener('nalarplay:topup-paid', onTopupPaid);
   }, []);
 
-  // Auto-polling setiap 3 detik saat transaksi menunggu pembayaran
   useEffect(() => {
     if (!checkoutModal?.orderId) return;
     const timer = window.setInterval(() => {
@@ -384,11 +416,11 @@ export default function DompetTopupSection({
               if (orderId) void syncTopupStatus(orderId, false);
             },
             onPending: () => {
-              showToast('Menunggu pembayaran diselesaikan...');
+              setModalNotice('Pembayaran tertunda. Selesaikan transfer lalu ketuk Cek Status.');
               if (orderId) void syncTopupStatus(orderId, true);
             },
             onError: () => {
-              showToast('Pembayaran gagal atau dibatalkan.');
+              setModalNotice('Pembayaran gagal atau dibatalkan.');
             },
             onClose: () => {
               if (orderId) void syncTopupStatus(orderId, true);
@@ -402,13 +434,14 @@ export default function DompetTopupSection({
         window.location.assign(payUrl);
       }
     },
-    [showToast, syncTopupStatus]
+    [syncTopupStatus]
   );
 
   const startTopupCheckout = useCallback(
     async (pkgId: string, fallbackLabel: string, fallbackPriceLabel: string) => {
       if (creatingOrder) return;
       setCreatingOrder(true);
+      setModalNotice(null);
       try {
         const sb = getSupabaseBrowser();
         const {
@@ -605,7 +638,10 @@ export default function DompetTopupSection({
               <span className="text-xs font-black text-[#64F7B8]">{checkoutModal.title}</span>
               <button
                 type="button"
-                onClick={() => setCheckoutModal(null)}
+                onClick={() => {
+                  setCheckoutModal(null);
+                  setModalNotice(null);
+                }}
                 className="rounded-lg bg-[#11373F] p-1.5 text-zinc-300 hover:text-white"
               >
                 <X className="h-4 w-4" />
@@ -634,6 +670,12 @@ export default function DompetTopupSection({
                 <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
                   Pilih metode Bank (Virtual Account), GoPay, ShopeePay, QRIS, atau Kartu Kredit pada jendela pembayaran. Saldo Berlian otomatis masuk setelah lunas.
                 </p>
+              </div>
+            )}
+
+            {modalNotice && (
+              <div className="mt-2.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-200">
+                {modalNotice}
               </div>
             )}
 

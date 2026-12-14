@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, X } from 'lucide-react';
+import { CheckCircle2, Info, X } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 
@@ -17,13 +17,13 @@ export default function TopupReturnWatcher({
   onWalletSync,
 }: TopupReturnWatcherProps) {
   const inFlightRef = useRef(false);
-  const [bannerToast, setBannerToast] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ text: string; tone: 'success' | 'info' } | null>(null);
 
-  const triggerGlobalToast = useCallback(
-    (msg: string) => {
-      setBannerToast(msg);
+  const displayBanner = useCallback(
+    (text: string, tone: 'success' | 'info' = 'success') => {
+      setBanner({ text, tone });
       try {
-        showToast(msg);
+        showToast(text);
       } catch {
         // Fallback jika parent toast belum siap
       }
@@ -32,10 +32,10 @@ export default function TopupReturnWatcher({
   );
 
   useEffect(() => {
-    if (!bannerToast) return;
-    const t = window.setTimeout(() => setBannerToast(null), 6500);
+    if (!banner) return;
+    const t = window.setTimeout(() => setBanner(null), 6500);
     return () => window.clearTimeout(t);
-  }, [bannerToast]);
+  }, [banner]);
 
   const applyWalletUpdate = useCallback(
     (diamonds?: number, coins?: number) => {
@@ -63,7 +63,6 @@ export default function TopupReturnWatcher({
         explicitOrderId || window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
       if (!targetOrderId) return;
 
-      // Pastikan token Supabase siap sebelum memanggil /topup/sync
       try {
         const sb = getSupabaseBrowser();
         const {
@@ -131,27 +130,31 @@ export default function TopupReturnWatcher({
             })
           );
 
-          triggerGlobalToast(toastMsg);
+          displayBanner(toastMsg, 'success');
         } else if (notifyWhenPending) {
-          triggerGlobalToast(`Status pembayaran: ${res?.status || 'menunggu konfirmasi'}`);
+          displayBanner(
+            `Memverifikasi pembayaran (${res?.status || 'pending'})...`,
+            'info'
+          );
         }
       } catch {
-        // Akan dicoba ulang otomatis oleh listener fokus / poller berikutnya
+        // Akan dicoba ulang otomatis oleh poller
       } finally {
         window.clearTimeout(timeoutId);
         inFlightRef.current = false;
       }
     },
-    [applyWalletUpdate, triggerGlobalToast]
+    [applyWalletUpdate, displayBanner]
   );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const onPaidFromChild = (ev: Event) => {
+    const onGlobalToast = (ev: Event) => {
       const detail = (
         ev as CustomEvent<{
           message?: string;
+          tone?: 'success' | 'info';
           wallet?: { diamonds?: number; coins?: number };
         }>
       ).detail;
@@ -159,14 +162,21 @@ export default function TopupReturnWatcher({
         applyWalletUpdate(detail.wallet.diamonds, detail.wallet.coins);
       }
       if (detail?.message) {
-        setBannerToast(detail.message);
+        setBanner({ text: detail.message, tone: detail.tone || 'success' });
       }
     };
-    window.addEventListener('nalarplay:topup-paid', onPaidFromChild);
+
+    window.addEventListener('nalarplay:topup-paid', onGlobalToast);
+    window.addEventListener('nalarplay:show-banner-toast', onGlobalToast);
 
     const params = new URLSearchParams(window.location.search);
     const topupState = params.get('topup');
     const urlOrderId = params.get('order_id') || '';
+
+    if (urlOrderId) {
+      window.localStorage.setItem(PENDING_TOPUP_KEY, urlOrderId);
+    }
+
     const storedOrderId = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
 
     if (topupState === 'finish' || urlOrderId) {
@@ -211,10 +221,11 @@ export default function TopupReturnWatcher({
       if (activeOrder) {
         void checkPendingTopup(activeOrder, false);
       }
-    }, 3000);
+    }, 2500);
 
     return () => {
-      window.removeEventListener('nalarplay:topup-paid', onPaidFromChild);
+      window.removeEventListener('nalarplay:topup-paid', onGlobalToast);
+      window.removeEventListener('nalarplay:show-banner-toast', onGlobalToast);
       window.removeEventListener('focus', onResumePage);
       window.removeEventListener('pageshow', onResumePage);
       document.removeEventListener('visibilitychange', onResumePage);
@@ -223,18 +234,30 @@ export default function TopupReturnWatcher({
     };
   }, [applyWalletUpdate, checkPendingTopup]);
 
-  if (!bannerToast) return null;
+  if (!banner) return null;
+
+  const isSuccess = banner.tone === 'success';
 
   return (
     <div className="fixed top-4 left-1/2 z-[9999] w-[92%] max-w-[430px] -translate-x-1/2">
-      <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[#64F7B8]/60 bg-[#072227]/95 px-4 py-3 text-xs font-bold text-white shadow-[0_12px_32px_rgba(0,0,0,0.75)] backdrop-blur-md">
+      <div
+        className={`flex items-center justify-between gap-2.5 rounded-2xl border px-4 py-3 text-xs font-bold text-white shadow-[0_12px_32px_rgba(0,0,0,0.8)] backdrop-blur-md ${
+          isSuccess
+            ? 'border-[#64F7B8]/70 bg-[#072227]/95'
+            : 'border-amber-400/60 bg-[#1F1A09]/95'
+        }`}
+      >
         <div className="flex items-center gap-2.5">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#64F7B8]" />
-          <span className="leading-snug">{bannerToast}</span>
+          {isSuccess ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#64F7B8]" />
+          ) : (
+            <Info className="h-4 w-4 shrink-0 text-amber-300" />
+          )}
+          <span className="leading-snug">{banner.text}</span>
         </div>
         <button
           type="button"
-          onClick={() => setBannerToast(null)}
+          onClick={() => setBanner(null)}
           className="rounded-lg bg-white/10 p-1 text-zinc-300 hover:text-white"
         >
           <X className="h-3.5 w-3.5" />

@@ -722,7 +722,6 @@ return (
         onMarkAllRead={() => void markAllRead()}
         onClose={() => setNotifOpen(false)}
       />
-    
       <TopupReturnWatcher showToast={showToast} onWalletSync={(w) => { if (typeof w.diamonds === 'number') setDiamonds(w.diamonds); if (typeof w.coins === 'number') setCoinsOverride(w.coins); }} />
     </div>
   );
