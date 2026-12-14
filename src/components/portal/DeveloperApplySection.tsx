@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
 import {
   AlertCircle,
   CheckCircle2,
@@ -259,15 +258,15 @@ export function DeveloperApplyModal({
                   Kamu sudah memiliki izin untuk mengunggah paket build game 2D/3D WebGL dan mengelola rilis game di NalarPlay.
                 </p>
               </div>
-              <Link
-                href="/developer"
+              <a
+                href="https://developer.nalarplay.tech"
                 onClick={onClose}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#64F7B8] py-3 text-xs font-black text-[#041417] shadow-lg transition hover:brightness-105"
               >
                 <Rocket className="h-4 w-4" />
                 <span>Buka Developer Studio</span>
                 <ExternalLink className="h-3.5 w-3.5" />
-              </Link>
+              </a>
             </div>
           ) : app?.status === 'pending' ? (
             <div className="space-y-3 rounded-2xl border border-amber-400/35 bg-amber-500/10 p-4">

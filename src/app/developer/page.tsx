@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
 import {
   ArrowLeft,
   Clock,
@@ -106,7 +105,7 @@ export default function DeveloperStudioPage() {
   const handleGoogleLogin = async () => {
     await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}/developer` },
+      options: { redirectTo: window.location.hostname.startsWith('developer.') ? window.location.origin : `${window.location.origin}/developer` },
     });
   };
 
@@ -143,13 +142,13 @@ export default function DeveloperStudioPage() {
             </p>
           </div>
         </div>
-        <Link
-          href="/"
+        <a
+          href="https://nalarplay.tech"
           className="inline-flex items-center gap-1 rounded-xl border border-[#1E5964] bg-[#0B2A30] px-3 py-1.5 text-xs font-bold text-[#64F7B8]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>Portal</span>
-        </Link>
+        </a>
       </header>
 
       {toast && (

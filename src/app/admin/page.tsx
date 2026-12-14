@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import {
   ArrowLeft,
+  Code2,
   CreditCard,
   Gamepad2,
   LogIn,
@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiClient';
 import type {
   AdminCommunityPost,
   AdminCreatorClip,
@@ -24,15 +25,18 @@ import type {
 } from '@/components/admin/adminTypes';
 import AdminTopupTab from '@/components/admin/AdminTopupTab';
 import AdminUsersTab from '@/components/admin/AdminUsersTab';
+import AdminDeveloperTab from '@/components/admin/AdminDeveloperTab';
 import AdminGamesTab from '@/components/admin/AdminGamesTab';
 import AdminGatewayTab from '@/components/admin/AdminGatewayTab';
 import AdminModerationPanel from '@/components/admin/AdminModerationPanel';
 import AdminConfirmModal from '@/components/admin/AdminConfirmModal';
 
-const ADMIN_EMAIL = 'nalarplays@gmail.com';
+const DEFAULT_ADMIN_EMAIL = 'nalarplays@gmail.com';
+const PORTAL_MAIN_URL = 'https://nalarplay.tech';
 
 export default function AdminConsolePage() {
   const [authLoading, setAuthLoading] = useState(true);
+  const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState(false);
   const [adminUserId, setAdminUserId] = useState<string>('');
   const [adminEmail, setAdminEmail] = useState<string>('');
   const [accessToken, setAccessToken] = useState<string>('');
@@ -43,6 +47,7 @@ export default function AdminConsolePage() {
   const [games, setGames] = useState<AdminGameItem[]>([]);
   const [clips, setClips] = useState<AdminCreatorClip[]>([]);
   const [posts, setPosts] = useState<AdminCommunityPost[]>([]);
+  const [pendingDevCount, setPendingDevCount] = useState<number>(0);
 
   const [toast, setToast] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
@@ -54,13 +59,45 @@ export default function AdminConsolePage() {
     }, 3500);
   }, []);
 
+  const verifyAdminAuthority = useCallback(async (email: string): Promise<boolean> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) return false;
+    if (cleanEmail === DEFAULT_ADMIN_EMAIL) return true;
+
+    try {
+      const { data } = await supabase
+        .from('admin_users')
+        .select('email, is_active')
+        .eq('email', cleanEmail)
+        .eq('is_active', true)
+        .maybeSingle();
+      if (data?.email) return true;
+    } catch {
+      // Fallback ke endpoint backend
+    }
+
+    try {
+      const res = await apiFetch<{ ok: boolean; isAdmin?: boolean }>(
+        '/api/developer/application',
+        { cache: 'no-store' }
+      );
+      return Boolean(res?.isAdmin);
+    } catch {
+      return false;
+    }
+  }, []);
+
   const loadAllAdminData = useCallback(async () => {
-    const [profRes, txRes, gamesRes, clipsRes, postsRes] = await Promise.all([
+    const [profRes, txRes, gamesRes, clipsRes, postsRes, devAppsRes] = await Promise.all([
       supabase.from('profiles').select('*').order('coins', { ascending: false }).limit(200),
       supabase.from('topup_transactions').select('*').order('created_at', { ascending: false }).limit(150),
       supabase.from('games').select('*').order('created_at', { ascending: false }),
       supabase.from('creator_clips').select('*').order('created_at', { ascending: false }).limit(100),
       supabase.from('community_posts').select('*').order('created_at', { ascending: false }).limit(100),
+      apiFetch<{ ok: boolean; applications?: unknown[] }>(
+        '/api/admin/developer-applications?status=pending',
+        { cache: 'no-store' }
+      ).catch(() => ({ ok: false, applications: [] })),
     ]);
 
     if (Array.isArray(profRes.data)) setProfiles(profRes.data as AdminProfile[]);
@@ -68,6 +105,9 @@ export default function AdminConsolePage() {
     if (Array.isArray(gamesRes.data)) setGames(gamesRes.data as AdminGameItem[]);
     if (Array.isArray(clipsRes.data)) setClips(clipsRes.data as AdminCreatorClip[]);
     if (Array.isArray(postsRes.data)) setPosts(postsRes.data as AdminCommunityPost[]);
+    if (Array.isArray(devAppsRes?.applications)) {
+      setPendingDevCount(devAppsRes.applications.length);
+    }
   }, []);
 
   useEffect(() => {
@@ -78,12 +118,17 @@ export default function AdminConsolePage() {
       const user = session?.user;
       if (!mounted) return;
 
+      const email = user?.email || '';
       setAdminUserId(user?.id || '');
-      setAdminEmail(user?.email || '');
+      setAdminEmail(email);
       setAccessToken(session?.access_token || '');
+
+      const allowed = await verifyAdminAuthority(email);
+      if (!mounted) return;
+      setIsAuthorizedAdmin(allowed);
       setAuthLoading(false);
 
-      if (user?.email?.toLowerCase() === ADMIN_EMAIL) {
+      if (allowed) {
         await loadAllAdminData();
       }
     };
@@ -92,19 +137,24 @@ export default function AdminConsolePage() {
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       const user = session?.user;
+      const email = user?.email || '';
       setAdminUserId(user?.id || '');
-      setAdminEmail(user?.email || '');
+      setAdminEmail(email);
       setAccessToken(session?.access_token || '');
-      if (user?.email?.toLowerCase() === ADMIN_EMAIL) {
-        void loadAllAdminData();
-      }
+
+      void verifyAdminAuthority(email).then((allowed) => {
+        setIsAuthorizedAdmin(allowed);
+        if (allowed) {
+          void loadAllAdminData();
+        }
+      });
     });
 
     return () => {
       mounted = false;
       sub.subscription.unsubscribe();
     };
-  }, [loadAllAdminData]);
+  }, [loadAllAdminData, verifyAdminAuthority]);
 
   const profilesMap = useMemo(() => {
     const map: Record<string, AdminProfile> = {};
@@ -115,9 +165,14 @@ export default function AdminConsolePage() {
   }, [profiles]);
 
   const handleGoogleLogin = async () => {
+    const isSubdomain = window.location.hostname.startsWith('admin.');
     await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}/admin` },
+      options: {
+        redirectTo: isSubdomain
+          ? window.location.origin
+          : `${window.location.origin}/admin`,
+      },
     });
   };
 
@@ -129,7 +184,7 @@ export default function AdminConsolePage() {
     );
   }
 
-  if (adminEmail.toLowerCase() !== ADMIN_EMAIL) {
+  if (!isAuthorizedAdmin) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#051214] p-4 text-white">
         <div className="w-full max-w-sm rounded-2xl border border-[#174A52] bg-[#07191C] p-6 text-center">
@@ -138,7 +193,8 @@ export default function AdminConsolePage() {
           </div>
           <h1 className="mt-3 text-base font-black">Akses Terbatas Admin</h1>
           <p className="mt-1 text-xs text-zinc-400">
-            Halaman ini khusus untuk akun pengelola resmi <strong>{ADMIN_EMAIL}</strong>.
+            Halaman ini khusus untuk akun pengelola resmi yang terdaftar di{' '}
+            <strong>admin_users</strong> ({DEFAULT_ADMIN_EMAIL}).
           </p>
           <button
             type="button"
@@ -148,12 +204,12 @@ export default function AdminConsolePage() {
             <LogIn className="h-4 w-4" />
             Login dengan Google Admin
           </button>
-          <Link
-            href="/"
+          <a
+            href={PORTAL_MAIN_URL}
             className="mt-3 inline-block text-xs font-bold text-zinc-400 hover:text-white"
           >
             ← Kembali ke Portal NalarPlay
-          </Link>
+          </a>
         </div>
       </div>
     );
@@ -170,12 +226,13 @@ export default function AdminConsolePage() {
         {/* Top Bar */}
         <header className="flex items-center justify-between rounded-2xl border border-[#174A52] bg-[#07191C] px-3.5 py-3">
           <div className="flex items-center gap-2.5">
-            <Link
-              href="/"
+            <a
+              href={PORTAL_MAIN_URL}
+              title="Kembali ke Portal Utama"
               className="rounded-xl border border-[#174A52] bg-[#0A292E] p-2 text-[#64F7B8]"
             >
               <ArrowLeft className="h-4 w-4" />
-            </Link>
+            </a>
             <div>
               <div className="flex items-center gap-1.5">
                 <h1 className="text-sm font-black">NalarPlay Admin</h1>
@@ -200,8 +257,8 @@ export default function AdminConsolePage() {
             <div className="mt-0.5 text-base font-black text-[#64F7B8]">{verifiedUsersCount}</div>
           </div>
           <div className="rounded-2xl border border-[#174A52] bg-[#07191C] p-3">
-            <div className="text-[10px] text-zinc-400">Katalog Game</div>
-            <div className="mt-0.5 text-base font-black text-cyan-300">{games.length}</div>
+            <div className="text-[10px] text-zinc-400">Pengajuan Dev</div>
+            <div className="mt-0.5 text-base font-black text-cyan-300">{pendingDevCount}</div>
           </div>
         </div>
 
@@ -213,11 +270,12 @@ export default function AdminConsolePage() {
         )}
 
         {/* Navigasi Tab Modular */}
-        <nav className="mt-3 grid grid-cols-5 gap-1 rounded-2xl border border-[#174A52] bg-[#07191C] p-1 text-[10px] font-black">
+        <nav className="mt-3 grid grid-cols-6 gap-1 rounded-2xl border border-[#174A52] bg-[#07191C] p-1 text-[9px] font-black">
           {(
             [
               ['topup', 'Top-Up', CreditCard],
               ['users', 'Pemain', Users],
+              ['developer', 'Dev', Code2],
               ['games', 'Game', Gamepad2],
               ['moderasi', 'Moderasi', Sparkles],
               ['gateway', 'Gateway', ShieldCheck],
@@ -227,12 +285,15 @@ export default function AdminConsolePage() {
               key={key}
               type="button"
               onClick={() => setActiveTab(key)}
-              className={`flex flex-col items-center gap-1 rounded-xl py-2 transition ${
+              className={`relative flex flex-col items-center gap-1 rounded-xl py-2 transition ${
                 activeTab === key ? 'bg-[#64F7B8] text-[#05181B]' : 'text-zinc-400 hover:text-white'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
               <span>{label}</span>
+              {key === 'developer' && pendingDevCount > 0 && activeTab !== 'developer' && (
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-400" />
+              )}
             </button>
           ))}
         </nav>
@@ -256,6 +317,15 @@ export default function AdminConsolePage() {
               onRefresh={loadAllAdminData}
               showToast={showToast}
               onRequestConfirm={(cfg) => setConfirmDialog({ ...cfg, open: true })}
+            />
+          )}
+
+          {activeTab === 'developer' && (
+            <AdminDeveloperTab
+              profilesMap={profilesMap}
+              onRefreshGlobal={loadAllAdminData}
+              onPendingCountChange={setPendingDevCount}
+              showToast={showToast}
             />
           )}
 

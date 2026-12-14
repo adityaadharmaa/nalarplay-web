@@ -1,4 +1,4 @@
-export type AdminTabKey = 'topup' | 'users' | 'games' | 'moderasi' | 'gateway';
+export type AdminTabKey = 'topup' | 'users' | 'developer' | 'games' | 'moderasi' | 'gateway';
 
 export interface AdminProfile {
   id: string;
@@ -6,6 +6,7 @@ export interface AdminProfile {
   display_name?: string | null;
   avatar_url?: string | null;
   email?: string | null;
+  role?: string | null;
   coins?: number | null;
   diamonds?: number | null;
   is_vip?: boolean | null;
@@ -65,6 +66,35 @@ export interface AdminCommunityPost {
   likes_count?: number | null;
   is_pinned?: boolean | null;
   created_at?: string | null;
+}
+
+export interface AdminDeveloperApplication {
+  id: string;
+  userId?: string;
+  user_id?: string;
+  studioName?: string;
+  studio_name?: string;
+  portfolioUrl?: string | null;
+  portfolio_url?: string | null;
+  gameConcept?: string;
+  game_concept?: string;
+  contactInfo?: string;
+  contact_info?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote?: string | null;
+  admin_note?: string | null;
+  createdAt?: string;
+  created_at?: string;
+  reviewedAt?: string | null;
+  reviewed_at?: string | null;
+  applicantEmail?: string | null;
+  applicantName?: string | null;
+  applicant?: {
+    email?: string | null;
+    username?: string | null;
+    displayName?: string | null;
+    display_name?: string | null;
+  } | null;
 }
 
 export interface ConfirmDialogState {
