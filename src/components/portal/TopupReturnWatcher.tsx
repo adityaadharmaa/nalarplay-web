@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
 
 const PENDING_TOPUP_KEY = 'nalarplay_pending_topup_order';
@@ -11,6 +12,25 @@ interface TopupReturnWatcherProps {
 
 export default function TopupReturnWatcher({ showToast }: TopupReturnWatcherProps) {
   const inFlightRef = useRef(false);
+  const [bannerToast, setBannerToast] = useState<string | null>(null);
+
+  const triggerGlobalToast = useCallback(
+    (msg: string) => {
+      setBannerToast(msg);
+      try {
+        showToast(msg);
+      } catch {
+        // Fallback jika parent toast belum siap
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    if (!bannerToast) return;
+    const t = window.setTimeout(() => setBannerToast(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [bannerToast]);
 
   const checkPendingTopup = useCallback(
     async (explicitOrderId?: string, notifyWhenPending = false) => {
@@ -21,6 +41,9 @@ export default function TopupReturnWatcher({ showToast }: TopupReturnWatcherProp
       if (!targetOrderId) return;
 
       inFlightRef.current = true;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+
       try {
         const res = await apiFetch<{
           ok: boolean;
@@ -31,6 +54,7 @@ export default function TopupReturnWatcher({ showToast }: TopupReturnWatcherProp
         }>('/api/topup/sync', {
           method: 'POST',
           body: JSON.stringify({ orderId: targetOrderId }),
+          signal: controller.signal,
         });
 
         if (res?.status === 'paid') {
@@ -49,6 +73,11 @@ export default function TopupReturnWatcher({ showToast }: TopupReturnWatcherProp
             window.localStorage.setItem('nalarplay_diamonds', String(nextDiamonds));
           }
 
+          const toastMsg =
+            typeof nextDiamonds === 'number'
+              ? `Top-Up berhasil${credited > 0 ? ` (+${credited.toLocaleString('id-ID')} Berlian)` : ''}! Saldo sekarang ${nextDiamonds.toLocaleString('id-ID')} Berlian.`
+              : 'Pembayaran berhasil! Saldo Berlian telah ditambahkan.';
+
           window.dispatchEvent(
             new CustomEvent('nalarplay:wallet-updated', {
               detail: {
@@ -58,10 +87,16 @@ export default function TopupReturnWatcher({ showToast }: TopupReturnWatcherProp
             })
           );
 
-          const toastMsg =
-            typeof nextDiamonds === 'number'
-              ? `Top-Up berhasil${credited > 0 ? ` (+${credited.toLocaleString('id-ID')} Berlian)` : ''}! Saldo sekarang ${nextDiamonds.toLocaleString('id-ID')} Berlian.`
-              : 'Pembayaran berhasil! Saldo Berlian telah ditambahkan.';
+          window.dispatchEvent(
+            new CustomEvent('nalarplay:topup-paid', {
+              detail: {
+                orderId: targetOrderId,
+                creditedDiamonds: credited,
+                wallet: res.wallet,
+                message: toastMsg,
+              },
+            })
+          );
 
           window.dispatchEvent(
             new CustomEvent('nalarplay:push-notification', {
@@ -73,21 +108,30 @@ export default function TopupReturnWatcher({ showToast }: TopupReturnWatcherProp
             })
           );
 
-          showToast(toastMsg);
+          triggerGlobalToast(toastMsg);
         } else if (notifyWhenPending) {
-          showToast(`Status pembayaran: ${res?.status || 'menunggu konfirmasi'}`);
+          triggerGlobalToast(`Status pembayaran: ${res?.status || 'menunggu konfirmasi'}`);
         }
       } catch {
         // Abaikan error jaringan sementara saat auto-sync latar belakang
       } finally {
+        window.clearTimeout(timeoutId);
         inFlightRef.current = false;
       }
     },
-    [showToast]
+    [triggerGlobalToast]
   );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+
+    const onPaidFromChild = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ message?: string }>).detail;
+      if (detail?.message) {
+        setBannerToast(detail.message);
+      }
+    };
+    window.addEventListener('nalarplay:topup-paid', onPaidFromChild);
 
     const params = new URLSearchParams(window.location.search);
     const topupState = params.get('topup');
@@ -117,11 +161,39 @@ export default function TopupReturnWatcher({ showToast }: TopupReturnWatcherProp
 
     window.addEventListener('focus', onVisibleOrFocus);
     document.addEventListener('visibilitychange', onVisibleOrFocus);
+
+    const bgPoller = window.setInterval(() => {
+      const activeOrder = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
+      if (activeOrder) {
+        void checkPendingTopup(activeOrder, false);
+      }
+    }, 4000);
+
     return () => {
+      window.removeEventListener('nalarplay:topup-paid', onPaidFromChild);
       window.removeEventListener('focus', onVisibleOrFocus);
       document.removeEventListener('visibilitychange', onVisibleOrFocus);
+      window.clearInterval(bgPoller);
     };
   }, [checkPendingTopup]);
 
-  return null;
+  if (!bannerToast) return null;
+
+  return (
+    <div className="fixed top-4 left-1/2 z-[9999] w-[92%] max-w-[430px] -translate-x-1/2">
+      <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[#64F7B8]/50 bg-[#072227]/95 px-4 py-3 text-xs font-bold text-white shadow-[0_12px_32px_rgba(0,0,0,0.65)] backdrop-blur-md">
+        <div className="flex items-center gap-2.5">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#64F7B8]" />
+          <span className="leading-snug">{bannerToast}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setBannerToast(null)}
+          className="rounded-lg bg-white/10 p-1 text-zinc-300 hover:text-white"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
 }

@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ChevronRight, Diamond, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, ChevronRight, Copy, Diamond, ExternalLink, X } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { apiFetch } from '@/lib/apiClient';
 
@@ -94,13 +94,18 @@ export default function DompetTopupSection({
   const [remotePackages, setRemotePackages] = useState<TopupPackageItem[] | null>(null);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [syncingOrder, setSyncingOrder] = useState(false);
+  const syncLockRef = useRef(false);
+
   const [qrisModal, setQrisModal] = useState<{
     title: string;
     amount: string;
     qrUrl: string;
+    rawQrCopyValue: string;
+    isSandboxQris: boolean;
     payUrl?: string;
     orderId: string;
   } | null>(null);
+
   const [successModal, setSuccessModal] = useState<{
     title: string;
     message: string;
@@ -146,7 +151,7 @@ export default function DompetTopupSection({
             finalCoins = walletRes.wallet.coins;
           }
         } catch {
-          // Abaikan jika sesi tamu belum memiliki token
+          // Abaikan jika sesi belum tersedia
         }
       }
 
@@ -170,7 +175,7 @@ export default function DompetTopupSection({
 
   const syncTopupStatus = useCallback(
     async (explicitOrderId?: string, silent = false) => {
-      if (syncingOrder) return;
+      if (syncLockRef.current) return;
       const savedOrder =
         explicitOrderId ||
         qrisModal?.orderId ||
@@ -178,7 +183,12 @@ export default function DompetTopupSection({
 
       if (!savedOrder) return;
 
-      setSyncingOrder(true);
+      syncLockRef.current = true;
+      if (!silent) setSyncingOrder(true);
+
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+
       try {
         const json = await apiFetch<{
           ok: boolean;
@@ -190,6 +200,7 @@ export default function DompetTopupSection({
         }>('/api/topup/sync', {
           method: 'POST',
           body: JSON.stringify({ orderId: savedOrder }),
+          signal: controller.signal,
         });
 
         if (json?.status === 'paid') {
@@ -209,14 +220,24 @@ export default function DompetTopupSection({
               ? json.creditedDiamonds
               : 0;
 
-          setQrisModal(null);
-
           const statusText =
             typeof nextDiamonds === 'number'
               ? `Pembayaran terkonfirmasi${creditedAmt > 0 ? ` (+${creditedAmt.toLocaleString('id-ID')} Berlian)` : ''}! Saldo aktifmu sekarang ${nextDiamonds.toLocaleString('id-ID')} Berlian.`
               : 'Pembayaran telah terkonfirmasi dan Berlian telah masuk ke akunmu.';
 
+          setQrisModal(null);
+
           if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('nalarplay:topup-paid', {
+                detail: {
+                  orderId: savedOrder,
+                  creditedDiamonds: creditedAmt,
+                  wallet: { diamonds: nextDiamonds, coins: liveWallet?.coins },
+                  message: statusText,
+                },
+              })
+            );
             window.dispatchEvent(
               new CustomEvent('nalarplay:push-notification', {
                 detail: {
@@ -238,48 +259,52 @@ export default function DompetTopupSection({
         }
       } catch (err) {
         if (!silent) {
-          showToast(err instanceof Error ? err.message : 'Gagal memeriksa status pembayaran.');
+          showToast(
+            err instanceof Error && err.name === 'AbortError'
+              ? 'Koneksi lambat, silakan coba ketuk Cek Status lagi.'
+              : err instanceof Error
+                ? err.message
+                : 'Gagal memeriksa status pembayaran.'
+          );
         }
       } finally {
+        window.clearTimeout(timeoutId);
+        syncLockRef.current = false;
         setSyncingOrder(false);
       }
     },
-    [broadcastLiveWallet, qrisModal?.orderId, showToast, syncingOrder]
+    [broadcastLiveWallet, qrisModal?.orderId, showToast]
   );
 
+  // Dengarkan sinyal lunas dari TopupReturnWatcher agar modal QRIS langsung tertutup & modal sukses muncul
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const isFinish = params.get('topup') === 'finish';
-    const urlOrderId = params.get('order_id') || '';
-    const pendingOrder = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
-
-    if (isFinish || urlOrderId) {
-      void syncTopupStatus(urlOrderId || pendingOrder, false);
-      params.delete('topup');
-      params.delete('order_id');
-      const cleanQuery = params.toString();
-      const nextUrl = window.location.pathname + (cleanQuery ? `?${cleanQuery}` : '');
-      window.history.replaceState({}, '', nextUrl);
-    } else if (pendingOrder) {
-      void syncTopupStatus(pendingOrder, true);
-    }
-
-    const onReturnFocus = () => {
-      const activeOrder = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
-      if (activeOrder) {
-        void syncTopupStatus(activeOrder, true);
-      }
+    const onTopupPaid = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          orderId?: string;
+          message?: string;
+        }>
+      ).detail;
+      setQrisModal(null);
+      setSyncingOrder(false);
+      setSuccessModal({
+        title: 'Top-Up Berhasil!',
+        message:
+          detail?.message ||
+          'Pembayaran terkonfirmasi dan saldo Berlian berhasil ditambahkan ke akunmu!',
+      });
     };
-    window.addEventListener('focus', onReturnFocus);
-    return () => window.removeEventListener('focus', onReturnFocus);
-  }, [syncTopupStatus]);
+    window.addEventListener('nalarplay:topup-paid', onTopupPaid);
+    return () => window.removeEventListener('nalarplay:topup-paid', onTopupPaid);
+  }, []);
 
+  // Auto-polling setiap 3 detik selama modal QRIS terbuka
   useEffect(() => {
     if (!qrisModal?.orderId) return;
     const timer = window.setInterval(() => {
       void syncTopupStatus(qrisModal.orderId, true);
-    }, 4000);
+    }, 3000);
     return () => window.clearInterval(timer);
   }, [qrisModal?.orderId, syncTopupStatus]);
 
@@ -339,10 +364,18 @@ export default function DompetTopupSection({
               String(order.qrString || order.redirectUrl || order.orderId)
             )}`;
 
+        const rawQrCopy = String(order.qrUrl || order.qrString || order.redirectUrl || order.orderId);
+        const isSandboxQris =
+          order.checkoutMode === 'qris' &&
+          (String(order.qrUrl || '').includes('sandbox.midtrans.com') ||
+            (process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || '').startsWith('SB-Mid-'));
+
         setQrisModal({
           title: titleLabel,
           amount: amountLabel,
           qrUrl: qrImg,
+          rawQrCopyValue: rawQrCopy,
+          isSandboxQris,
           payUrl: order.redirectUrl || undefined,
           orderId: order.orderId,
         });
@@ -407,6 +440,15 @@ export default function DompetTopupSection({
   const handleCloseSuccessModal = () => {
     setSuccessModal(null);
     void broadcastLiveWallet();
+  };
+
+  const handleCopyQrData = async (val: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      showToast('URL/Kode QRIS berhasil disalin!');
+    } catch {
+      showToast('Gagal menyalin kode QRIS.');
+    }
   };
 
   const activePackages = useMemo(() => {
@@ -510,8 +552,9 @@ export default function DompetTopupSection({
               />
             </div>
             <p className="mt-2.5 text-[11px] text-zinc-300">
-              Scan kode QRIS di atas atau buka halaman pembayaran. Saldo Berlian masuk otomatis setelah terbayar.
+              Scan kode QRIS di atas dengan e-wallet/m-banking. Saldo Berlian masuk otomatis setelah terbayar.
             </p>
+
             {qrisModal.payUrl && (
               <button
                 type="button"
@@ -525,6 +568,29 @@ export default function DompetTopupSection({
                 Buka Halaman Pembayaran
               </button>
             )}
+
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyQrData(qrisModal.rawQrCopyValue)}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#1E5964] bg-[#0A252A] py-2 text-[11px] font-bold text-zinc-200 hover:border-[#64F7B8]/50"
+              >
+                <Copy className="h-3.5 w-3.5 text-[#64F7B8]" />
+                <span>Salin URL QRIS</span>
+              </button>
+              {qrisModal.isSandboxQris && (
+                <a
+                  href="https://simulator.sandbox.midtrans.com/v2/qris/index"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 py-2 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Simulator QRIS</span>
+                </a>
+              )}
+            </div>
+
             <button
               type="button"
               disabled={syncingOrder}

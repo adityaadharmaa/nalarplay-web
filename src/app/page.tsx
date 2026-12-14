@@ -596,7 +596,6 @@ return (
             onOpenGame={handleOpenGame}
             onOpenDetail={setDetailGame}
           />
-              <TopupReturnWatcher showToast={showToast} />
       </main>
       )}
 
@@ -723,6 +722,8 @@ return (
         onMarkAllRead={() => void markAllRead()}
         onClose={() => setNotifOpen(false)}
       />
+    
+      <TopupReturnWatcher showToast={showToast} />
     </div>
   );
 }
