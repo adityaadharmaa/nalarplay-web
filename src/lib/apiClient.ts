@@ -1,47 +1,51 @@
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 
-export const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || 'https://api.nalarplay.tech'
-).replace(/\/$/, '');
+export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
 
-/**
- * Daftar prefix route yang sudah aktif di api.nalarplay.tech.
- * Tambahkan prefix di sini (misal: '/topup', '/donation', '/developer')
- * saat endpoint-nya selesai dibuat di backend Hono.
- */
-const MIGRATED_PREFIXES: string[] = ['/topup', '/wallet'];
+const DECOUPLED_PREFIXES = [
+  '/api/topup',
+  '/api/wallet',
+  '/api/donation',
+  '/api/developer',
+];
 
-/**
- * Set true jika route di Hono tidak memakai awalan '/api'
- * (misal '/api/topup|/api/donation|/api/developer/create' di frontend -> 'https://api.nalarplay.tech/topup/create')
- */
-const STRIP_API_PREFIX = true;
-
-export function resolveApiUrl(path: string): string {
-  if (/^https?:\/\//i.test(path)) return path;
-  const normalized = path.startsWith('/') ? path : `/${path}`;
-  const withoutApi = normalized.replace(/^\/api(?=\/|$)/, '') || '/';
-
-  const isMigrated = MIGRATED_PREFIXES.some(
-    (prefix) => withoutApi === prefix || withoutApi.startsWith(`${prefix}/`)
-  );
-
-  if (!isMigrated) {
-    return normalized;
+export function resolveApiUrl(path: string): { url: string; isDecoupled: boolean } {
+  if (/^https?:\/\//i.test(path)) {
+    return { url: path, isDecoupled: Boolean(API_BASE_URL && path.startsWith(API_BASE_URL)) };
   }
 
-  const targetPath = STRIP_API_PREFIX ? withoutApi : normalized;
-  return `${API_BASE_URL}${targetPath}`;
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const matched =
+    Boolean(API_BASE_URL) &&
+    DECOUPLED_PREFIXES.some(
+      (prefix) =>
+        normalizedPath === prefix ||
+        normalizedPath.startsWith(`${prefix}/`) ||
+        normalizedPath.startsWith(`${prefix}?`)
+    );
+
+  if (matched) {
+    const backendPath = normalizedPath.replace(/^\/api(?=\/|$|\?)/, '') || '/';
+    return { url: `${API_BASE_URL}${backendPath}`, isDecoupled: true };
+  }
+
+  return { url: normalizedPath, isDecoupled: false };
 }
 
 export async function apiFetch<T = unknown>(
   path: string,
   init: RequestInit = {}
 ): Promise<T> {
-  const url = resolveApiUrl(path);
+  const { url } = resolveApiUrl(path);
   const headers = new Headers(init.headers || {});
 
-  if (!headers.has('Content-Type') && init.body && !(init.body instanceof FormData)) {
+  if (
+    init.body &&
+    typeof init.body === 'string' &&
+    !headers.has('Content-Type')
+  ) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -55,24 +59,24 @@ export async function apiFetch<T = unknown>(
         headers.set('Authorization', `Bearer ${session.access_token}`);
       }
     } catch {
-      // Lanjutkan tanpa token jika sesi tamu/publik
+      // Abaikan jika sesi belum tersedia (endpoint publik / optionalAuth tetap berjalan)
     }
   }
 
-  const res = await fetch(url, {
+  const response = await fetch(url, {
     ...init,
     headers,
   });
 
-  const data = (await res.json().catch(() => ({}))) as T & {
-    ok?: boolean;
-    error?: string;
-    message?: string;
-  };
+  const payload = await response.json().catch(() => ({}));
 
-  if (!res.ok || data?.ok === false) {
-    throw new Error(data?.error || data?.message || `Request gagal (HTTP ${res.status})`);
+  if (!response.ok) {
+    const errMessage =
+      (payload && typeof payload === 'object' && ('error' in payload || 'message' in payload)
+        ? String((payload as { error?: string; message?: string }).error || (payload as { message?: string }).message)
+        : '') || `Request gagal (${response.status})`;
+    throw new Error(errMessage);
   }
 
-  return data;
+  return payload as T;
 }
