@@ -99,6 +99,7 @@ export default function AdminUsersTab({
       };
       if (cleanName) {
         updatePayload.username = cleanName;
+        updatePayload.full_name = cleanName;
         updatePayload.display_name = cleanName;
       }
 
@@ -147,19 +148,19 @@ export default function AdminUsersTab({
 
   const handleDeleteProfile = (p: AdminProfile) => {
     onRequestConfirm({
-      title: 'Hapus Profil Pemain?',
-      message: `Data profil ${p.display_name || p.username || p.email || p.id.slice(0, 8)} akan dihapus permanen dari sistem.`,
-      confirmLabel: 'Hapus Profil',
+      title: 'Hapus Akun Pemain?',
+      message: `Akun ${p.display_name || p.username || p.email || p.id.slice(0, 8)} akan dihapus permanen dari sistem.`,
+      confirmLabel: 'Hapus Akun',
       variant: 'danger',
       onConfirm: async () => {
         try {
           await apiFetch(`/api/admin/players/${p.id}`, {
             method: 'DELETE',
           });
-          showToast('Profil pemain berhasil dihapus.');
+          showToast('Akun pemain berhasil dihapus.');
           await onRefresh();
         } catch (err) {
-          showToast(err instanceof Error ? err.message : 'Gagal menghapus profil pemain.');
+          showToast(err instanceof Error ? err.message : 'Gagal menghapus akun pemain.');
         }
       },
     });
@@ -287,7 +288,7 @@ export default function AdminUsersTab({
                   type="button"
                   onClick={() => handleDeleteProfile(p)}
                   className="ml-auto rounded-xl bg-rose-500/15 p-1.5 text-rose-400 hover:bg-rose-500/25"
-                  title="Hapus profil"
+                  title="Hapus akun pemain"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

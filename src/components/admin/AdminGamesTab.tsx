@@ -81,8 +81,15 @@ export default function AdminGamesTab({
     if (!file) return;
     setUploading(true);
     try {
-      const ext = file.name.split('.').pop() || 'png';
-      const contentType = file.type || 'image/png';
+      const cleanSlug =
+        slug.trim() ||
+        (title.trim()
+          ? title
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/(^-|-$)/g, '')
+          : 'game');
+
       const signed = await apiFetch<{
         ok?: boolean;
         signedUrl?: string;
@@ -91,9 +98,10 @@ export default function AdminGamesTab({
       }>('/api/admin/games/upload-cover-url', {
         method: 'POST',
         body: JSON.stringify({
-          fileName: `${Date.now()}.${ext}`,
-          contentType,
-          folder: 'covers',
+          fileName: file.name,
+          contentType: file.type || 'image/png',
+          fileSize: file.size,
+          gameSlug: cleanSlug,
         }),
       });
 
@@ -104,7 +112,7 @@ export default function AdminGamesTab({
       const putRes = await fetch(signed.signedUrl, {
         method: 'PUT',
         headers: {
-          'Content-Type': contentType,
+          'Content-Type': file.type || 'image/png',
           'x-upsert': 'true',
         },
         body: file,
@@ -138,6 +146,8 @@ export default function AdminGamesTab({
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/(^-|-$)/g, '');
+      const parsedSort = parseInt(sortOrder || '0', 10) || 0;
+      const cleanCover = coverUrl.trim() || null;
 
       const payload = {
         title: title.trim(),
@@ -146,8 +156,10 @@ export default function AdminGamesTab({
         description: description.trim(),
         status,
         is_active: status === 'published',
-        sort_order: parseInt(sortOrder || '0', 10) || 0,
-        cover_url: coverUrl.trim() || null,
+        sortOrder: parsedSort,
+        sort_order: parsedSort,
+        coverUrl: cleanCover,
+        cover_url: cleanCover,
       };
 
       if (editingId) {
@@ -176,6 +188,7 @@ export default function AdminGamesTab({
     try {
       await updateGameViaApi(g.id, {
         review_status: nextReview,
+        reviewStatus: nextReview,
         status: nextStatus,
         is_active: approve,
       });

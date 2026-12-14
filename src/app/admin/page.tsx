@@ -34,6 +34,75 @@ import AdminConfirmModal from '@/components/admin/AdminConfirmModal';
 const DEFAULT_ADMIN_EMAIL = 'nalarplays@gmail.com';
 const PORTAL_MAIN_URL = 'https://nalarplay.tech';
 
+function normalizePlayerRow(raw: Record<string, unknown>): AdminProfile {
+  return {
+    id: String(raw.id || ''),
+    username: (raw.username as string | null) ?? null,
+    display_name:
+      (raw.display_name as string | null) ??
+      (raw.full_name as string | null) ??
+      (raw.fullName as string | null) ??
+      null,
+    avatar_url:
+      (raw.avatar_url as string | null) ??
+      (raw.avatarUrl as string | null) ??
+      null,
+    email: (raw.email as string | null) ?? null,
+    role: (raw.role as string | null) ?? null,
+    coins: Number(raw.coins ?? 0),
+    diamonds: Number(raw.diamonds ?? 0),
+    is_vip: Boolean(raw.is_vip ?? raw.isVip ?? false),
+    is_banned: Boolean(raw.is_banned ?? raw.isBanned ?? false),
+    created_at:
+      (raw.created_at as string | null) ??
+      (raw.createdAt as string | null) ??
+      null,
+  };
+}
+
+function normalizeGameRow(raw: Record<string, unknown>): AdminGameItem {
+  return {
+    id: String(raw.id || ''),
+    slug: (raw.slug as string | null) ?? null,
+    title: String(raw.title || ''),
+    category: (raw.category as string | null) ?? null,
+    description: (raw.description as string | null) ?? null,
+    cover_url:
+      (raw.cover_url as string | null) ??
+      (raw.coverUrl as string | null) ??
+      null,
+    status: (raw.status as string | null) ?? null,
+    is_active:
+      typeof raw.is_active === 'boolean'
+        ? raw.is_active
+        : typeof raw.isActive === 'boolean'
+          ? raw.isActive
+          : null,
+    sort_order: Number(raw.sort_order ?? raw.sortOrder ?? 0),
+    build_url:
+      (raw.build_url as string | null) ??
+      (raw.buildUrl as string | null) ??
+      null,
+    developer_name:
+      (raw.developer_name as string | null) ??
+      (raw.developerName as string | null) ??
+      null,
+    engine_type:
+      (raw.engine_type as string | null) ??
+      (raw.engineType as string | null) ??
+      null,
+    orientation: (raw.orientation as string | null) ?? null,
+    review_status:
+      (raw.review_status as string | null) ??
+      (raw.reviewStatus as string | null) ??
+      null,
+    created_at:
+      (raw.created_at as string | null) ??
+      (raw.createdAt as string | null) ??
+      null,
+  };
+}
+
 export default function AdminConsolePage() {
   const [authLoading, setAuthLoading] = useState(true);
   const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState(false);
@@ -88,21 +157,63 @@ export default function AdminConsolePage() {
   }, []);
 
   const loadAllAdminData = useCallback(async () => {
-    const [profRes, txRes, gamesRes, clipsRes, postsRes, devAppsRes] = await Promise.all([
-      supabase.from('profiles').select('*').order('coins', { ascending: false }).limit(200),
-      supabase.from('topup_transactions').select('*').order('created_at', { ascending: false }).limit(150),
-      supabase.from('games').select('*').order('created_at', { ascending: false }),
-      supabase.from('creator_clips').select('*').order('created_at', { ascending: false }).limit(100),
-      supabase.from('community_posts').select('*').order('created_at', { ascending: false }).limit(100),
-      apiFetch<{ ok: boolean; applications?: unknown[] }>(
-        '/api/admin/developer-applications?status=pending',
-        { cache: 'no-store' }
-      ).catch(() => ({ ok: false, applications: [] })),
-    ]);
+    const [playersApiRes, gamesApiRes, txRes, clipsRes, postsRes, devAppsRes] =
+      await Promise.all([
+        apiFetch<{ ok: boolean; players?: Record<string, unknown>[] }>(
+          '/api/admin/players?filter=all',
+          { cache: 'no-store' }
+        ).catch(() => null),
+        apiFetch<{ ok: boolean; games?: Record<string, unknown>[] }>(
+          '/api/admin/games',
+          { cache: 'no-store' }
+        ).catch(() => null),
+        supabase
+          .from('topup_transactions')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(150),
+        supabase
+          .from('creator_clips')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(100),
+        supabase
+          .from('community_posts')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(100),
+        apiFetch<{ ok: boolean; applications?: unknown[] }>(
+          '/api/admin/developer-applications?status=pending',
+          { cache: 'no-store' }
+        ).catch(() => ({ ok: false, applications: [] })),
+      ]);
 
-    if (Array.isArray(profRes.data)) setProfiles(profRes.data as AdminProfile[]);
+    if (playersApiRes && Array.isArray(playersApiRes.players)) {
+      setProfiles(playersApiRes.players.map(normalizePlayerRow));
+    } else {
+      const profFallback = await supabase
+        .from('profiles')
+        .select('*')
+        .order('coins', { ascending: false })
+        .limit(200);
+      if (Array.isArray(profFallback.data)) {
+        setProfiles(profFallback.data as AdminProfile[]);
+      }
+    }
+
+    if (gamesApiRes && Array.isArray(gamesApiRes.games)) {
+      setGames(gamesApiRes.games.map(normalizeGameRow));
+    } else {
+      const gamesFallback = await supabase
+        .from('games')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (Array.isArray(gamesFallback.data)) {
+        setGames(gamesFallback.data as AdminGameItem[]);
+      }
+    }
+
     if (Array.isArray(txRes.data)) setTransactions(txRes.data as AdminTopupTx[]);
-    if (Array.isArray(gamesRes.data)) setGames(gamesRes.data as AdminGameItem[]);
     if (Array.isArray(clipsRes.data)) setClips(clipsRes.data as AdminCreatorClip[]);
     if (Array.isArray(postsRes.data)) setPosts(postsRes.data as AdminCommunityPost[]);
     if (Array.isArray(devAppsRes?.applications)) {
@@ -223,7 +334,6 @@ export default function AdminConsolePage() {
   return (
     <div className="min-h-screen bg-[#051214] pb-16 text-white">
       <div className="mx-auto max-w-[480px] px-4 pt-4">
-        {/* Top Bar */}
         <header className="flex items-center justify-between rounded-2xl border border-[#174A52] bg-[#07191C] px-3.5 py-3">
           <div className="flex items-center gap-2.5">
             <a
@@ -246,7 +356,6 @@ export default function AdminConsolePage() {
           <ShieldCheck className="h-5 w-5 text-[#64F7B8]" />
         </header>
 
-        {/* Statistik Ringkas */}
         <div className="mt-3 grid grid-cols-3 gap-2">
           <div className="rounded-2xl border border-[#174A52] bg-[#07191C] p-3">
             <div className="text-[10px] text-zinc-400">Top-Up Pending</div>
@@ -262,14 +371,12 @@ export default function AdminConsolePage() {
           </div>
         </div>
 
-        {/* Toast */}
         {toast && (
           <div className="mt-3 rounded-xl border border-[#64F7B8]/40 bg-[#64F7B8]/15 px-3.5 py-2.5 text-xs font-bold text-[#64F7B8]">
             {toast}
           </div>
         )}
 
-        {/* Navigasi Tab Modular */}
         <nav className="mt-3 grid grid-cols-6 gap-1 rounded-2xl border border-[#174A52] bg-[#07191C] p-1 text-[9px] font-black">
           {(
             [
@@ -298,7 +405,6 @@ export default function AdminConsolePage() {
           ))}
         </nav>
 
-        {/* Konten Tab */}
         <main className="mt-3">
           {activeTab === 'topup' && (
             <AdminTopupTab
