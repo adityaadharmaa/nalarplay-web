@@ -18,6 +18,7 @@ import type { AdminProfile, ConfirmDialogState } from './adminTypes';
 interface AdminUsersTabProps {
   profiles: AdminProfile[];
   onRefresh: () => Promise<void>;
+  onMutateLocalProfiles?: React.Dispatch<React.SetStateAction<AdminProfile[]>>;
   showToast: (msg: string) => void;
   onRequestConfirm: (cfg: Omit<ConfirmDialogState, 'open'>) => void;
 }
@@ -43,6 +44,7 @@ async function mutatePlayer(id: string, body: Record<string, unknown>) {
 export default function AdminUsersTab({
   profiles,
   onRefresh,
+  onMutateLocalProfiles,
   showToast,
   onRequestConfirm,
 }: AdminUsersTabProps) {
@@ -104,9 +106,26 @@ export default function AdminUsersTab({
       }
 
       await mutatePlayer(editingUser.id, updatePayload);
+      if (onMutateLocalProfiles) {
+        onMutateLocalProfiles((prev) =>
+          prev.map((item) =>
+            item.id === editingUser.id
+              ? {
+                  ...item,
+                  coins: nextCoins,
+                  diamonds: nextDiamonds,
+                  is_vip: editVip,
+                  is_banned: editBanned,
+                  ...(cleanName ? { username: cleanName, display_name: cleanName } : {}),
+                }
+              : item
+          )
+        );
+      } else {
+        await onRefresh();
+      }
       showToast(`Data & saldo ${cleanName || editingUser.email || 'pemain'} berhasil disimpan!`);
       setEditingUser(null);
-      await onRefresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menyimpan perubahan pemain.');
     } finally {
@@ -118,8 +137,14 @@ export default function AdminUsersTab({
     const nextVip = !p.is_vip;
     try {
       await mutatePlayer(p.id, { is_vip: nextVip });
+      if (onMutateLocalProfiles) {
+        onMutateLocalProfiles((prev) =>
+          prev.map((item) => (item.id === p.id ? { ...item, is_vip: nextVip } : item))
+        );
+      } else {
+        await onRefresh();
+      }
       showToast(`Status VIP ${p.display_name || p.username || 'pemain'} -> ${nextVip ? 'AKTIF' : 'NONAKTIF'}`);
-      await onRefresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal mengubah status VIP.');
     }
@@ -137,8 +162,14 @@ export default function AdminUsersTab({
       onConfirm: async () => {
         try {
           await mutatePlayer(p.id, { is_banned: nextBan });
+          if (onMutateLocalProfiles) {
+            onMutateLocalProfiles((prev) =>
+              prev.map((item) => (item.id === p.id ? { ...item, is_banned: nextBan } : item))
+            );
+          } else {
+            await onRefresh();
+          }
           showToast(nextBan ? 'Akun berhasil diblokir.' : 'Akun berhasil dipulihkan.');
-          await onRefresh();
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Gagal mengubah status blokir.');
         }
@@ -157,8 +188,12 @@ export default function AdminUsersTab({
           await apiFetch(`/api/admin/players/${p.id}`, {
             method: 'DELETE',
           });
+          if (onMutateLocalProfiles) {
+            onMutateLocalProfiles((prev) => prev.filter((item) => item.id !== p.id));
+          } else {
+            await onRefresh();
+          }
           showToast('Akun pemain berhasil dihapus.');
-          await onRefresh();
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Gagal menghapus akun pemain.');
         }

@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Code2,
   CreditCard,
   Gamepad2,
   LogIn,
+  RefreshCw,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -109,6 +110,7 @@ export default function AdminConsolePage() {
   const [adminUserId, setAdminUserId] = useState<string>('');
   const [adminEmail, setAdminEmail] = useState<string>('');
   const [accessToken, setAccessToken] = useState<string>('');
+  const [refreshing, setRefreshing] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTabKey>('topup');
   const [profiles, setProfiles] = useState<AdminProfile[]>([]);
@@ -120,6 +122,9 @@ export default function AdminConsolePage() {
 
   const [toast, setToast] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
+
+  const loadedEmailRef = useRef<string>('');
+  const inFlightRef = useRef<boolean>(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -157,108 +162,97 @@ export default function AdminConsolePage() {
   }, []);
 
   const loadAllAdminData = useCallback(async () => {
-    const [playersApiRes, gamesApiRes, txRes, clipsRes, postsRes, devAppsRes] =
-      await Promise.all([
-        apiFetch<{ ok: boolean; players?: Record<string, unknown>[] }>(
-          '/api/admin/players?filter=all',
-          { cache: 'no-store' }
-        ).catch(() => null),
-        apiFetch<{ ok: boolean; games?: Record<string, unknown>[] }>(
-          '/api/admin/games',
-          { cache: 'no-store' }
-        ).catch(() => null),
-        supabase
-          .from('topup_transactions')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(150),
-        supabase
-          .from('creator_clips')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(100),
-        supabase
-          .from('community_posts')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(100),
-        apiFetch<{ ok: boolean; applications?: unknown[] }>(
-          '/api/admin/developer-applications?status=pending',
-          { cache: 'no-store' }
-        ).catch(() => ({ ok: false, applications: [] })),
-      ]);
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setRefreshing(true);
 
-    if (playersApiRes && Array.isArray(playersApiRes.players)) {
-      setProfiles(playersApiRes.players.map(normalizePlayerRow));
-    } else {
-      const profFallback = await supabase
-        .from('profiles')
-        .select('*')
-        .order('coins', { ascending: false })
-        .limit(200);
-      if (Array.isArray(profFallback.data)) {
-        setProfiles(profFallback.data as AdminProfile[]);
+    try {
+      const [playersApiRes, gamesApiRes, txRes, clipsRes, postsRes, devAppsRes] =
+        await Promise.all([
+          apiFetch<{ ok: boolean; players?: Record<string, unknown>[] }>(
+            '/api/admin/players?filter=all',
+            { cache: 'no-store' }
+          ).catch(() => null),
+          apiFetch<{ ok: boolean; games?: Record<string, unknown>[] }>(
+            '/api/admin/games',
+            { cache: 'no-store' }
+          ).catch(() => null),
+          supabase
+            .from('topup_transactions')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(150),
+          supabase
+            .from('creator_clips')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(100),
+          supabase
+            .from('community_posts')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(100),
+          apiFetch<{ ok: boolean; applications?: unknown[] }>(
+            '/api/admin/developer-applications?status=pending',
+            { cache: 'no-store' }
+          ).catch(() => ({ ok: false, applications: [] })),
+        ]);
+
+      if (playersApiRes && Array.isArray(playersApiRes.players)) {
+        setProfiles(playersApiRes.players.map(normalizePlayerRow));
       }
-    }
-
-    if (gamesApiRes && Array.isArray(gamesApiRes.games)) {
-      setGames(gamesApiRes.games.map(normalizeGameRow));
-    } else {
-      const gamesFallback = await supabase
-        .from('games')
-        .select('*')
-        .order('created_at', { ascending: false });
-      if (Array.isArray(gamesFallback.data)) {
-        setGames(gamesFallback.data as AdminGameItem[]);
+      if (gamesApiRes && Array.isArray(gamesApiRes.games)) {
+        setGames(gamesApiRes.games.map(normalizeGameRow));
       }
-    }
-
-    if (Array.isArray(txRes.data)) setTransactions(txRes.data as AdminTopupTx[]);
-    if (Array.isArray(clipsRes.data)) setClips(clipsRes.data as AdminCreatorClip[]);
-    if (Array.isArray(postsRes.data)) setPosts(postsRes.data as AdminCommunityPost[]);
-    if (Array.isArray(devAppsRes?.applications)) {
-      setPendingDevCount(devAppsRes.applications.length);
+      if (Array.isArray(txRes.data)) setTransactions(txRes.data as AdminTopupTx[]);
+      if (Array.isArray(clipsRes.data)) setClips(clipsRes.data as AdminCreatorClip[]);
+      if (Array.isArray(postsRes.data)) setPosts(postsRes.data as AdminCommunityPost[]);
+      if (Array.isArray(devAppsRes?.applications)) {
+        setPendingDevCount(devAppsRes.applications.length);
+      }
+    } finally {
+      inFlightRef.current = false;
+      setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
     let mounted = true;
-    const init = async () => {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const session = sessionData.session;
+
+    const syncSession = async (session: { user?: { id?: string; email?: string }; access_token?: string } | null) => {
       const user = session?.user;
+      const email = (user?.email || '').trim();
       if (!mounted) return;
 
-      const email = user?.email || '';
       setAdminUserId(user?.id || '');
       setAdminEmail(email);
       setAccessToken(session?.access_token || '');
+
+      if (!email) {
+        loadedEmailRef.current = '';
+        setIsAuthorizedAdmin(false);
+        setAuthLoading(false);
+        return;
+      }
 
       const allowed = await verifyAdminAuthority(email);
       if (!mounted) return;
       setIsAuthorizedAdmin(allowed);
       setAuthLoading(false);
 
-      if (allowed) {
+      if (allowed && loadedEmailRef.current !== email.toLowerCase()) {
+        loadedEmailRef.current = email.toLowerCase();
         await loadAllAdminData();
       }
     };
 
-    void init();
+    void supabase.auth.getSession().then(({ data }) => {
+      void syncSession(data.session);
+    });
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      const user = session?.user;
-      const email = user?.email || '';
-      setAdminUserId(user?.id || '');
-      setAdminEmail(email);
-      setAccessToken(session?.access_token || '');
-
-      void verifyAdminAuthority(email).then((allowed) => {
-        setIsAuthorizedAdmin(allowed);
-        if (allowed) {
-          void loadAllAdminData();
-        }
-      });
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') return;
+      void syncSession(session);
     });
 
     return () => {
@@ -353,7 +347,18 @@ export default function AdminConsolePage() {
               <p className="text-[10px] text-zinc-400">{adminEmail}</p>
             </div>
           </div>
-          <ShieldCheck className="h-5 w-5 text-[#64F7B8]" />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadAllAdminData()}
+              disabled={refreshing}
+              title="Muat ulang seluruh data"
+              className="rounded-xl border border-[#174A52] bg-[#0A292E] p-2 text-[#64F7B8] hover:brightness-110 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+            <ShieldCheck className="h-5 w-5 text-[#64F7B8]" />
+          </div>
         </header>
 
         <div className="mt-3 grid grid-cols-3 gap-2">
@@ -421,6 +426,7 @@ export default function AdminConsolePage() {
             <AdminUsersTab
               profiles={profiles}
               onRefresh={loadAllAdminData}
+              onMutateLocalProfiles={setProfiles}
               showToast={showToast}
               onRequestConfirm={(cfg) => setConfirmDialog({ ...cfg, open: true })}
             />
@@ -439,6 +445,7 @@ export default function AdminConsolePage() {
             <AdminGamesTab
               games={games}
               onRefresh={loadAllAdminData}
+              onMutateLocalGames={setGames}
               showToast={showToast}
               onRequestConfirm={(cfg) => setConfirmDialog({ ...cfg, open: true })}
             />

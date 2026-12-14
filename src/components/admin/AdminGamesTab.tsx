@@ -8,6 +8,7 @@ import type { AdminGameItem, ConfirmDialogState } from './adminTypes';
 interface AdminGamesTabProps {
   games: AdminGameItem[];
   onRefresh: () => Promise<void>;
+  onMutateLocalGames?: React.Dispatch<React.SetStateAction<AdminGameItem[]>>;
   showToast: (msg: string) => void;
   onRequestConfirm: (cfg: Omit<ConfirmDialogState, 'open'>) => void;
 }
@@ -40,6 +41,7 @@ async function updateGameViaApi(id: string, body: Record<string, unknown>) {
 export default function AdminGamesTab({
   games,
   onRefresh,
+  onMutateLocalGames,
   showToast,
   onRequestConfirm,
 }: AdminGamesTabProps) {
@@ -164,6 +166,27 @@ export default function AdminGamesTab({
 
       if (editingId) {
         await updateGameViaApi(editingId, payload);
+        if (onMutateLocalGames) {
+          onMutateLocalGames((prev) =>
+            prev.map((item) =>
+              item.id === editingId
+                ? {
+                    ...item,
+                    title: payload.title,
+                    slug: payload.slug,
+                    category: payload.category,
+                    description: payload.description,
+                    status: payload.status,
+                    is_active: payload.is_active,
+                    sort_order: parsedSort,
+                    cover_url: cleanCover,
+                  }
+                : item
+            )
+          );
+        } else {
+          await onRefresh();
+        }
         showToast(`Game "${payload.title}" berhasil diperbarui!`);
       } else {
         await apiFetch('/api/admin/games', {
@@ -171,10 +194,10 @@ export default function AdminGamesTab({
           body: JSON.stringify(payload),
         });
         showToast(`Game baru "${payload.title}" ditambahkan ke katalog!`);
+        await onRefresh();
       }
 
       resetForm();
-      await onRefresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menyimpan game.');
     } finally {
@@ -192,12 +215,22 @@ export default function AdminGamesTab({
         status: nextStatus,
         is_active: approve,
       });
+      if (onMutateLocalGames) {
+        onMutateLocalGames((prev) =>
+          prev.map((item) =>
+            item.id === g.id
+              ? { ...item, review_status: nextReview, status: nextStatus, is_active: approve }
+              : item
+          )
+        );
+      } else {
+        await onRefresh();
+      }
       showToast(
         approve
           ? `Game "${g.title}" disetujui & tayang di katalog Beranda!`
           : `Build "${g.title}" ditolak.`
       );
-      await onRefresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memproses status build.');
     }
@@ -211,8 +244,18 @@ export default function AdminGamesTab({
         status: nextStatus,
         is_active: nextStatus === 'published',
       });
+      if (onMutateLocalGames) {
+        onMutateLocalGames((prev) =>
+          prev.map((item) =>
+            item.id === g.id
+              ? { ...item, status: nextStatus, is_active: nextStatus === 'published' }
+              : item
+          )
+        );
+      } else {
+        await onRefresh();
+      }
       showToast(`Status ${g.title} diubah ke ${nextStatus === 'published' ? 'RILIS' : 'SEGERA'}.`);
-      await onRefresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal mengubah status game.');
     }
@@ -230,8 +273,12 @@ export default function AdminGamesTab({
             method: 'DELETE',
           });
           if (editingId === g.id) resetForm();
+          if (onMutateLocalGames) {
+            onMutateLocalGames((prev) => prev.filter((item) => item.id !== g.id));
+          } else {
+            await onRefresh();
+          }
           showToast('Game dihapus dari katalog.');
-          await onRefresh();
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Gagal menghapus game.');
         }
