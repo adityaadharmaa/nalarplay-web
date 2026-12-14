@@ -397,14 +397,6 @@ export default function DompetTopupSection({
     return () => window.removeEventListener('nalarplay:topup-paid', onTopupPaid);
   }, []);
 
-  useEffect(() => {
-    if (!checkoutModal?.orderId) return;
-    const timer = window.setInterval(() => {
-      void syncTopupStatus(checkoutModal.orderId, true);
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [checkoutModal?.orderId, syncTopupStatus]);
-
   const openSnapPopup = useCallback(
     async (snapToken?: string, payUrl?: string, orderId?: string) => {
       if (snapToken) {

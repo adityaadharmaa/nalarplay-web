@@ -17,6 +17,7 @@ export default function TopupReturnWatcher({
   onWalletSync,
 }: TopupReturnWatcherProps) {
   const inFlightRef = useRef(false);
+  const errorCountRef = useRef(0);
   const [banner, setBanner] = useState<{ text: string; tone: 'success' | 'info' } | null>(null);
 
   const displayBanner = useCallback(
@@ -58,6 +59,7 @@ export default function TopupReturnWatcher({
   const checkPendingTopup = useCallback(
     async (explicitOrderId?: string, notifyWhenPending = false) => {
       if (typeof window === 'undefined' || inFlightRef.current) return;
+      if (!notifyWhenPending && errorCountRef.current >= 2) return;
 
       const targetOrderId =
         explicitOrderId || window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
@@ -90,6 +92,7 @@ export default function TopupReturnWatcher({
           signal: controller.signal,
         });
 
+        errorCountRef.current = 0;
         if (res?.status === 'paid') {
           window.localStorage.removeItem(PENDING_TOPUP_KEY);
 
@@ -138,7 +141,7 @@ export default function TopupReturnWatcher({
           );
         }
       } catch {
-        // Akan dicoba ulang otomatis oleh poller
+        errorCountRef.current += 1;
       } finally {
         window.clearTimeout(timeoutId);
         inFlightRef.current = false;
@@ -194,6 +197,7 @@ export default function TopupReturnWatcher({
 
     const onResumePage = () => {
       if (document.visibilityState === 'hidden') return;
+      errorCountRef.current = 0;
       const activeOrder = window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
       if (activeOrder) {
         void checkPendingTopup(activeOrder, false);
