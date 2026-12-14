@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ChevronRight, Copy, Diamond, ExternalLink, X } from 'lucide-react';
+import { CheckCircle2, ChevronRight, CreditCard, Diamond, RefreshCw, X } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { apiFetch } from '@/lib/apiClient';
 
@@ -47,6 +47,18 @@ interface TopupCreateOrder {
   expiresAt?: string | null;
 }
 
+interface MidtransSnapInstance {
+  pay?: (
+    token: string,
+    callbacks?: {
+      onSuccess?: (result?: unknown) => void;
+      onPending?: (result?: unknown) => void;
+      onError?: (result?: unknown) => void;
+      onClose?: () => void;
+    }
+  ) => void;
+}
+
 interface DompetTopupSectionProps {
   packages: TopupPackageItem[];
   showToast: (msg: string) => void;
@@ -59,6 +71,54 @@ const FALLBACK_PACKAGES: TopupPackageItem[] = [
 ];
 
 const PENDING_TOPUP_KEY = 'nalarplay_pending_topup_order';
+
+function getSnapInstance(): MidtransSnapInstance | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { snap?: MidtransSnapInstance }).snap;
+}
+
+function ensureMidtransSnapLoaded(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (typeof getSnapInstance()?.pay === 'function') return Promise.resolve(true);
+
+  const clientKey = (process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || '').trim();
+  if (!clientKey) return Promise.resolve(false);
+
+  const isSandbox =
+    clientKey.startsWith('SB-Mid-') ||
+    process.env.NEXT_PUBLIC_MIDTRANS_IS_PRODUCTION !== 'true';
+  const scriptSrc = isSandbox
+    ? 'https://app.sandbox.midtrans.com/snap/snap.js'
+    : 'https://app.midtrans.com/snap/snap.js';
+
+  return new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[data-nalarplay-midtrans-snap="true"]'
+    );
+    if (existing) {
+      if (typeof getSnapInstance()?.pay === 'function') {
+        resolve(true);
+        return;
+      }
+      existing.addEventListener('load', () => resolve(typeof getSnapInstance()?.pay === 'function'), {
+        once: true,
+      });
+      existing.addEventListener('error', () => resolve(false), { once: true });
+      window.setTimeout(() => resolve(typeof getSnapInstance()?.pay === 'function'), 6000);
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = scriptSrc;
+    script.async = true;
+    script.setAttribute('data-client-key', clientKey);
+    script.setAttribute('data-nalarplay-midtrans-snap', 'true');
+    script.onload = () => resolve(typeof getSnapInstance()?.pay === 'function');
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+    window.setTimeout(() => resolve(typeof getSnapInstance()?.pay === 'function'), 6000);
+  });
+}
 
 function normalizePackages(rawList: TopupPackageItem[]): NormalizedPackage[] {
   return rawList
@@ -96,14 +156,14 @@ export default function DompetTopupSection({
   const [syncingOrder, setSyncingOrder] = useState(false);
   const syncLockRef = useRef(false);
 
-  const [qrisModal, setQrisModal] = useState<{
+  const [checkoutModal, setCheckoutModal] = useState<{
     title: string;
     amount: string;
-    qrUrl: string;
-    rawQrCopyValue: string;
-    isSandboxQris: boolean;
-    payUrl?: string;
     orderId: string;
+    checkoutMode: string;
+    snapToken?: string;
+    payUrl?: string;
+    qrUrl?: string;
   } | null>(null);
 
   const [successModal, setSuccessModal] = useState<{
@@ -111,6 +171,11 @@ export default function DompetTopupSection({
     message: string;
     isError?: boolean;
   } | null>(null);
+
+  // Preload Midtrans Snap SDK agar popup terbuka instan saat paket diklik
+  useEffect(() => {
+    void ensureMidtransSnapLoaded();
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -178,7 +243,7 @@ export default function DompetTopupSection({
       if (syncLockRef.current) return;
       const savedOrder =
         explicitOrderId ||
-        qrisModal?.orderId ||
+        checkoutModal?.orderId ||
         (typeof window !== 'undefined' ? window.localStorage.getItem(PENDING_TOPUP_KEY) || '' : '');
 
       if (!savedOrder) return;
@@ -225,7 +290,7 @@ export default function DompetTopupSection({
               ? `Pembayaran terkonfirmasi${creditedAmt > 0 ? ` (+${creditedAmt.toLocaleString('id-ID')} Berlian)` : ''}! Saldo aktifmu sekarang ${nextDiamonds.toLocaleString('id-ID')} Berlian.`
               : 'Pembayaran telah terkonfirmasi dan Berlian telah masuk ke akunmu.';
 
-          setQrisModal(null);
+          setCheckoutModal(null);
 
           if (typeof window !== 'undefined') {
             window.dispatchEvent(
@@ -261,7 +326,7 @@ export default function DompetTopupSection({
         if (!silent) {
           showToast(
             err instanceof Error && err.name === 'AbortError'
-              ? 'Koneksi lambat, silakan coba ketuk Cek Status lagi.'
+              ? 'Koneksi lambat, silakan ketuk Cek Status & Klaim lagi.'
               : err instanceof Error
                 ? err.message
                 : 'Gagal memeriksa status pembayaran.'
@@ -273,10 +338,10 @@ export default function DompetTopupSection({
         setSyncingOrder(false);
       }
     },
-    [broadcastLiveWallet, qrisModal?.orderId, showToast]
+    [broadcastLiveWallet, checkoutModal?.orderId, showToast]
   );
 
-  // Dengarkan sinyal lunas dari TopupReturnWatcher agar modal QRIS langsung tertutup & modal sukses muncul
+  // Dengarkan sinyal lunas dari TopupReturnWatcher
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onTopupPaid = (ev: Event) => {
@@ -286,7 +351,7 @@ export default function DompetTopupSection({
           message?: string;
         }>
       ).detail;
-      setQrisModal(null);
+      setCheckoutModal(null);
       setSyncingOrder(false);
       setSuccessModal({
         title: 'Top-Up Berhasil!',
@@ -299,16 +364,48 @@ export default function DompetTopupSection({
     return () => window.removeEventListener('nalarplay:topup-paid', onTopupPaid);
   }, []);
 
-  // Auto-polling setiap 3 detik selama modal QRIS terbuka
+  // Auto-polling setiap 3 detik saat transaksi menunggu pembayaran
   useEffect(() => {
-    if (!qrisModal?.orderId) return;
+    if (!checkoutModal?.orderId) return;
     const timer = window.setInterval(() => {
-      void syncTopupStatus(qrisModal.orderId, true);
+      void syncTopupStatus(checkoutModal.orderId, true);
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [qrisModal?.orderId, syncTopupStatus]);
+  }, [checkoutModal?.orderId, syncTopupStatus]);
 
-  const startQrisCheckout = useCallback(
+  const openSnapPopup = useCallback(
+    async (snapToken?: string, payUrl?: string, orderId?: string) => {
+      if (snapToken) {
+        const ready = await ensureMidtransSnapLoaded();
+        const snap = getSnapInstance();
+        if (ready && typeof snap?.pay === 'function') {
+          snap.pay(snapToken, {
+            onSuccess: () => {
+              if (orderId) void syncTopupStatus(orderId, false);
+            },
+            onPending: () => {
+              showToast('Menunggu pembayaran diselesaikan...');
+              if (orderId) void syncTopupStatus(orderId, true);
+            },
+            onError: () => {
+              showToast('Pembayaran gagal atau dibatalkan.');
+            },
+            onClose: () => {
+              if (orderId) void syncTopupStatus(orderId, true);
+            },
+          });
+          return;
+        }
+      }
+
+      if (payUrl && typeof window !== 'undefined') {
+        window.location.assign(payUrl);
+      }
+    },
+    [showToast, syncTopupStatus]
+  );
+
+  const startTopupCheckout = useCallback(
     async (pkgId: string, fallbackLabel: string, fallbackPriceLabel: string) => {
       if (creatingOrder) return;
       setCreatingOrder(true);
@@ -332,6 +429,11 @@ export default function DompetTopupSection({
         const res = await apiFetch<{
           ok: boolean;
           order: TopupCreateOrder;
+          orderId?: string;
+          checkoutMode?: string;
+          snapToken?: string | null;
+          redirectUrl?: string | null;
+          paymentUrl?: string | null;
         }>('/api/topup/create', {
           method: 'POST',
           body: JSON.stringify({
@@ -342,78 +444,53 @@ export default function DompetTopupSection({
         });
 
         const order = res.order;
-        if (!order?.orderId) {
+        const resolvedOrderId = order?.orderId || res.orderId || '';
+        if (!resolvedOrderId) {
           throw new Error('Respons order dari server tidak valid.');
         }
 
         if (typeof window !== 'undefined') {
-          window.localStorage.setItem(PENDING_TOPUP_KEY, order.orderId);
+          window.localStorage.setItem(PENDING_TOPUP_KEY, resolvedOrderId);
         }
 
         const amountLabel =
-          typeof order.amountIdr === 'number' && order.amountIdr > 0
+          typeof order?.amountIdr === 'number' && order.amountIdr > 0
             ? `Rp${order.amountIdr.toLocaleString('id-ID')}`
             : fallbackPriceLabel;
         const titleLabel =
-          order.packageName ||
-          (order.totalDiamonds ? `${order.totalDiamonds} Berlian` : fallbackLabel);
+          order?.packageName ||
+          (order?.totalDiamonds ? `${order.totalDiamonds} Berlian` : fallbackLabel);
 
-        const qrImg = order.qrUrl
-          ? String(order.qrUrl)
-          : `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
-              String(order.qrString || order.redirectUrl || order.orderId)
-            )}`;
+        const resolvedMode = order?.checkoutMode || res.checkoutMode || 'snap';
+        const resolvedSnapToken = order?.snapToken || res.snapToken || undefined;
+        const resolvedPayUrl =
+          order?.redirectUrl || res.redirectUrl || res.paymentUrl || undefined;
+        const resolvedQrUrl = order?.qrUrl ? String(order.qrUrl) : undefined;
 
-        const rawQrCopy = String(order.qrUrl || order.qrString || order.redirectUrl || order.orderId);
-        const isSandboxQris =
-          order.checkoutMode === 'qris' &&
-          (String(order.qrUrl || '').includes('sandbox.midtrans.com') ||
-            (process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || '').startsWith('SB-Mid-'));
-
-        setQrisModal({
+        setCheckoutModal({
           title: titleLabel,
           amount: amountLabel,
-          qrUrl: qrImg,
-          rawQrCopyValue: rawQrCopy,
-          isSandboxQris,
-          payUrl: order.redirectUrl || undefined,
-          orderId: order.orderId,
+          orderId: resolvedOrderId,
+          checkoutMode: resolvedMode,
+          snapToken: resolvedSnapToken,
+          payUrl: resolvedPayUrl,
+          qrUrl: resolvedQrUrl,
         });
 
-        if (order.checkoutMode === 'snap' && order.snapToken && typeof window !== 'undefined') {
-          const snapObj = (
-            window as unknown as {
-              snap?: {
-                pay?: (
-                  token: string,
-                  callbacks?: {
-                    onSuccess?: () => void;
-                    onPending?: () => void;
-                    onClose?: () => void;
-                  }
-                ) => void;
-              };
-            }
-          ).snap;
-          if (typeof snapObj?.pay === 'function') {
-            snapObj.pay(order.snapToken, {
-              onSuccess: () => void syncTopupStatus(order.orderId, false),
-              onPending: () => void syncTopupStatus(order.orderId, true),
-              onClose: () => void syncTopupStatus(order.orderId, true),
-            });
-          }
+        if (resolvedMode === 'snap') {
+          await openSnapPopup(resolvedSnapToken, resolvedPayUrl, resolvedOrderId);
         }
       } catch (e) {
         setSuccessModal({
           title: 'Terjadi Kendala',
-          message: e instanceof Error ? e.message : 'Gagal membuat kode pembayaran QRIS.',
+          message: e instanceof Error ? e.message : 'Gagal membuat transaksi pembayaran.',
           isError: true,
         });
       } finally {
         setCreatingOrder(false);
       }
     },
-    [creatingOrder, syncTopupStatus]
+    [creatingOrder, openSnapPopup]
   );
 
   useEffect(() => {
@@ -427,7 +504,7 @@ export default function DompetTopupSection({
         }>
       ).detail;
       if (!detail?.pkgId) return;
-      void startQrisCheckout(
+      void startTopupCheckout(
         detail.pkgId,
         detail.label || 'Paket Berlian',
         detail.priceLabel || ''
@@ -435,20 +512,11 @@ export default function DompetTopupSection({
     };
     window.addEventListener('nalarplay:start-checkout', onExternalCheckout);
     return () => window.removeEventListener('nalarplay:start-checkout', onExternalCheckout);
-  }, [startQrisCheckout]);
+  }, [startTopupCheckout]);
 
   const handleCloseSuccessModal = () => {
     setSuccessModal(null);
     void broadcastLiveWallet();
-  };
-
-  const handleCopyQrData = async (val: string) => {
-    try {
-      await navigator.clipboard.writeText(val);
-      showToast('URL/Kode QRIS berhasil disalin!');
-    } catch {
-      showToast('Gagal menyalin kode QRIS.');
-    }
   };
 
   const activePackages = useMemo(() => {
@@ -476,7 +544,7 @@ export default function DompetTopupSection({
             <div>
               <p className="text-xs font-extrabold text-white">Top-Up Berlian (Diamond)</p>
               <p className="text-[11px] text-zinc-400">
-                Berlian eksklusif untuk aktivasi VIP, tukar Koin, & fitur premium.
+                Mendukung Transfer Bank (VA), E-Wallet, QRIS, & Kartu Kredit.
               </p>
             </div>
           </div>
@@ -497,7 +565,7 @@ export default function DompetTopupSection({
                   key={pkg.id}
                   type="button"
                   disabled={creatingOrder}
-                  onClick={() => void startQrisCheckout(pkg.id, fullLabel, pkg.priceLabel)}
+                  onClick={() => void startTopupCheckout(pkg.id, fullLabel, pkg.priceLabel)}
                   className={`flex flex-col items-center justify-between rounded-2xl border p-2.5 text-center transition hover:border-[#64F7B8] active:scale-95 cursor-pointer disabled:opacity-60 ${
                     pkg.popular
                       ? 'border-[#64F7B8]/40 bg-[#0A262B]'
@@ -530,74 +598,67 @@ export default function DompetTopupSection({
         )}
       </div>
 
-      {qrisModal && (
+      {checkoutModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-[380px] rounded-3xl border border-[#1E5964] bg-[#081E22] p-5 text-center text-white">
+          <div className="w-full max-w-[380px] rounded-3xl border border-[#1E5964] bg-[#081E22] p-5 text-center text-white shadow-2xl">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-[#64F7B8]">{qrisModal.title}</span>
+              <span className="text-xs font-black text-[#64F7B8]">{checkoutModal.title}</span>
               <button
                 type="button"
-                onClick={() => setQrisModal(null)}
-                className="rounded-lg bg-[#11373F] p-1.5"
+                onClick={() => setCheckoutModal(null)}
+                className="rounded-lg bg-[#11373F] p-1.5 text-zinc-300 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-2 text-lg font-black text-amber-300">{qrisModal.amount}</p>
-            <div className="mx-auto mt-3 flex h-52 w-52 items-center justify-center rounded-2xl bg-white p-2">
-              <img
-                src={qrisModal.qrUrl}
-                alt="QRIS NalarPlay"
-                className="h-full w-full object-contain"
-              />
-            </div>
-            <p className="mt-2.5 text-[11px] text-zinc-300">
-              Scan kode QRIS di atas dengan e-wallet/m-banking. Saldo Berlian masuk otomatis setelah terbayar.
-            </p>
 
-            {qrisModal.payUrl && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (qrisModal.payUrl) {
-                    window.location.assign(qrisModal.payUrl);
-                  }
-                }}
-                className="mt-3 block w-full rounded-xl bg-[#64F7B8] py-2.5 text-xs font-black text-[#041417]"
-              >
-                Buka Halaman Pembayaran
-              </button>
+            <p className="mt-2 text-xl font-black text-amber-300">{checkoutModal.amount}</p>
+            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">{checkoutModal.orderId}</p>
+
+            {checkoutModal.qrUrl ? (
+              <div className="mx-auto mt-3 flex h-52 w-52 items-center justify-center rounded-2xl bg-white p-2">
+                <img
+                  src={checkoutModal.qrUrl}
+                  alt="Kode Pembayaran NalarPlay"
+                  className="h-full w-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="mt-3 rounded-2xl border border-[#184B54] bg-[#06171A] p-4">
+                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#64F7B8]/15 text-[#64F7B8]">
+                  <CreditCard className="h-5 w-5" />
+                </div>
+                <p className="mt-2.5 text-xs font-bold text-white">
+                  Menunggu Penyelesaian Pembayaran
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                  Pilih metode Bank (Virtual Account), GoPay, ShopeePay, QRIS, atau Kartu Kredit pada jendela pembayaran. Saldo Berlian otomatis masuk setelah lunas.
+                </p>
+              </div>
             )}
 
-            <div className="mt-3 flex gap-2">
-              <button
-                type="button"
-                onClick={() => void handleCopyQrData(qrisModal.rawQrCopyValue)}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#1E5964] bg-[#0A252A] py-2 text-[11px] font-bold text-zinc-200 hover:border-[#64F7B8]/50"
-              >
-                <Copy className="h-3.5 w-3.5 text-[#64F7B8]" />
-                <span>Salin URL QRIS</span>
-              </button>
-              {qrisModal.isSandboxQris && (
-                <a
-                  href="https://simulator.sandbox.midtrans.com/v2/qris/index"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 py-2 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  <span>Simulator QRIS</span>
-                </a>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() =>
+                void openSnapPopup(
+                  checkoutModal.snapToken,
+                  checkoutModal.payUrl,
+                  checkoutModal.orderId
+                )
+              }
+              className="mt-3.5 block w-full rounded-xl bg-[#64F7B8] py-2.5 text-xs font-black text-[#041417] transition hover:brightness-105"
+            >
+              Pilih Metode & Bayar Sekarang
+            </button>
 
             <button
               type="button"
               disabled={syncingOrder}
-              onClick={() => void syncTopupStatus(qrisModal.orderId, false)}
-              className="mt-2 w-full rounded-xl border border-[#64F7B8]/40 bg-[#0D2E34] py-2.5 text-xs font-extrabold text-[#64F7B8] transition hover:bg-[#13424B] disabled:opacity-50"
+              onClick={() => void syncTopupStatus(checkoutModal.orderId, false)}
+              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#64F7B8]/40 bg-[#0D2E34] py-2.5 text-xs font-extrabold text-[#64F7B8] transition hover:bg-[#13424B] disabled:opacity-50"
             >
-              {syncingOrder ? 'Memeriksa Pembayaran...' : 'Cek Status & Klaim Berlian'}
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingOrder ? 'animate-spin' : ''}`} />
+              <span>{syncingOrder ? 'Memeriksa Pembayaran...' : 'Cek Status & Klaim Berlian'}</span>
             </button>
           </div>
         </div>

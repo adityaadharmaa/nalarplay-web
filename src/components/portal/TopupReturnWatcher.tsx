@@ -167,7 +167,7 @@ export default function TopupReturnWatcher({ showToast }: TopupReturnWatcherProp
       if (activeOrder) {
         void checkPendingTopup(activeOrder, false);
       }
-    }, 4000);
+    }, 3500);
 
     return () => {
       window.removeEventListener('nalarplay:topup-paid', onPaidFromChild);
