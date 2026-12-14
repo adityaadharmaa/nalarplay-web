@@ -1,6 +1,10 @@
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 
-export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || '')
+const DEFAULT_API_BASE_URL = 'https://api.nalarplay.tech';
+
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL
+)
   .trim()
   .replace(/\/+$/, '');
 
@@ -14,18 +18,16 @@ const DECOUPLED_PREFIXES = [
 
 export function resolveApiUrl(path: string): { url: string; isDecoupled: boolean } {
   if (/^https?:\/\//i.test(path)) {
-    return { url: path, isDecoupled: Boolean(API_BASE_URL && path.startsWith(API_BASE_URL)) };
+    return { url: path, isDecoupled: path.startsWith(API_BASE_URL) };
   }
 
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const matched =
-    Boolean(API_BASE_URL) &&
-    DECOUPLED_PREFIXES.some(
-      (prefix) =>
-        normalizedPath === prefix ||
-        normalizedPath.startsWith(`${prefix}/`) ||
-        normalizedPath.startsWith(`${prefix}?`)
-    );
+  const matched = DECOUPLED_PREFIXES.some(
+    (prefix) =>
+      normalizedPath === prefix ||
+      normalizedPath.startsWith(`${prefix}/`) ||
+      normalizedPath.startsWith(`${prefix}?`)
+  );
 
   if (matched) {
     const backendPath = normalizedPath.replace(/^\/api(?=\/|$|\?)/, '') || '/';
@@ -60,7 +62,7 @@ export async function apiFetch<T = unknown>(
         headers.set('Authorization', `Bearer ${session.access_token}`);
       }
     } catch {
-      // Abaikan jika sesi belum tersedia (endpoint publik / optionalAuth tetap berjalan)
+      // Abaikan jika sesi belum tersedia
     }
   }
 
