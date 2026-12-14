@@ -9,6 +9,7 @@ const DECOUPLED_PREFIXES = [
   '/api/wallet',
   '/api/donation',
   '/api/developer',
+  '/api/admin',
 ];
 
 export function resolveApiUrl(path: string): { url: string; isDecoupled: boolean } {

@@ -4,8 +4,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
+  Clock,
   Code2,
   Gamepad2,
+  Lock,
   LogIn,
   Play,
   Rocket,
@@ -16,12 +18,20 @@ import type { GameItem } from '@/types/portal';
 import DeveloperUploadForm from '@/components/developer/DeveloperUploadForm';
 import DeveloperSdkDocs from '@/components/developer/DeveloperSdkDocs';
 import ExternalGamePlayer from '@/components/portal/ExternalGamePlayer';
+import {
+  DeveloperApplyModal,
+  fetchDeveloperStatus,
+  type DeveloperStatusPayload,
+} from '@/components/portal/DeveloperApplySection';
 
 export default function DeveloperStudioPage() {
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState('');
   const [userEmail, setUserEmail] = useState('');
   const [accessToken, setAccessToken] = useState('');
+  const [devStatus, setDevStatus] = useState<DeveloperStatusPayload | null>(null);
+  const [applyModalOpen, setApplyModalOpen] = useState(false);
+
   const [myGames, setMyGames] = useState<GameItem[]>([]);
   const [activeTab, setActiveTab] = useState<'upload' | 'sdk'>('upload');
   const [previewGame, setPreviewGame] = useState<GameItem | null>(null);
@@ -56,11 +66,16 @@ export default function DeveloperStudioPage() {
       setUserId(user?.id || '');
       setUserEmail(user?.email || '');
       setAccessToken(session?.access_token || '');
-      setLoading(false);
 
       if (user?.id && user?.email) {
-        await loadMySubmissions(user.id);
+        const statusRes = await fetchDeveloperStatus(true).catch(() => null);
+        if (!alive) return;
+        setDevStatus(statusRes);
+        if (statusRes?.role === 'developer' || statusRes?.isAdmin) {
+          await loadMySubmissions(user.id);
+        }
       }
+      setLoading(false);
     };
 
     void init();
@@ -71,7 +86,14 @@ export default function DeveloperStudioPage() {
       setUserEmail(user?.email || '');
       setAccessToken(session?.access_token || '');
       if (user?.id && user?.email) {
-        void loadMySubmissions(user.id);
+        void fetchDeveloperStatus(true)
+          .then((statusRes) => {
+            setDevStatus(statusRes);
+            if (statusRes?.role === 'developer' || statusRes?.isAdmin) {
+              void loadMySubmissions(user.id);
+            }
+          })
+          .catch(() => {});
       }
     });
 
@@ -102,6 +124,9 @@ export default function DeveloperStudioPage() {
       />
     );
   }
+
+  const isAuthorizedDeveloper =
+    devStatus?.role === 'developer' || Boolean(devStatus?.isAdmin);
 
   return (
     <div className="mx-auto min-h-dvh max-w-[480px] bg-[#051214] pb-16 text-white">
@@ -136,7 +161,7 @@ export default function DeveloperStudioPage() {
       <main className="space-y-4 p-4">
         {loading ? (
           <div className="rounded-2xl border border-[#174A52] bg-[#07191C] p-6 text-center text-xs text-zinc-400">
-            Memuat ruang Developer Studio...
+            Memverifikasi izin Developer Studio...
           </div>
         ) : !userEmail ? (
           <div className="space-y-3 rounded-3xl border border-[#174A52] bg-[#07191C] p-6 text-center">
@@ -145,7 +170,7 @@ export default function DeveloperStudioPage() {
             </div>
             <h2 className="text-base font-black text-white">Masuk sebagai Kreator Game</h2>
             <p className="text-xs leading-relaxed text-zinc-400">
-              Tautkan akun Google kamu untuk mengunggah build game 2D atau 3D WebGL ke portal NalarPlay.
+              Tautkan akun Google kamu untuk mendaftar dan mengunggah build game 2D atau 3D WebGL ke portal NalarPlay.
             </p>
             <button
               type="button"
@@ -155,6 +180,51 @@ export default function DeveloperStudioPage() {
               <LogIn className="h-4 w-4" />
               <span>Masuk dengan Google</span>
             </button>
+          </div>
+        ) : !isAuthorizedDeveloper ? (
+          <div className="space-y-3 rounded-3xl border border-[#174A52] bg-[#07191C] p-6 text-center">
+            <div
+              className={`mx-auto flex h-12 w-12 items-center justify-center rounded-2xl ${
+                devStatus?.application?.status === 'pending'
+                  ? 'bg-amber-400/15 text-amber-300'
+                  : 'bg-[#64F7B8]/15 text-[#64F7B8]'
+              }`}
+            >
+              {devStatus?.application?.status === 'pending' ? (
+                <Clock className="h-6 w-6" />
+              ) : (
+                <Lock className="h-6 w-6" />
+              )}
+            </div>
+            <h2 className="text-base font-black text-white">
+              {devStatus?.application?.status === 'pending'
+                ? 'Pengajuan Developer Sedang Ditinjau'
+                : 'Akses Khusus Developer Terverifikasi'}
+            </h2>
+            <p className="text-xs leading-relaxed text-zinc-400">
+              {devStatus?.application?.status === 'pending'
+                ? `Studio "${devStatus.application.studioName}" sudah masuk antrean review admin. Fitur upload build otomatis terbuka setelah disetujui.`
+                : 'Untuk menjaga kualitas katalog dan keamanan portal, setiap kreator wajib mengajukan pendaftaran developer terlebih dahulu melalui halaman Profil.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setApplyModalOpen(true)}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#64F7B8] py-3 text-xs font-black text-[#041417]"
+            >
+              <Rocket className="h-4 w-4" />
+              <span>
+                {devStatus?.application?.status === 'pending'
+                  ? 'Lihat Status Pengajuan'
+                  : 'Ajukan Pendaftaran Developer'}
+              </span>
+            </button>
+            <DeveloperApplyModal
+              open={applyModalOpen}
+              onClose={() => setApplyModalOpen(false)}
+              isGoogleLinked={Boolean(userEmail)}
+              showToast={showToast}
+              onStatusUpdated={(next) => setDevStatus(next)}
+            />
           </div>
         ) : (
           <>

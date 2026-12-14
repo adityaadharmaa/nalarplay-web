@@ -29,9 +29,11 @@ import { Diamond, Award, Bell, Bookmark, CalendarCheck, Check, CheckCircle2, Che
   Camera,
   ImagePlus,
   ShieldCheck,
-  Trash2, Film, Flame, Gem, Gift, Heart, History, LogIn, LogOut, MessageCircle, MessageSquare, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trophy, UserPlus, Video, X } from 'lucide-react';
+  Trash2, Film, Flame, Gem, Gift, Heart, History, LogIn, LogOut, MessageCircle, MessageSquare, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trophy, UserPlus, Video,
+  Code2, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
+import { DeveloperApplyModal, fetchDeveloperStatus, type DeveloperStatusPayload } from '@/components/portal/DeveloperApplySection';
 import { getCachedProfileMedia, saveProfileDisplayName, setCachedProfileMedia, uploadProfileImage } from '@/lib/profileMediaUpload';
 import type { PortalGameMeta } from './GameDetailModal';
 
@@ -1565,6 +1567,8 @@ export function ProfilTabView({
   const [customName, setCustomName] = useState(() => getCachedProfileMedia().displayName || playerName);
   const [avatarUrl, setAvatarUrl] = useState(() => getCachedProfileMedia().avatarUrl || '');
   const [bannerUrl, setBannerUrl] = useState(() => getCachedProfileMedia().bannerUrl || '');
+  const [devStatus, setDevStatus] = useState<DeveloperStatusPayload | null>(null);
+  const [devModalOpen, setDevModalOpen] = useState(false);
   const [avatarIdx, setAvatarIdx] = useState(0);
   const [coverIdx, setCoverIdx] = useState(0);
   const [editIdentityOpen, setEditIdentityOpen] = useState(false);
@@ -1610,6 +1614,13 @@ export function ProfilTabView({
     };
 
     void loadProfileMedia();
+    if (isGoogleLinked) {
+      void fetchDeveloperStatus(false)
+        .then((res) => {
+          if (res) setDevStatus(res);
+        })
+        .catch(() => {});
+    }
     return () => {
       active = false;
     };
@@ -1927,13 +1938,25 @@ export function ProfilTabView({
             desc: 'Unggah klip TikTok/Shorts dan dapat koin.',
             icon: Video,
           },
+          {
+            key: 'developer' as const,
+            title: devStatus?.role === 'developer' || devStatus?.isAdmin ? 'Developer Studio' : devStatus?.application?.status === 'pending' ? 'Pengajuan Developer (Menunggu)' : 'Daftar Sebagai Developer',
+            desc: devStatus?.role === 'developer' || devStatus?.isAdmin ? 'Unggah & kelola game 2D/3D WebGL kamu.' : devStatus?.application?.status === 'pending' ? 'Pendaftaran kreator sedang ditinjau admin.' : 'Ajukan akses kreator untuk upload game ke NalarPlay.',
+            icon: Code2,
+          },
         ].map((item) => {
           const IconComp = item.icon;
           return (
             <button
               key={item.key}
               type="button"
-              onClick={() => setActiveSubModal(item.key)}
+              onClick={() => {
+                if (item.key === 'developer') {
+                  setDevModalOpen(true);
+                } else {
+                  setActiveSubModal(item.key);
+                }
+              }}
               className="flex w-full items-center justify-between p-4 text-left transition hover:bg-[#0B262B]"
             >
               <div className="flex items-center gap-3">
@@ -1950,6 +1973,15 @@ export function ProfilTabView({
           );
         })}
       </div>
+
+      <DeveloperApplyModal
+        open={devModalOpen}
+        onClose={() => setDevModalOpen(false)}
+        isGoogleLinked={isGoogleLinked}
+        initialStudioName={customName || playerName}
+        showToast={showToast}
+        onStatusUpdated={(next) => setDevStatus(next)}
+      />
 
       {/* Modal Sub-Menu Profil */}
       {activeSubModal && (
