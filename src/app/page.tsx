@@ -1,4 +1,5 @@
 'use client';
+import TopupReturnWatcher from '@/components/portal/TopupReturnWatcher';
 import BannedAccountScreen, { clearUserLocalSessionData } from '@/components/portal/BannedAccountScreen';
 import ExternalGamePlayer from '@/components/portal/ExternalGamePlayer';
 
@@ -595,7 +596,8 @@ return (
             onOpenGame={handleOpenGame}
             onOpenDetail={setDetailGame}
           />
-        </main>
+              <TopupReturnWatcher showToast={showToast} />
+      </main>
       )}
 
       {/* TAB 2: KOMUNITAS */}

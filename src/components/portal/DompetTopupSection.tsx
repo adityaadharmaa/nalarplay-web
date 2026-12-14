@@ -228,6 +228,7 @@ export default function DompetTopupSection({
             );
           }
 
+          showToast(statusText);
           setSuccessModal({
             title: 'Top-Up Berhasil!',
             message: statusText,
@@ -273,6 +274,14 @@ export default function DompetTopupSection({
     window.addEventListener('focus', onReturnFocus);
     return () => window.removeEventListener('focus', onReturnFocus);
   }, [syncTopupStatus]);
+
+  useEffect(() => {
+    if (!qrisModal?.orderId) return;
+    const timer = window.setInterval(() => {
+      void syncTopupStatus(qrisModal.orderId, true);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [qrisModal?.orderId, syncTopupStatus]);
 
   const startQrisCheckout = useCallback(
     async (pkgId: string, fallbackLabel: string, fallbackPriceLabel: string) => {
@@ -504,14 +513,17 @@ export default function DompetTopupSection({
               Scan kode QRIS di atas atau buka halaman pembayaran. Saldo Berlian masuk otomatis setelah terbayar.
             </p>
             {qrisModal.payUrl && (
-              <a
-                href={qrisModal.payUrl}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() => {
+                  if (qrisModal.payUrl) {
+                    window.location.assign(qrisModal.payUrl);
+                  }
+                }}
                 className="mt-3 block w-full rounded-xl bg-[#64F7B8] py-2.5 text-xs font-black text-[#041417]"
               >
                 Buka Halaman Pembayaran
-              </a>
+              </button>
             )}
             <button
               type="button"
