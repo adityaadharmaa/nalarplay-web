@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Diamond, Plus, Save, Server, ShieldCheck, Trash2 } from 'lucide-react';
+import { apiFetch } from '@/lib/apiClient';
 
 interface AdminGatewayTabProps {
   accessToken: string;
@@ -17,11 +18,70 @@ interface EditableTopupPackage {
   tag: string;
 }
 
+interface ServerCfFormState {
+  total_idr: number;
+  supporter_count: number;
+  target_idr: number;
+  milestone_1_idr: number;
+  milestone_1_label: string;
+  milestone_2_idr: number;
+  milestone_2_label: string;
+  milestone_3_idr: number;
+  milestone_3_label: string;
+}
+
 const DEFAULT_PACKAGES: EditableTopupPackage[] = [
   { id: 'pkg-50', coins: 50, bonus: 0, price: 'Rp10.000', tag: '50 Berlian' },
   { id: 'pkg-150', coins: 140, bonus: 15, price: 'Rp25.000', tag: '140 Berlian' },
   { id: 'pkg-400', coins: 300, bonus: 60, price: 'Rp50.000', tag: '300 Berlian' },
 ];
+
+const DEFAULT_CF_FORM: ServerCfFormState = {
+  total_idr: 856000,
+  supporter_count: 55,
+  target_idr: 6000000,
+  milestone_1_idr: 500000,
+  milestone_1_label: 'Server 1 Bulan',
+  milestone_2_idr: 1500000,
+  milestone_2_label: 'Server 3 Bulan',
+  milestone_3_idr: 6000000,
+  milestone_3_label: 'Server 1 Tahun',
+};
+
+function mapDonationConfigToForm(
+  cfg: Record<string, unknown>,
+  prev: ServerCfFormState
+): ServerCfFormState {
+  const milestones = Array.isArray(cfg.milestones)
+    ? (cfg.milestones as Array<{ amount?: unknown; label?: unknown }>)
+    : [];
+
+  return {
+    total_idr: Number(cfg.currentAmount ?? cfg.current_amount ?? cfg.total_idr ?? prev.total_idr),
+    supporter_count: Number(
+      cfg.supporterCount ?? cfg.supporter_count ?? prev.supporter_count
+    ),
+    target_idr: Number(cfg.targetAmount ?? cfg.target_amount ?? cfg.target_idr ?? prev.target_idr),
+    milestone_1_idr: Number(
+      milestones[0]?.amount ?? cfg.milestone_1_idr ?? prev.milestone_1_idr
+    ),
+    milestone_1_label: String(
+      milestones[0]?.label ?? cfg.milestone_1_label ?? prev.milestone_1_label
+    ),
+    milestone_2_idr: Number(
+      milestones[1]?.amount ?? cfg.milestone_2_idr ?? prev.milestone_2_idr
+    ),
+    milestone_2_label: String(
+      milestones[1]?.label ?? cfg.milestone_2_label ?? prev.milestone_2_label
+    ),
+    milestone_3_idr: Number(
+      milestones[2]?.amount ?? cfg.milestone_3_idr ?? prev.milestone_3_idr
+    ),
+    milestone_3_label: String(
+      milestones[2]?.label ?? cfg.milestone_3_label ?? prev.milestone_3_label
+    ),
+  };
+}
 
 export default function AdminGatewayTab({
   accessToken,
@@ -34,26 +94,16 @@ export default function AdminGatewayTab({
 
   const [packages, setPackages] = useState<EditableTopupPackage[]>(DEFAULT_PACKAGES);
   const [savingPackages, setSavingPackages] = useState(false);
-  const [cfForm, setCfForm] = useState({
-    total_idr: 856000,
-    supporter_count: 55,
-    target_idr: 6000000,
-    milestone_1_idr: 500000,
-    milestone_1_label: 'Server 1 Bulan',
-    milestone_2_idr: 1500000,
-    milestone_2_label: 'Server 3 Bulan',
-    milestone_3_idr: 6000000,
-    milestone_3_label: 'Server 1 Tahun',
-    coin_to_idr_rate: 200,
-  });
+  const [cfForm, setCfForm] = useState<ServerCfFormState>(DEFAULT_CF_FORM);
   const [savingCf, setSavingCf] = useState(false);
 
   useEffect(() => {
-    fetch('/api/donation/config', { cache: 'no-store' })
-      .then((r) => r.json())
+    apiFetch<{ ok?: boolean; config?: Record<string, unknown> }>('/api/donation/config', {
+      cache: 'no-store',
+    })
       .then((json) => {
         if (json?.ok && json?.config) {
-          setCfForm((prev) => ({ ...prev, ...json.config }));
+          setCfForm((prev) => mapDonationConfigToForm(json.config!, prev));
         }
       })
       .catch(() => {});
@@ -61,31 +111,61 @@ export default function AdminGatewayTab({
 
   const handleSaveServerCf = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetAmount = Math.round(Number(cfForm.target_idr) || 0);
+    if (targetAmount < 1000) {
+      showToast('Target utama minimal Rp1.000.');
+      return;
+    }
+
     setSavingCf(true);
     try {
-      const res = await fetch('/api/donation/config', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-        },
-        body: JSON.stringify(cfForm),
-      });
-      const json = await res.json();
-      if (!res.ok || !json?.ok) {
-        throw new Error(json?.error || 'Gagal menyimpan data server.');
+      const payload = {
+        currentAmount: Math.max(0, Math.round(Number(cfForm.total_idr) || 0)),
+        supporterCount: Math.max(0, Math.round(Number(cfForm.supporter_count) || 0)),
+        targetAmount,
+        milestones: [
+          {
+            amount: Math.max(0, Math.round(Number(cfForm.milestone_1_idr) || 0)),
+            label: cfForm.milestone_1_label.trim() || 'Server 1 Bulan',
+          },
+          {
+            amount: Math.max(0, Math.round(Number(cfForm.milestone_2_idr) || 0)),
+            label: cfForm.milestone_2_label.trim() || 'Server 3 Bulan',
+          },
+          {
+            amount: Math.max(0, Math.round(Number(cfForm.milestone_3_idr) || 0)),
+            label: cfForm.milestone_3_label.trim() || 'Server 1 Tahun',
+          },
+        ],
+      };
+
+      const json = await apiFetch<{ ok?: boolean; config?: Record<string, unknown> }>(
+        '/api/admin/donation/config',
+        {
+          method: 'POST',
+          headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+          body: JSON.stringify(payload),
+        }
+      );
+
+      if (json?.config) {
+        setCfForm((prev) => mapDonationConfigToForm(json.config!, prev));
       }
-      showToast('Data Dukung Biaya Server berhasil disimpan ke database!');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('nalarplay:donation-paid'));
+      }
+      showToast('Pengaturan Dukung Biaya Server berhasil disimpan!');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menyimpan data server.');
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan biaya server.');
     } finally {
       setSavingCf(false);
     }
   };
 
   useEffect(() => {
-    fetch('/api/topup/packages', { cache: 'no-store' })
-      .then((r) => r.json())
+    apiFetch<{ packages?: EditableTopupPackage[] }>('/api/topup/packages', {
+      cache: 'no-store',
+    })
       .then((data) => {
         if (Array.isArray(data?.packages) && data.packages.length > 0) {
           setPackages(data.packages);
@@ -126,23 +206,15 @@ export default function AdminGatewayTab({
     e.preventDefault();
     setSavingPackages(true);
     try {
-      const res = await fetch('/api/topup/packages', {
+      const data = await apiFetch<{ packages?: EditableTopupPackage[] }>('/api/topup/packages', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-        },
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
         body: JSON.stringify({ packages }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast(data?.error || 'Gagal menyimpan paket Berlian.');
-      } else {
-        if (Array.isArray(data?.packages)) setPackages(data.packages);
-        showToast('Paket Top-Up Berlian & harga berhasil disimpan!');
-      }
+      if (Array.isArray(data?.packages)) setPackages(data.packages);
+      showToast('Paket Top-Up Berlian & harga berhasil disimpan!');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menghubungi server.');
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan paket Berlian.');
     } finally {
       setSavingPackages(false);
     }
@@ -154,24 +226,18 @@ export default function AdminGatewayTab({
     setBusy(true);
     setResultJson(null);
     try {
-      const res = await fetch('/api/admin/topup/verify-gateway', {
+      const data = await apiFetch<Record<string, unknown>>('/api/admin/topup/verify-gateway', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-        },
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
         body: JSON.stringify({ orderId: orderId.trim(), order_id: orderId.trim() }),
       });
-      const data = await res.json();
       setResultJson(JSON.stringify(data, null, 2));
-      if (!res.ok) {
-        showToast(data?.error || 'Verifikasi gagal.');
-      } else {
-        showToast('Sinkronisasi gateway selesai!');
-        await onRefresh();
-      }
+      showToast('Sinkronisasi gateway selesai!');
+      await onRefresh();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menghubungi server.');
+      const msg = err instanceof Error ? err.message : 'Verifikasi gagal.';
+      setResultJson(JSON.stringify({ ok: false, error: msg }, null, 2));
+      showToast(msg);
     } finally {
       setBusy(false);
     }
@@ -310,7 +376,7 @@ export default function AdminGatewayTab({
           </pre>
         )}
       </div>
-    
+
       {/* Pengaturan Crowdfunding Dukung Biaya Server */}
       <form
         onSubmit={(e) => void handleSaveServerCf(e)}
@@ -326,6 +392,7 @@ export default function AdminGatewayTab({
             <label className="mb-1 block text-[10px] font-bold text-zinc-400">Dana Terkumpul (Rp)</label>
             <input
               type="number"
+              min={0}
               value={cfForm.total_idr}
               onChange={(e) => setCfForm({ ...cfForm, total_idr: Number(e.target.value) })}
               className="w-full rounded-xl border border-[#1B535D] bg-[#051214] px-3 py-2 text-white"
@@ -335,6 +402,7 @@ export default function AdminGatewayTab({
             <label className="mb-1 block text-[10px] font-bold text-zinc-400">Jumlah Pendukung</label>
             <input
               type="number"
+              min={0}
               value={cfForm.supporter_count}
               onChange={(e) => setCfForm({ ...cfForm, supporter_count: Number(e.target.value) })}
               className="w-full rounded-xl border border-[#1B535D] bg-[#051214] px-3 py-2 text-white"
@@ -344,6 +412,7 @@ export default function AdminGatewayTab({
             <label className="mb-1 block text-[10px] font-bold text-zinc-400">Target Utama (Rp)</label>
             <input
               type="number"
+              min={1000}
               value={cfForm.target_idr}
               onChange={(e) => setCfForm({ ...cfForm, target_idr: Number(e.target.value) })}
               className="w-full rounded-xl border border-[#1B535D] bg-[#051214] px-3 py-2 text-white"
@@ -358,6 +427,7 @@ export default function AdminGatewayTab({
           <div className="grid grid-cols-2 gap-2">
             <input
               type="number"
+              min={0}
               value={cfForm.milestone_1_idr}
               onChange={(e) => setCfForm({ ...cfForm, milestone_1_idr: Number(e.target.value) })}
               placeholder="Milestone 1 (Rp)"
@@ -374,6 +444,7 @@ export default function AdminGatewayTab({
           <div className="grid grid-cols-2 gap-2">
             <input
               type="number"
+              min={0}
               value={cfForm.milestone_2_idr}
               onChange={(e) => setCfForm({ ...cfForm, milestone_2_idr: Number(e.target.value) })}
               placeholder="Milestone 2 (Rp)"
@@ -390,6 +461,7 @@ export default function AdminGatewayTab({
           <div className="grid grid-cols-2 gap-2">
             <input
               type="number"
+              min={0}
               value={cfForm.milestone_3_idr}
               onChange={(e) => setCfForm({ ...cfForm, milestone_3_idr: Number(e.target.value) })}
               placeholder="Milestone 3 (Rp)"
@@ -414,7 +486,6 @@ export default function AdminGatewayTab({
           <span>{savingCf ? 'Menyimpan...' : 'Simpan Pengaturan Biaya Server'}</span>
         </button>
       </form>
-
     </div>
   );
 }
