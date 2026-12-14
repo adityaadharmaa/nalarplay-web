@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, ChevronRight, CreditCard, Diamond, RefreshCw, X } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { apiFetch } from '@/lib/apiClient';
+import { isOrderSyncInFlight, runExclusiveOrderSync } from '@/lib/syncLock';
 
 export interface TopupPackageItem {
   id: string;
@@ -263,6 +264,7 @@ export default function DompetTopupSection({
         checkoutModal?.orderId ||
         (typeof window !== 'undefined' ? window.localStorage.getItem(PENDING_TOPUP_KEY) || '' : '');
 
+      if (savedOrder && isOrderSyncInFlight(savedOrder)) return;
       if (!savedOrder) {
         if (!silent) {
           setModalNotice('ID pesanan tidak ditemukan.');
@@ -281,18 +283,25 @@ export default function DompetTopupSection({
       const timeoutId = window.setTimeout(() => controller.abort(), 10000);
 
       try {
-        const json = await apiFetch<{
-          ok: boolean;
-          orderId: string;
-          status: string;
-          alreadyCredited?: boolean;
-          creditedDiamonds?: number;
-          wallet?: { diamonds?: number; coins?: number };
-        }>('/api/topup/sync', {
-          method: 'POST',
-          body: JSON.stringify({ orderId: savedOrder }),
-          signal: controller.signal,
-        });
+        const json = await runExclusiveOrderSync(
+          savedOrder,
+          () =>
+            apiFetch<{
+              ok: boolean;
+              orderId: string;
+              status: string;
+              alreadyCredited?: boolean;
+              creditedDiamonds?: number;
+              wallet?: { diamonds?: number; coins?: number };
+            }>('/api/topup/sync', {
+              method: 'POST',
+              body: JSON.stringify({ orderId: savedOrder }),
+              signal: controller.signal,
+            }),
+          silent ? 3500 : 0
+        );
+
+        if (!json) return;
 
         if (json?.status === 'paid') {
           if (typeof window !== 'undefined') {

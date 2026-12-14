@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
+import { isOrderSyncInFlight, runExclusiveOrderSync } from '@/lib/syncLock';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 
 interface DonationMilestone {
@@ -96,6 +97,7 @@ let donationMemoryCache: {
   payload: DonationConfigPayload;
   fetchedAt: number;
 } | null = null;
+let inFlightConfigRequest: Promise<DonationConfigPayload | null> | null = null;
 
 function getSnapInstance(): MidtransSnapInstance | undefined {
   if (typeof window === 'undefined') return undefined;
@@ -306,26 +308,32 @@ export default function ServerDonationSection({
 
     setLoadingConfig(true);
     try {
-      const res = await apiFetch<{
-        ok: boolean;
-        config?: Partial<DonationConfig>;
-        recentDonations?: RecentDonationItem[];
-      }>('/api/donation/config', { cache: 'no-store' });
+      if (!inFlightConfigRequest) {
+        inFlightConfigRequest = apiFetch<{
+          ok: boolean;
+          config?: Partial<DonationConfig>;
+          recentDonations?: RecentDonationItem[];
+        }>('/api/donation/config', { cache: 'no-store' })
+          .then((res) => {
+            const cleanConfig = sanitizeConfig(res?.config);
+            const cleanRecent = Array.isArray(res?.recentDonations)
+              ? res.recentDonations.slice(0, 5)
+              : [];
+            const payload = { config: cleanConfig, recentDonations: cleanRecent };
+            donationMemoryCache = { payload, fetchedAt: Date.now() };
+            return payload;
+          })
+          .catch(() => null)
+          .finally(() => {
+            inFlightConfigRequest = null;
+          });
+      }
 
-      const cleanConfig = sanitizeConfig(res?.config);
-      const cleanRecent = Array.isArray(res?.recentDonations)
-        ? res.recentDonations.slice(0, 5)
-        : [];
-
-      donationMemoryCache = {
-        payload: { config: cleanConfig, recentDonations: cleanRecent },
-        fetchedAt: Date.now(),
-      };
-
-      setConfig(cleanConfig);
-      setRecentDonations(cleanRecent);
-    } catch {
-      // Gunakan fallback / cache terakhir jika gagal
+      const result = await inFlightConfigRequest;
+      if (result) {
+        setConfig(result.config);
+        setRecentDonations(result.recentDonations);
+      }
     } finally {
       setLoadingConfig(false);
     }
@@ -395,6 +403,7 @@ export default function ServerDonationSection({
         setModalNotice('ID transaksi donasi tidak ditemukan.');
         return;
       }
+      if (isOrderSyncInFlight(targetOrderId)) return;
 
       setSyncingOrder(true);
       setModalNotice(null);
@@ -403,19 +412,26 @@ export default function ServerDonationSection({
       const timeoutId = window.setTimeout(() => controller.abort(), 10000);
 
       try {
-        const res = await apiFetch<{
-          ok: boolean;
-          orderId: string;
-          status: string;
-          amountIdr?: number;
-          bonusDiamonds?: number;
-          config?: Partial<DonationConfig>;
-          wallet?: { diamonds?: number; coins?: number };
-        }>('/api/donation/sync', {
-          method: 'POST',
-          body: JSON.stringify({ orderId: targetOrderId }),
-          signal: controller.signal,
-        });
+        const res = await runExclusiveOrderSync(
+          targetOrderId,
+          () =>
+            apiFetch<{
+              ok: boolean;
+              orderId: string;
+              status: string;
+              amountIdr?: number;
+              bonusDiamonds?: number;
+              config?: Partial<DonationConfig>;
+              wallet?: { diamonds?: number; coins?: number };
+            }>('/api/donation/sync', {
+              method: 'POST',
+              body: JSON.stringify({ orderId: targetOrderId }),
+              signal: controller.signal,
+            }),
+          0
+        );
+
+        if (!res) return;
 
         if (res?.status === 'paid') {
           if (typeof window !== 'undefined') {
@@ -425,7 +441,6 @@ export default function ServerDonationSection({
           if (res.config) {
             setConfig((prev) => sanitizeConfig({ ...prev, ...res.config }));
           }
-          void loadDonationConfig(true);
 
           if (
             typeof window !== 'undefined' &&

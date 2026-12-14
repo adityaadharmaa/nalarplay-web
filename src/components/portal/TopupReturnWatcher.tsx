@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Info, X } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
+import { isOrderSyncInFlight, runExclusiveOrderSync } from '@/lib/syncLock';
 
 const PENDING_TOPUP_KEY = 'nalarplay_pending_topup_order';
 const PENDING_DONATION_KEY = 'nalarplay_pending_donation_order';
@@ -67,7 +68,7 @@ export default function TopupReturnWatcher({
 
       const targetOrderId =
         explicitOrderId || window.localStorage.getItem(PENDING_TOPUP_KEY) || '';
-      if (!targetOrderId) return;
+      if (!targetOrderId || isOrderSyncInFlight(targetOrderId)) return;
 
       try {
         const sb = getSupabaseBrowser();
@@ -84,21 +85,27 @@ export default function TopupReturnWatcher({
       const timeoutId = window.setTimeout(() => controller.abort(), 10000);
 
       try {
-        const res = await apiFetch<{
-          ok: boolean;
-          orderId: string;
-          status: string;
-          creditedDiamonds?: number;
-          wallet?: { diamonds?: number; coins?: number };
-        }>('/api/topup/sync', {
-          method: 'POST',
-          body: JSON.stringify({ orderId: targetOrderId }),
-          signal: controller.signal,
-        });
+        const res = await runExclusiveOrderSync(
+          targetOrderId,
+          () =>
+            apiFetch<{
+              ok: boolean;
+              orderId: string;
+              status: string;
+              creditedDiamonds?: number;
+              wallet?: { diamonds?: number; coins?: number };
+            }>('/api/topup/sync', {
+              method: 'POST',
+              body: JSON.stringify({ orderId: targetOrderId }),
+              signal: controller.signal,
+            }),
+          notifyWhenPending ? 0 : 3500
+        );
 
+        if (!res) return;
         topupErrorCountRef.current = 0;
 
-        if (res?.status === 'paid') {
+        if (res.status === 'paid') {
           window.localStorage.removeItem(PENDING_TOPUP_KEY);
 
           const nextDiamonds =
@@ -141,7 +148,7 @@ export default function TopupReturnWatcher({
           displayBanner(toastMsg, 'success');
         } else if (notifyWhenPending) {
           displayBanner(
-            `Memverifikasi pembayaran top-up (${res?.status || 'pending'})...`,
+            `Memverifikasi pembayaran top-up (${res.status || 'pending'})...`,
             'info'
           );
         }
@@ -162,35 +169,41 @@ export default function TopupReturnWatcher({
 
       const targetOrderId =
         explicitOrderId || window.localStorage.getItem(PENDING_DONATION_KEY) || '';
-      if (!targetOrderId) return;
+      if (!targetOrderId || isOrderSyncInFlight(targetOrderId)) return;
 
       donationInFlightRef.current = true;
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 10000);
 
       try {
-        const res = await apiFetch<{
-          ok: boolean;
-          orderId: string;
-          status: string;
-          amountIdr?: number;
-          bonusDiamonds?: number;
-          config?: {
-            currentAmount?: number;
-            targetAmount?: number;
-            supporterCount?: number;
-            percentage?: number;
-          };
-          wallet?: { diamonds?: number; coins?: number };
-        }>('/api/donation/sync', {
-          method: 'POST',
-          body: JSON.stringify({ orderId: targetOrderId }),
-          signal: controller.signal,
-        });
+        const res = await runExclusiveOrderSync(
+          targetOrderId,
+          () =>
+            apiFetch<{
+              ok: boolean;
+              orderId: string;
+              status: string;
+              amountIdr?: number;
+              bonusDiamonds?: number;
+              config?: {
+                currentAmount?: number;
+                targetAmount?: number;
+                supporterCount?: number;
+                percentage?: number;
+              };
+              wallet?: { diamonds?: number; coins?: number };
+            }>('/api/donation/sync', {
+              method: 'POST',
+              body: JSON.stringify({ orderId: targetOrderId }),
+              signal: controller.signal,
+            }),
+          notifyWhenPending ? 0 : 3500
+        );
 
+        if (!res) return;
         donationErrorCountRef.current = 0;
 
-        if (res?.status === 'paid') {
+        if (res.status === 'paid') {
           window.localStorage.removeItem(PENDING_DONATION_KEY);
 
           const nextDiamonds =
@@ -237,7 +250,7 @@ export default function TopupReturnWatcher({
           displayBanner(toastMsg, 'success');
         } else if (notifyWhenPending) {
           displayBanner(
-            `Memverifikasi donasi server (${res?.status || 'pending'})...`,
+            `Memverifikasi donasi server (${res.status || 'pending'})...`,
             'info'
           );
         }
@@ -347,7 +360,7 @@ export default function TopupReturnWatcher({
       const activeDonation = window.localStorage.getItem(PENDING_DONATION_KEY) || '';
       if (activeTopup) void checkPendingTopup(activeTopup, false);
       if (activeDonation) void checkPendingDonation(activeDonation, false);
-    }, 3000);
+    }, 5000);
 
     return () => {
       window.removeEventListener('nalarplay:topup-paid', onGlobalToast);
