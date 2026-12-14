@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Edit3, Gamepad2, Plus, Save, Trash2, Upload, X } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiClient';
 import type { AdminGameItem, ConfirmDialogState } from './adminTypes';
 
 interface AdminGamesTabProps {
@@ -17,6 +17,24 @@ function normalizeGameStatus(raw?: string | null): 'published' | 'coming_soon' |
   if (s === 'published' || s === 'rilis') return 'published';
   if (s === 'maintenance') return 'maintenance';
   return 'coming_soon';
+}
+
+async function updateGameViaApi(id: string, body: Record<string, unknown>) {
+  try {
+    return await apiFetch(`/api/admin/games/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (msg.includes('405') || msg.includes('method')) {
+      return await apiFetch(`/api/admin/games/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      });
+    }
+    throw err;
+  }
 }
 
 export default function AdminGamesTab({
@@ -64,13 +82,43 @@ export default function AdminGamesTab({
     setUploading(true);
     try {
       const ext = file.name.split('.').pop() || 'png';
-      const filePath = `covers/${Date.now()}.${ext}`;
-      const { error } = await supabase.storage.from('game-assets').upload(filePath, file, {
-        upsert: true,
+      const contentType = file.type || 'image/png';
+      const signed = await apiFetch<{
+        ok?: boolean;
+        signedUrl?: string;
+        publicUrl?: string;
+        url?: string;
+      }>('/api/admin/games/upload-cover-url', {
+        method: 'POST',
+        body: JSON.stringify({
+          fileName: `${Date.now()}.${ext}`,
+          contentType,
+          folder: 'covers',
+        }),
       });
-      if (error) throw new Error(error.message);
-      const { data } = supabase.storage.from('game-assets').getPublicUrl(filePath);
-      setCoverUrl(data.publicUrl);
+
+      if (!signed?.signedUrl) {
+        throw new Error('Gagal mendapatkan signed URL cover game.');
+      }
+
+      const putRes = await fetch(signed.signedUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': contentType,
+          'x-upsert': 'true',
+        },
+        body: file,
+      });
+
+      if (!putRes.ok) {
+        throw new Error(`Gagal mengunggah cover ke storage (${putRes.status}).`);
+      }
+
+      const nextUrl = signed.publicUrl || signed.url || '';
+      if (!nextUrl) {
+        throw new Error('URL publik cover tidak ditemukan.');
+      }
+      setCoverUrl(nextUrl);
       showToast('Cover game berhasil diunggah!');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal unggah cover.');
@@ -103,12 +151,13 @@ export default function AdminGamesTab({
       };
 
       if (editingId) {
-        const { error } = await supabase.from('games').update(payload).eq('id', editingId);
-        if (error) throw new Error(error.message);
+        await updateGameViaApi(editingId, payload);
         showToast(`Game "${payload.title}" berhasil diperbarui!`);
       } else {
-        const { error } = await supabase.from('games').insert(payload);
-        if (error) throw new Error(error.message);
+        await apiFetch('/api/admin/games', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
         showToast(`Game baru "${payload.title}" ditambahkan ke katalog!`);
       }
 
@@ -124,35 +173,36 @@ export default function AdminGamesTab({
   const handleApproveDevBuild = async (g: AdminGameItem, approve: boolean) => {
     const nextReview = approve ? 'approved' : 'rejected';
     const nextStatus = approve ? 'published' : 'coming_soon';
-    const { error } = await supabase
-      .from('games')
-      .update({ review_status: nextReview, status: nextStatus, is_active: approve })
-      .eq('id', g.id);
-    if (error) {
-      showToast(error.message);
-      return;
+    try {
+      await updateGameViaApi(g.id, {
+        review_status: nextReview,
+        status: nextStatus,
+        is_active: approve,
+      });
+      showToast(
+        approve
+          ? `Game "${g.title}" disetujui & tayang di katalog Beranda!`
+          : `Build "${g.title}" ditolak.`
+      );
+      await onRefresh();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memproses status build.');
     }
-    showToast(
-      approve
-        ? `Game "${g.title}" disetujui & tayang di katalog Beranda!`
-        : `Build "${g.title}" ditolak.`
-    );
-    await onRefresh();
   };
 
   const handleToggleStatus = async (g: AdminGameItem) => {
     const cur = normalizeGameStatus(g.status);
     const nextStatus = cur === 'published' ? 'coming_soon' : 'published';
-    const { error } = await supabase
-      .from('games')
-      .update({ status: nextStatus, is_active: nextStatus === 'published' })
-      .eq('id', g.id);
-    if (error) {
-      showToast(error.message);
-      return;
+    try {
+      await updateGameViaApi(g.id, {
+        status: nextStatus,
+        is_active: nextStatus === 'published',
+      });
+      showToast(`Status ${g.title} diubah ke ${nextStatus === 'published' ? 'RILIS' : 'SEGERA'}.`);
+      await onRefresh();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengubah status game.');
     }
-    showToast(`Status ${g.title} diubah ke ${nextStatus === 'published' ? 'RILIS' : 'SEGERA'}.`);
-    await onRefresh();
   };
 
   const handleDeleteGame = (g: AdminGameItem) => {
@@ -162,14 +212,16 @@ export default function AdminGamesTab({
       confirmLabel: 'Hapus Game',
       variant: 'danger',
       onConfirm: async () => {
-        const { error } = await supabase.from('games').delete().eq('id', g.id);
-        if (error) {
-          showToast(error.message);
-          return;
+        try {
+          await apiFetch(`/api/admin/games/${g.id}`, {
+            method: 'DELETE',
+          });
+          if (editingId === g.id) resetForm();
+          showToast('Game dihapus dari katalog.');
+          await onRefresh();
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Gagal menghapus game.');
         }
-        if (editingId === g.id) resetForm();
-        showToast('Game dihapus dari katalog.');
-        await onRefresh();
       },
     });
   };
@@ -326,6 +378,7 @@ export default function AdminGamesTab({
                   </div>
                 </div>
               </div>
+
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 {g.build_url && (
                   <a

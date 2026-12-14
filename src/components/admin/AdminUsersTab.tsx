@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiClient';
 import type { AdminProfile, ConfirmDialogState } from './adminTypes';
 
 interface AdminUsersTabProps {
@@ -20,6 +20,24 @@ interface AdminUsersTabProps {
   onRefresh: () => Promise<void>;
   showToast: (msg: string) => void;
   onRequestConfirm: (cfg: Omit<ConfirmDialogState, 'open'>) => void;
+}
+
+async function mutatePlayer(id: string, body: Record<string, unknown>) {
+  try {
+    return await apiFetch(`/api/admin/players/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (msg.includes('404') || msg.includes('405') || msg.includes('not found')) {
+      return await apiFetch(`/api/admin/players/${id}`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    }
+    throw err;
+  }
 }
 
 export default function AdminUsersTab({
@@ -84,12 +102,7 @@ export default function AdminUsersTab({
         updatePayload.display_name = cleanName;
       }
 
-      const { error } = await supabase
-        .from('profiles')
-        .update(updatePayload)
-        .eq('id', editingUser.id);
-      if (error) throw new Error(error.message);
-
+      await mutatePlayer(editingUser.id, updatePayload);
       showToast(`Data & saldo ${cleanName || editingUser.email || 'pemain'} berhasil disimpan!`);
       setEditingUser(null);
       await onRefresh();
@@ -102,13 +115,13 @@ export default function AdminUsersTab({
 
   const handleToggleVip = async (p: AdminProfile) => {
     const nextVip = !p.is_vip;
-    const { error } = await supabase.from('profiles').update({ is_vip: nextVip }).eq('id', p.id);
-    if (error) {
-      showToast(error.message);
-      return;
+    try {
+      await mutatePlayer(p.id, { is_vip: nextVip });
+      showToast(`Status VIP ${p.display_name || p.username || 'pemain'} -> ${nextVip ? 'AKTIF' : 'NONAKTIF'}`);
+      await onRefresh();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengubah status VIP.');
     }
-    showToast(`Status VIP ${p.display_name || p.username || 'pemain'} -> ${nextVip ? 'AKTIF' : 'NONAKTIF'}`);
-    await onRefresh();
   };
 
   const handleToggleBan = (p: AdminProfile) => {
@@ -121,13 +134,13 @@ export default function AdminUsersTab({
       confirmLabel: nextBan ? 'Ya, Blokir' : 'Pulihkan',
       variant: nextBan ? 'danger' : 'primary',
       onConfirm: async () => {
-        const { error } = await supabase.from('profiles').update({ is_banned: nextBan }).eq('id', p.id);
-        if (error) {
-          showToast(error.message);
-          return;
+        try {
+          await mutatePlayer(p.id, { is_banned: nextBan });
+          showToast(nextBan ? 'Akun berhasil diblokir.' : 'Akun berhasil dipulihkan.');
+          await onRefresh();
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Gagal mengubah status blokir.');
         }
-        showToast(nextBan ? 'Akun berhasil diblokir.' : 'Akun berhasil dipulihkan.');
-        await onRefresh();
       },
     });
   };
@@ -135,17 +148,19 @@ export default function AdminUsersTab({
   const handleDeleteProfile = (p: AdminProfile) => {
     onRequestConfirm({
       title: 'Hapus Profil Pemain?',
-      message: `Data profil ${p.display_name || p.username || p.email || p.id.slice(0, 8)} akan dihapus permanen dari tabel pemain.`,
+      message: `Data profil ${p.display_name || p.username || p.email || p.id.slice(0, 8)} akan dihapus permanen dari sistem.`,
       confirmLabel: 'Hapus Profil',
       variant: 'danger',
       onConfirm: async () => {
-        const { error } = await supabase.from('profiles').delete().eq('id', p.id);
-        if (error) {
-          showToast(error.message);
-          return;
+        try {
+          await apiFetch(`/api/admin/players/${p.id}`, {
+            method: 'DELETE',
+          });
+          showToast('Profil pemain berhasil dihapus.');
+          await onRefresh();
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Gagal menghapus profil pemain.');
         }
-        showToast('Profil pemain berhasil dihapus.');
-        await onRefresh();
       },
     });
   };
