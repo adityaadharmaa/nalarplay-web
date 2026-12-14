@@ -86,6 +86,12 @@ const DEFAULT_CONFIG: DonationConfig = {
 };
 
 // Module-level cache agar pindah tab Beranda <-> Komunitas <-> Dompet tidak membanjiri GET /donation/config
+if (typeof window !== 'undefined') {
+  window.addEventListener('nalarplay:donation-paid', () => {
+    donationMemoryCache = null;
+  });
+}
+
 let donationMemoryCache: {
   payload: DonationConfigPayload;
   fetchedAt: number;
