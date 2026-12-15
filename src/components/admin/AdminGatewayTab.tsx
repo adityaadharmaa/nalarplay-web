@@ -37,12 +37,12 @@ const DEFAULT_PACKAGES: EditableTopupPackage[] = [
 ];
 
 const DEFAULT_CF_FORM: ServerCfFormState = {
-  total_idr: 856000,
-  supporter_count: 55,
+  total_idr: 0,
+  supporter_count: 0,
   target_idr: 6000000,
-  milestone_1_idr: 500000,
+  milestone_1_idr: 600000,
   milestone_1_label: 'Server 1 Bulan',
-  milestone_2_idr: 1500000,
+  milestone_2_idr: 1600000,
   milestone_2_label: 'Server 3 Bulan',
   milestone_3_idr: 6000000,
   milestone_3_label: 'Server 1 Tahun',
@@ -245,14 +245,13 @@ export default function AdminGatewayTab({
 
   return (
     <div className="space-y-4 text-xs">
-      {/* CRUD PAKET TOP-UP BERLIAN & HARGA */}
       <form
         onSubmit={handleSavePackages}
         className="space-y-3 rounded-2xl border border-[#174A52] bg-[#07191C] p-4"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-black text-white">
-            <Diamond className="h-4 w-4 text-cyan-300" />
+            <Diamond className="h-4 w-4 text-cyan-300"/>
             <span>Atur Paket Top-Up Berlian</span>
           </div>
           <button
@@ -260,7 +259,7 @@ export default function AdminGatewayTab({
             onClick={handleAddPackage}
             className="inline-flex items-center gap-1 rounded-xl bg-[#0D3238] px-2.5 py-1.5 text-[11px] font-black text-[#64F7B8]"
           >
-            <Plus className="h-3.5 w-3.5" /> Tambah Paket
+            <Plus className="h-3.5 w-3.5"/> Tambah Paket
           </button>
         </div>
         <p className="text-[11px] text-zinc-400">
@@ -283,7 +282,7 @@ export default function AdminGatewayTab({
                     className="rounded bg-rose-500/15 p-1 text-rose-400 hover:bg-rose-500/25"
                     title="Hapus paket"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Trash2 className="h-3 w-3"/>
                   </button>
                 </div>
               </div>
@@ -338,15 +337,14 @@ export default function AdminGatewayTab({
           disabled={savingPackages}
           className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#64F7B8] py-2.5 text-xs font-black text-[#041417] transition hover:brightness-105 disabled:opacity-50"
         >
-          <Save className="h-3.5 w-3.5" />
+          <Save className="h-3.5 w-3.5"/>
           <span>{savingPackages ? 'Menyimpan Paket...' : 'Simpan Semua Paket Top-Up'}</span>
         </button>
       </form>
 
-      {/* VERIFIKASI & REKONSILIASI PAYMENT GATEWAY */}
       <div className="rounded-2xl border border-[#174A52] bg-[#07191C] p-4">
         <div className="flex items-center gap-2 font-black text-white">
-          <ShieldCheck className="h-4 w-4 text-[#64F7B8]" />
+          <ShieldCheck className="h-4 w-4 text-[#64F7B8]"/>
           <span>Verifikasi & Rekonsiliasi Payment Gateway</span>
         </div>
         <p className="mt-1 text-[11px] text-zinc-400">
@@ -377,13 +375,12 @@ export default function AdminGatewayTab({
         )}
       </div>
 
-      {/* Pengaturan Crowdfunding Dukung Biaya Server */}
       <form
         onSubmit={(e) => void handleSaveServerCf(e)}
         className="space-y-3 rounded-2xl border border-[#174A52] bg-[#07191C] p-4 text-xs"
       >
         <div className="flex items-center gap-2 font-black text-white">
-          <Server className="h-4 w-4 text-sky-400" />
+          <Server className="h-4 w-4 text-sky-400"/>
           <span>Pengaturan Dukung Biaya Server (Tab Komunitas)</span>
         </div>
 
@@ -482,7 +479,7 @@ export default function AdminGatewayTab({
           disabled={savingCf}
           className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-sky-400 py-2.5 text-xs font-black text-[#041417] disabled:opacity-50"
         >
-          <Save className="h-3.5 w-3.5" />
+          <Save className="h-3.5 w-3.5"/>
           <span>{savingCf ? 'Menyimpan...' : 'Simpan Pengaturan Biaya Server'}</span>
         </button>
       </form>

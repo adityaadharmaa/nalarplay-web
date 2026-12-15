@@ -593,6 +593,9 @@ export default function ServerDonationSection({
         method: 'POST',
         body: JSON.stringify({
           amountIdr: activeAmountIdr,
+          amount_idr: activeAmountIdr,
+          amount: activeAmountIdr,
+          gross_amount: activeAmountIdr,
           donorName: donorName.trim() || undefined,
           donorEmail: donorEmail.trim() || undefined,
           message: message.trim() || undefined,
