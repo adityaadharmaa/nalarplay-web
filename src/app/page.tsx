@@ -8,6 +8,7 @@ import { usePortalNotifications } from '@/components/portal/usePortalNotificatio
 type TabKey = 'beranda' | 'komunitas' | 'pesan' | 'dompet' | 'profil';
 import { GameDetailModal, PortalCatalogSection, resolveGameAssetUrl, type PortalGameMeta } from '@/components/portal/GameDetailModal';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
+import { apiFetch } from '@/lib/apiClient';
 import { getCachedProfileMedia, setCachedProfileMedia } from '@/lib/profileMediaUpload';
 import { useState, useEffect } from "react";
 import {
@@ -136,9 +137,8 @@ export default function NalarPlayPortal() {
 
   useEffect(() => {
     let alive = true;
-    void fetch('/api/portal-games', { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((json: { games?: PortalGameMeta[] }) => {
+    void apiFetch<{ games?: PortalGameMeta[] }>('/api/portal-games', { cache: 'no-store' })
+      .then((json) => {
         if (!alive || !Array.isArray(json?.games)) return;
         const map: Record<string, PortalGameMeta> = {};
         for (const g of json.games) {
@@ -241,16 +241,35 @@ export default function NalarPlayPortal() {
     if (busy) return;
     setBusy(true);
     try {
-      const res = await claimDailyCheckin();
-      if (res.success) {
-        showToast(`+${res.coins_added} koin absen! Streak hari ke-${res.streak}`);
+      const res = await apiFetch<{
+        ok?: boolean;
+        alreadyClaimed?: boolean;
+        streak?: number;
+        rewardCoins?: number;
+        wallet?: { diamonds?: number; coins?: number };
+      }>('/api/wallet/checkin', { method: 'POST' });
+
+      if (res?.wallet) {
+        if (typeof res.wallet.coins === 'number') setCoinsOverride(res.wallet.coins);
+        if (typeof res.wallet.diamonds === 'number') setDiamonds(res.wallet.diamonds);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('nalarplay:wallet-updated', { detail: res.wallet })
+          );
+        }
+      }
+
+      if (!res?.alreadyClaimed) {
+        const added = res?.rewardCoins ?? 25;
+        const streak = res?.streak ?? 1;
+        showToast(`+${added} koin absen! Streak hari ke-${streak}`);
         void pushNotification({
           title: 'Absen Harian Berhasil',
-          body: `Kamu memperoleh +${res.coins_added} Koin (Streak hari ke-${res.streak}).`,
+          body: `Kamu memperoleh +${added} Koin (Streak hari ke-${streak}).`,
           category: 'reward',
         });
       } else {
-        showToast(res.message || 'Sudah check-in hari ini');
+        showToast(`Sudah absen hari ini (Streak hari ke-${res?.streak ?? 1}).`);
       }
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Gagal check-in');
@@ -266,8 +285,19 @@ export default function NalarPlayPortal() {
     }
     setBusy(true);
     try {
-      const existing = await loadGameSave(game.slug);
-      setLoadedSaveData(existing?.save_data ?? null);
+      const cloudSave = await apiFetch<{
+        ok?: boolean;
+        hasSave?: boolean;
+        saveData?: Record<string, unknown> | null;
+      }>(`/api/games/${encodeURIComponent(game.slug)}/save`, { cache: 'no-store' }).catch(
+        () => null
+      );
+      if (cloudSave?.hasSave && cloudSave.saveData) {
+        setLoadedSaveData(cloudSave.saveData);
+      } else {
+        const existing = await loadGameSave(game.slug);
+        setLoadedSaveData(existing?.save_data ?? null);
+      }
       setActiveGame(game);
     } finally {
       setBusy(false);
@@ -311,8 +341,33 @@ export default function NalarPlayPortal() {
         portalCoins={activeCoins}
         initialSaveData={loadedSaveData}
         onExit={() => { localStorage.removeItem("nalarplay_persist_game"); setActiveGame(null); }}
-        onSaveProgress={(data, score) => saveGameProgress('juragan-ojol', data, score)}
-        onSpendPortalCoins={spendPortalCoins}
+        onSaveProgress={async (data, score) => {
+          await Promise.allSettled([
+            saveGameProgress('juragan-ojol', data, score),
+            apiFetch('/api/games/juragan-ojol/save', {
+              method: 'PUT',
+              body: JSON.stringify({ saveData: data, highScore: score }),
+            }),
+          ]);
+        }}
+        onSpendPortalCoins={async (amount, reason) => {
+          try {
+            const res = await apiFetch<{
+              ok?: boolean;
+              wallet?: { coins?: number; diamonds?: number };
+            }>('/api/wallet/spend', {
+              method: 'POST',
+              body: JSON.stringify({ amount, reason: reason || 'juragan-ojol' }),
+            });
+            if (typeof res?.wallet?.coins === 'number') {
+              setCoinsOverride(res.wallet.coins);
+              return res.wallet.coins;
+            }
+          } catch {
+            // Fallback ke hook lokal
+          }
+          return spendPortalCoins(amount, reason);
+        }}
       />
     );
   }
@@ -329,10 +384,52 @@ export default function NalarPlayPortal() {
           localStorage.removeItem('nalarplay_persist_game');
           setActiveGame(null);
         }}
-        onSaveProgress={(data, score) => saveGameProgress(activeGame.slug, data, score)}
-        onSpendPortalCoins={spendPortalCoins}
+        onSaveProgress={async (data, score) => {
+          await Promise.allSettled([
+            saveGameProgress(activeGame.slug, data, score),
+            apiFetch(`/api/games/${encodeURIComponent(activeGame.slug)}/save`, {
+              method: 'PUT',
+              body: JSON.stringify({ saveData: data, highScore: score }),
+            }),
+          ]);
+        }}
+        onSpendPortalCoins={async (amount, reason, gameSlug) => {
+          const res = await apiFetch<{
+            ok?: boolean;
+            wallet?: { coins?: number; diamonds?: number };
+          }>('/api/wallet/spend', {
+            method: 'POST',
+            body: JSON.stringify({ amount, reason: reason || gameSlug || activeGame.slug }),
+          });
+          if (typeof res?.wallet?.coins === 'number') {
+            setCoinsOverride(res.wallet.coins);
+            return res.wallet.coins;
+          }
+          return spendPortalCoins(amount, reason);
+        }}
         onCoinsChanged={(nextCoins) => setCoinsOverride(nextCoins)}
-        loadGameSave={loadGameSave}
+        loadGameSave={async (slug) => {
+          const res = await apiFetch<{
+            ok?: boolean;
+            hasSave?: boolean;
+            updatedAt?: string;
+            saveData?: Record<string, unknown> | null;
+          }>(`/api/games/${encodeURIComponent(slug)}/save`, { cache: 'no-store' }).catch(
+            () => null
+          );
+          if (res?.hasSave && res.saveData) {
+            return {
+              id: `cloud-${slug}`,
+              user_id: currentUserId || 'me',
+              game_slug: slug,
+              save_data: res.saveData,
+              high_score: 0,
+              last_active_at: res.updatedAt || new Date().toISOString(),
+              updated_at: res.updatedAt || new Date().toISOString(),
+            };
+          }
+          return loadGameSave(slug);
+        }}
       />
     );
   }
@@ -355,6 +452,24 @@ export default function NalarPlayPortal() {
       }
       return next;
     });
+    void apiFetch<{ ok?: boolean; profile?: { favorites?: string[] } }>(
+      `/api/profile/favorites/${encodeURIComponent(slug)}`,
+      { method: 'POST' }
+    )
+      .then((res) => {
+        if (Array.isArray(res?.profile?.favorites)) {
+          setFavorites(res.profile.favorites);
+          try {
+            window.localStorage.setItem(
+              'nalarplay_favorites',
+              JSON.stringify(res.profile.favorites)
+            );
+          } catch {
+            // Abaikan
+          }
+        }
+      })
+      .catch(() => {});
   };
 
   const handleConvertDiamonds = async (count: number) => {
@@ -363,20 +478,32 @@ export default function NalarPlayPortal() {
       return;
     }
     try {
-      const sb = getSupabaseBrowser();
-      const { data, error } = await sb.rpc('convert_diamonds_to_coins', { p_diamonds: count });
-      if (error) throw error;
-      const res = (data || {}) as { new_diamonds?: number; new_coins?: number };
-      const nextDia = typeof res.new_diamonds === 'number' ? res.new_diamonds : diamonds - count;
+      const res = await apiFetch<{
+        ok?: boolean;
+        convertedDiamonds?: number;
+        receivedCoins?: number;
+        wallet?: { diamonds?: number; coins?: number };
+      }>('/api/wallet/convert', {
+        method: 'POST',
+        body: JSON.stringify({ diamonds: count }),
+      });
+
+      const nextDia =
+        typeof res?.wallet?.diamonds === 'number' ? res.wallet.diamonds : diamonds - count;
       setDiamonds(nextDia);
-      if (typeof res.new_coins === 'number') {
-        setCoinsOverride(res.new_coins);
+      if (typeof res?.wallet?.coins === 'number') {
+        setCoinsOverride(res.wallet.coins);
       }
-      showToast(`Berhasil menukar ${count} Berlian menjadi +${count * 10} Koin!`);
-    } catch {
-      const nextDia = diamonds - count;
-      setDiamonds(nextDia);
-      showToast(`Berlian ditukar (${count} 💎). Jalankan SQL Fase 2 agar saldo koin cloud ikut terbarui.`);
+      if (typeof window !== 'undefined' && res?.wallet) {
+        window.dispatchEvent(
+          new CustomEvent('nalarplay:wallet-updated', { detail: res.wallet })
+        );
+      }
+      showToast(
+        `Berhasil menukar ${count} Berlian menjadi +${res?.receivedCoins ?? count * 100} Koin!`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menukar Berlian.');
     }
   };
 

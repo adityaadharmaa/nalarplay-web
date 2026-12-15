@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Coins, Diamond, Maximize2, Minimize2, RotateCw } from 'lucide-react';
-import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
+import { apiFetch } from '@/lib/apiClient';
 import type { GameItem, GameSave, Profile } from '@/types/portal';
 
 interface ExternalGamePlayerProps {
@@ -104,18 +104,28 @@ export default function ExternalGamePlayer({
         }
 
         if (msg.action === 'ADD_COINS') {
-          const amount = Math.min(500, Math.max(1, Math.floor(Number(msg.payload?.amount || 0))));
-          const reason = String(msg.payload?.reason || `Hadiah ${game.title}`);
-          const sb = getSupabaseBrowser();
-          const { data, error } = await sb.rpc('add_game_coins', {
-            p_amount: amount,
-            p_reason: reason,
-            p_game_slug: game.slug,
+          const amount = Math.min(25000, Math.max(1, Math.floor(Number(msg.payload?.amount || 0))));
+          const res = await apiFetch<{
+            ok?: boolean;
+            wallet?: { coins?: number };
+          }>('/api/games/reward', {
+            method: 'POST',
+            body: JSON.stringify({
+              gameSlug: game.slug,
+              coins: amount,
+              score: Number(msg.payload?.score || 0),
+              durationSec: Number(msg.payload?.durationSec || 0),
+            }),
           });
-          if (error) throw new Error(error.message);
-          const nextBalance = typeof data === 'number' ? data : liveCoins + amount;
+          const nextBalance =
+            typeof res?.wallet?.coins === 'number' ? res.wallet.coins : liveCoins + amount;
           setLiveCoins(nextBalance);
           onCoinsChanged?.(nextBalance);
+          if (typeof window !== 'undefined' && res?.wallet) {
+            window.dispatchEvent(
+              new CustomEvent('nalarplay:wallet-updated', { detail: res.wallet })
+            );
+          }
           reply({ success: true, coins: nextBalance });
           return;
         }

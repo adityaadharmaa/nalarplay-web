@@ -1,167 +1,110 @@
-'use client';
+import { apiFetch } from '@/lib/apiClient';
 
-import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
-
-export interface UserProfileMedia {
-  displayName: string;
-  avatarUrl: string;
-  bannerUrl: string;
+export interface CachedProfileMedia {
+  displayName?: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
 }
 
-const LOCAL_MEDIA_KEY = 'nalarplay_profile_media_cache';
+const STORAGE_KEY = 'nalarplay_profile_media_v1';
 
-export function getCachedProfileMedia(): UserProfileMedia {
-  if (typeof window === 'undefined') {
-    return { displayName: '', avatarUrl: '', bannerUrl: '' };
-  }
+export function getCachedProfileMedia(): CachedProfileMedia {
+  if (typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem(LOCAL_MEDIA_KEY);
-    if (!raw) return { displayName: '', avatarUrl: '', bannerUrl: '' };
-    const parsed = JSON.parse(raw) as Partial<UserProfileMedia>;
-    return {
-      displayName: String(parsed.displayName || ''),
-      avatarUrl: String(parsed.avatarUrl || ''),
-      bannerUrl: String(parsed.bannerUrl || ''),
-    };
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as CachedProfileMedia;
   } catch {
-    return { displayName: '', avatarUrl: '', bannerUrl: '' };
+    return {};
   }
 }
 
-export function setCachedProfileMedia(next: Partial<UserProfileMedia>) {
+export function setCachedProfileMedia(patch: CachedProfileMedia): void {
   if (typeof window === 'undefined') return;
   try {
-    const merged = { ...getCachedProfileMedia(), ...next };
-    window.localStorage.setItem(LOCAL_MEDIA_KEY, JSON.stringify(merged));
-    window.dispatchEvent(
-      new CustomEvent('nalarplay:profile-media-updated', { detail: merged })
-    );
+    const next = { ...getCachedProfileMedia(), ...patch };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
-    // Abaikan quota error
+    // Abaikan error quota storage
   }
-}
-
-async function compressImageFile(
-  file: File,
-  maxWidth: number,
-  maxHeight: number,
-  quality = 0.84
-): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Format gambar tidak didukung.'));
-      img.onload = () => {
-        let { width, height } = img;
-        const ratio = Math.min(maxWidth / width, maxHeight / height, 1);
-        width = Math.max(1, Math.round(width * ratio));
-        height = Math.max(1, Math.round(height * ratio));
-
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas tidak tersedia di browser.'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              reject(new Error('Gagal mengompresi gambar.'));
-              return;
-            }
-            resolve(blob);
-          },
-          'image/webp',
-          quality
-        );
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-  });
 }
 
 export async function uploadProfileImage(
   file: File,
   kind: 'avatar' | 'banner'
 ): Promise<string> {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Pilih file gambar (JPG, PNG, atau WebP).');
+  const allowed = ['image/png', 'image/jpeg', 'image/webp'];
+  if (!allowed.includes(file.type)) {
+    throw new Error('Format gambar harus PNG, JPG, atau WEBP.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Ukuran gambar maksimal 5 MB.');
   }
 
-  const sb = getSupabaseBrowser();
-  const {
-    data: { user },
-  } = await sb.auth.getUser();
+  const signRes = await apiFetch<{
+    ok?: boolean;
+    signedUrl?: string;
+    publicUrl?: string;
+    error?: string;
+  }>('/api/profile/media-url', {
+    method: 'POST',
+    body: JSON.stringify({
+      fileName: file.name,
+      contentType: file.type,
+      fileSize: file.size,
+      mediaType: kind,
+    }),
+  });
 
-  if (!user?.id) {
-    throw new Error('Silakan login dengan akun Google terlebih dahulu untuk mengupload foto.');
+  if (!signRes?.signedUrl || !signRes?.publicUrl) {
+    throw new Error(signRes?.error || 'Gagal menyiapkan URL unggahan media.');
   }
 
-  const compressedBlob =
+  const uploadResp = await fetch(signRes.signedUrl, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': file.type,
+    },
+    body: file,
+  });
+
+  if (!uploadResp.ok) {
+    throw new Error(`Upload gambar gagal (${uploadResp.status}).`);
+  }
+
+  const patchBody =
     kind === 'avatar'
-      ? await compressImageFile(file, 360, 360, 0.85)
-      : await compressImageFile(file, 1080, 420, 0.84);
+      ? { avatarUrl: signRes.publicUrl }
+      : { bannerUrl: signRes.publicUrl };
 
-  const filePath = `${user.id}/${kind}_${Date.now()}.webp`;
+  await apiFetch('/api/profile/me', {
+    method: 'PATCH',
+    body: JSON.stringify(patchBody),
+  });
 
-  const { error: uploadErr } = await sb.storage
-    .from('user-media')
-    .upload(filePath, compressedBlob, {
-      contentType: 'image/webp',
-      upsert: true,
-    });
-
-  if (uploadErr) {
-    throw new Error(`Upload gagal: ${uploadErr.message}`);
+  if (kind === 'avatar') {
+    setCachedProfileMedia({ avatarUrl: signRes.publicUrl });
+  } else {
+    setCachedProfileMedia({ bannerUrl: signRes.publicUrl });
   }
 
-  const { data: pubData } = sb.storage.from('user-media').getPublicUrl(filePath);
-  const publicUrl = pubData.publicUrl;
-
-  const updatePayload =
-    kind === 'avatar' ? { avatar_url: publicUrl } : { banner_url: publicUrl };
-
-  const { error: dbErr } = await sb
-    .from('profiles')
-    .update(updatePayload)
-    .eq('id', user.id);
-
-  if (dbErr) {
-    throw new Error(`Gagal menyimpan URL ke profil: ${dbErr.message}`);
-  }
-
-  setCachedProfileMedia(
-    kind === 'avatar' ? { avatarUrl: publicUrl } : { bannerUrl: publicUrl }
-  );
-
-  return publicUrl;
+  return signRes.publicUrl;
 }
 
-export async function saveProfileDisplayName(displayName: string): Promise<void> {
-  const clean = displayName.trim().slice(0, 32);
-  if (!clean) throw new Error('Nama tampilan tidak boleh kosong.');
-
-  const sb = getSupabaseBrowser();
-  const {
-    data: { user },
-  } = await sb.auth.getUser();
-
-  setCachedProfileMedia({ displayName: clean });
-
-  if (!user?.id) return;
-
-  const { error } = await sb
-    .from('profiles')
-    .update({ display_name: clean })
-    .eq('id', user.id);
-
-  if (error) {
-    throw new Error(`Gagal menyimpan nama: ${error.message}`);
+export async function saveProfileDisplayName(displayName: string): Promise<string> {
+  const cleanName = displayName.trim().slice(0, 40);
+  if (cleanName.length < 2) {
+    throw new Error('Nama tampilan minimal 2 karakter.');
   }
+
+  await apiFetch('/api/profile/me', {
+    method: 'PATCH',
+    body: JSON.stringify({
+      fullName: cleanName,
+      username: cleanName.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 24),
+    }),
+  });
+
+  setCachedProfileMedia({ displayName: cleanName });
+  return cleanName;
 }

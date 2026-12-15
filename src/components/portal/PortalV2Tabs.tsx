@@ -32,6 +32,7 @@ import { Diamond, Award, Bell, Bookmark, CalendarCheck, Check, CheckCircle2, Che
   Trash2, Film, Flame, Gem, Gift, Heart, History, LogIn, LogOut, MessageCircle, MessageSquare, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trophy, UserPlus, Video,
   Code2, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiClient';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { DeveloperApplyModal, fetchDeveloperStatus, type DeveloperStatusPayload } from '@/components/portal/DeveloperApplySection';
 import { getCachedProfileMedia, saveProfileDisplayName, setCachedProfileMedia, uploadProfileImage } from '@/lib/profileMediaUpload';
@@ -1350,6 +1351,38 @@ export function DompetTabView({
   const isVipMember = useAccountVipStatus();
   const [sectionOpen, setSectionOpen] = useState<'none' | 'convert' | 'topup' | 'history' | 'pass'>('topup');
   const [convertAmount, setConvertAmount] = useState(5);
+  const [walletHistory, setWalletHistory] = useState<Array<{
+    id: string;
+    type: string;
+    title: string;
+    deltaText: string;
+    status: string;
+    createdAt: string;
+  }>>([]);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<{
+      ok?: boolean;
+      history?: Array<{
+        id: string;
+        type: string;
+        title: string;
+        deltaText: string;
+        status: string;
+        createdAt: string;
+      }>;
+    }>('/api/wallet/history', { cache: 'no-store' })
+      .then((res) => {
+        if (active && Array.isArray(res?.history)) {
+          setWalletHistory(res.history.slice(0, 12));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [coins, diamonds]);
 
 
 
@@ -1398,7 +1431,7 @@ export function DompetTabView({
           </div>
           <div>
             <p className="text-xs font-extrabold text-white">Tukar Berlian ke Koin</p>
-            <p className="text-[11px] text-zinc-400">Kurs aktif: 1 Berlian = 10 Koin (Sync Cloud)</p>
+            <p className="text-[11px] text-zinc-400">Kurs aktif: 1 Berlian = 100 Koin (Sync Cloud)</p>
           </div>
         </div>
         <ChevronRight className="h-4 w-4 text-zinc-400" />
@@ -1430,7 +1463,7 @@ export function DompetTabView({
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>
-              Tukar {convertAmount} Berlian → +{convertAmount * 10} Koin
+              Tukar {convertAmount} Berlian → +{convertAmount * 100} Koin
             </span>
           </button>
         </div>
@@ -1497,6 +1530,36 @@ export function DompetTabView({
       </div>
 
       <DompetTopupSection packages={packages} showToast={showToast} />
+
+      <div className="space-y-2 rounded-2xl border border-[#184B54] bg-[#081E22] p-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <History className="h-4 w-4 text-[#64F7B8]" />
+            <h3 className="text-xs font-black uppercase tracking-wider text-white">
+              Riwayat Transaksi Dompet
+            </h3>
+          </div>
+          <span className="text-[10px] text-zinc-400">Cloud Sync</span>
+        </div>
+        {walletHistory.length === 0 ? (
+          <p className="text-[11px] text-zinc-400">Belum ada riwayat transaksi tercatat.</p>
+        ) : (
+          <div className="space-y-2 pt-1">
+            {walletHistory.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[#143E45] bg-[#051417] px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-bold text-white">{item.title}</p>
+                  <p className="text-[10px] text-zinc-400">{formatRelativeTime(item.createdAt)}</p>
+                </div>
+                <span className="shrink-0 font-black text-[#64F7B8]">{item.deltaText}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       
     
@@ -1582,22 +1645,20 @@ export function ProfilTabView({
     let active = true;
     const loadProfileMedia = async () => {
       try {
-        const sb = getSupabaseBrowser();
-        const {
-          data: { user },
-        } = await sb.auth.getUser();
-        if (!user?.id || !active) return;
+        const res = await apiFetch<{
+          ok?: boolean;
+          profile?: {
+            fullName?: string;
+            username?: string;
+            avatarUrl?: string | null;
+            bannerUrl?: string | null;
+          };
+        }>('/api/profile/me', { cache: 'no-store' });
 
-        const { data: prof } = await sb
-          .from('profiles')
-          .select('display_name, avatar_url, banner_url')
-          .eq('id', user.id)
-          .maybeSingle();
-
-        if (!active || !prof) return;
-        const dbName = String(prof.display_name || '');
-        const dbAvatar = String(prof.avatar_url || '');
-        const dbBanner = String(prof.banner_url || '');
+        if (!active || !res?.profile) return;
+        const dbName = String(res.profile.fullName || res.profile.username || '');
+        const dbAvatar = String(res.profile.avatarUrl || '');
+        const dbBanner = String(res.profile.bannerUrl || '');
 
         if (dbName) setCustomName(dbName);
         if (dbAvatar) setAvatarUrl(dbAvatar);
@@ -1654,24 +1715,21 @@ export function ProfilTabView({
   const handleResetCustomMedia = async (kind: 'avatar' | 'banner') => {
     setUploadingKind(kind);
     try {
-      const sb = getSupabaseBrowser();
-      const {
-        data: { user },
-      } = await sb.auth.getUser();
-
       if (kind === 'avatar') {
         setAvatarUrl('');
         setCachedProfileMedia({ avatarUrl: '' });
-        if (user?.id) {
-          await sb.from('profiles').update({ avatar_url: null }).eq('id', user.id);
-        }
+        await apiFetch('/api/profile/me', {
+          method: 'PATCH',
+          body: JSON.stringify({ avatarUrl: null }),
+        });
         showToast('Foto profil dikembalikan ke avatar bawaan.');
       } else {
         setBannerUrl('');
         setCachedProfileMedia({ bannerUrl: '' });
-        if (user?.id) {
-          await sb.from('profiles').update({ banner_url: null }).eq('id', user.id);
-        }
+        await apiFetch('/api/profile/me', {
+          method: 'PATCH',
+          body: JSON.stringify({ bannerUrl: null }),
+        });
         showToast('Banner dikembalikan ke tema warna bawaan.');
       }
     } catch {
@@ -2181,7 +2239,7 @@ export function ProfilTabView({
               <div className="mt-3 space-y-3 text-xs">
                 <div className="flex items-center justify-between rounded-2xl border border-[#184B54] bg-[#061619] p-3">
                   <div>
-                    <p className="font-extrabold text-white">Absen Harian (+10 Koin)</p>
+                    <p className="font-extrabold text-white">Absen Harian (+25 Koin & Streak)</p>
                     <p className="text-[11px] text-zinc-400">Klaim koin gratis setiap hari.</p>
                   </div>
                   <button

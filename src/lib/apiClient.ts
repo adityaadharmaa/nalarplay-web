@@ -14,6 +14,10 @@ const DECOUPLED_PREFIXES = [
   '/api/donation',
   '/api/developer',
   '/api/admin',
+  '/api/missions',
+  '/api/games',
+  '/api/profile',
+  '/api/portal-games',
 ];
 
 export function resolveApiUrl(path: string): { url: string; isDecoupled: boolean } {
@@ -22,6 +26,11 @@ export function resolveApiUrl(path: string): { url: string; isDecoupled: boolean
   }
 
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  if (normalizedPath === '/api/portal-games' || normalizedPath.startsWith('/api/portal-games?')) {
+    const suffix = normalizedPath.slice('/api/portal-games'.length);
+    return { url: `${API_BASE_URL}/games${suffix}`, isDecoupled: true };
+  }
+
   const matched = DECOUPLED_PREFIXES.some(
     (prefix) =>
       normalizedPath === prefix ||
