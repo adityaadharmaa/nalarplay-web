@@ -56,7 +56,9 @@ export interface PortalNotificationItem {
 
 interface CommunityPostRow {
   id: string;
+  user_id?: string | null;
   is_pinned: boolean;
+  author_avatar_url?: string | null;
   author_name: string;
   category: 'Umum' | 'Saran Fitur' | 'Lapor Bug';
   title: string;
@@ -212,6 +214,7 @@ export function KomunitasTabView({
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [posts, setPosts] = useState<CommunityPostRow[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
+  const [currentUid, setCurrentUid] = useState<string>('');
 
   // Server Crowdfunding State (100% dari Database Supabase)
   const [serverCf, setServerCf] = useState({
@@ -293,21 +296,62 @@ export function KomunitasTabView({
         .order('created_at', { ascending: false })
         .limit(40);
 
+      const {
+        data: { user: activeUser },
+      } = await sb.auth.getUser();
+      if (activeUser?.id) {
+        setCurrentUid(activeUser.id);
+      }
+
       if (Array.isArray(postRows)) {
+        const userIds = Array.from(
+          new Set(
+            postRows
+              .map((r) => (typeof r.user_id === 'string' ? r.user_id : ''))
+              .filter(Boolean)
+          )
+        );
+        const profMap: Record<string, { name?: string; avatar?: string }> = {};
+        if (userIds.length > 0) {
+          const { data: profRows } = await sb
+            .from('profiles')
+            .select('id, display_name, full_name, username, avatar_url')
+            .in('id', userIds);
+          if (Array.isArray(profRows)) {
+            for (const pr of profRows) {
+              const pName = String(pr.display_name || pr.full_name || pr.username || '').trim();
+              profMap[String(pr.id)] = {
+                name: pName || undefined,
+                avatar: typeof pr.avatar_url === 'string' ? pr.avatar_url : undefined,
+              };
+            }
+          }
+        }
+
         setPosts(
-          postRows.map((r) => ({
-            id: String(r.id),
-            is_pinned: Boolean(r.is_pinned),
-            author_name: String(r.author_name || 'Juragan Nalar'),
-            category: (['Umum', 'Saran Fitur', 'Lapor Bug'].includes(String(r.category))
-              ? String(r.category)
-              : 'Umum') as CommunityPostRow['category'],
-            title: String(r.title || ''),
-            body: String(r.body || ''),
-            likes_count: Number(r.likes_count || 0),
-            comments_count: Number(r.comments_count || 0),
-            created_at: String(r.created_at || ''),
-          }))
+          postRows.map((r) => {
+            const uid = typeof r.user_id === 'string' ? r.user_id : null;
+            const liveProf = uid ? profMap[uid] : undefined;
+            const fallbackAuthor = String(r.author_name || 'Juragan Nalar');
+            const resolvedAuthor =
+              liveProf?.name ||
+              (uid && activeUser?.id && uid === activeUser.id ? playerName : fallbackAuthor);
+            return {
+              id: String(r.id),
+              user_id: uid,
+              is_pinned: Boolean(r.is_pinned),
+              author_name: resolvedAuthor,
+              author_avatar_url: liveProf?.avatar || null,
+              category: (['Umum', 'Saran Fitur', 'Lapor Bug'].includes(String(r.category))
+                ? String(r.category)
+                : 'Umum') as CommunityPostRow['category'],
+              title: String(r.title || ''),
+              body: String(r.body || ''),
+              likes_count: Number(r.likes_count || 0),
+              comments_count: Number(r.comments_count || 0),
+              created_at: String(r.created_at || ''),
+            };
+          })
         );
       }
 
@@ -666,8 +710,16 @@ export function KomunitasTabView({
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#13424B] text-[11px] font-black text-[#64F7B8]">
-                      {post.author_name.slice(0, 1).toUpperCase()}
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#13424B] text-[11px] font-black text-[#64F7B8]">
+                      {post.author_avatar_url ? (
+                        <img
+                          src={post.author_avatar_url}
+                          alt={post.author_name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        post.author_name.slice(0, 1).toUpperCase()
+                      )}
                     </span>
                     <span className="text-xs font-bold text-zinc-200">{post.author_name}</span>
                     <span className="rounded-md bg-[#0F3138] px-2 py-0.5 text-[10px] font-semibold text-sky-300">
@@ -702,6 +754,17 @@ export function KomunitasTabView({
                     <span>{post.comments_count} balasan</span>
                   </button>
                 </div>
+                {currentUid && post.user_id === currentUid && (
+                  <div className="mt-2 border-t border-[#143D44] pt-2">
+                    <CommunityPostOwnerActions
+                      postId={post.id}
+                      initialTitle={post.title}
+                      initialContent={post.body}
+                      onUpdated={loadCommunityData}
+                      onNotify={showToast}
+                    />
+                  </div>
+                )}
               </div>
             );
           })
