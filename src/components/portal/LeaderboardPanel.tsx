@@ -3,10 +3,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Award, Crown, Diamond, Medal, MessageSquare, RefreshCw, Send, Trophy, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { getCachedProfileMedia } from '@/lib/profileMediaUpload';
 
 interface LeaderboardPlayer {
   id: string;
   username?: string | null;
+  display_name?: string | null;
+  full_name?: string | null;
+  avatar_url?: string | null;
+  banner_url?: string | null;
   email?: string | null;
   coins?: number | null;
   diamonds?: number | null;
@@ -52,9 +57,20 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
 
       if (error) throw new Error(error.message);
 
-      const clean = ((data || []) as LeaderboardPlayer[]).filter(
-        (p) => Boolean(p.email) && !p.is_banned
-      );
+      const cachedMe = getCachedProfileMedia();
+      const clean = ((data || []) as LeaderboardPlayer[])
+        .filter((p) => Boolean(p.email) && !p.is_banned)
+        .map((p) => {
+          if (meId && p.id === meId) {
+            return {
+              ...p,
+              username: cachedMe.displayName || p.display_name || p.full_name || p.username,
+              avatar_url: p.avatar_url || cachedMe.avatarUrl || null,
+              banner_url: p.banner_url || cachedMe.bannerUrl || null,
+            };
+          }
+          return p;
+        });
       setPlayers(clean);
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Gagal memuat papan peringkat.');
@@ -68,7 +84,10 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
   }, [loadLeaderboard]);
 
   const getDisplayName = (p: LeaderboardPlayer) =>
-    p.username?.trim() || (p.email ? p.email.split('@')[0] : 'Juragan NalarPlay');
+    p.display_name?.trim() ||
+    p.full_name?.trim() ||
+    p.username?.trim() ||
+    (p.email ? p.email.split('@')[0] : 'Juragan NalarPlay');
 
   const handleSendDirectMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -175,7 +194,7 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
                         : 'border-[#143D44] bg-[#06181B] hover:border-[#64F7B8]/40'
                 }`}
               >
-                <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex min-w-0 items-center gap-2">
                   <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#0A2B30] text-[11px] font-black">
                     {rank === 1 ? (
                       <Crown className="h-3.5 w-3.5 text-amber-300" />
@@ -185,6 +204,13 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
                       <Award className="h-3.5 w-3.5 text-orange-300" />
                     ) : (
                       <span className="text-zinc-400">#{rank}</span>
+                    )}
+                  </div>
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#1B525C] bg-[#0A2B30] text-[11px] font-black text-[#64F7B8]">
+                    {p.avatar_url ? (
+                      <img src={p.avatar_url} alt={name} className="h-full w-full object-cover" />
+                    ) : (
+                      name.charAt(0).toUpperCase()
                     )}
                   </div>
                   <div className="min-w-0">
@@ -225,13 +251,39 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
       {/* Modal Profil Publik & Kirim Pesan DM */}
       {selectedPlayer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-[#1B525C] bg-[#07191C] p-4 text-white shadow-2xl">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#64F7B8]/40 bg-[#0B2D33] text-lg font-black text-[#64F7B8]">
-                  {getDisplayName(selectedPlayer.player).charAt(0).toUpperCase()}
+          <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-[#1B525C] bg-[#07191C] text-white shadow-2xl">
+            {/* Banner Sampul Pemain */}
+            <div className="relative h-24 w-full bg-gradient-to-r from-[#0F3D45] via-[#0B2D33] to-[#134E4A]">
+              {selectedPlayer.player.banner_url && (
+                <img
+                  src={selectedPlayer.player.banner_url}
+                  alt="Banner Profil"
+                  className="h-full w-full object-cover"
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedPlayer(null)}
+                className="absolute right-3 top-3 rounded-lg bg-black/60 p-1.5 text-zinc-200 backdrop-blur-sm hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="px-4 pb-4">
+              <div className="-mt-7 flex items-end gap-3">
+                <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-[#07191C] bg-[#0B2D33] text-lg font-black text-[#64F7B8] shadow-lg">
+                  {selectedPlayer.player.avatar_url ? (
+                    <img
+                      src={selectedPlayer.player.avatar_url}
+                      alt={getDisplayName(selectedPlayer.player)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    getDisplayName(selectedPlayer.player).charAt(0).toUpperCase()
+                  )}
                 </div>
-                <div>
+                <div className="pb-0.5">
                   <div className="flex items-center gap-1.5">
                     <h4 className="text-sm font-black">{getDisplayName(selectedPlayer.player)}</h4>
                     {selectedPlayer.player.is_vip && (
@@ -245,63 +297,56 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
                   </p>
                 </div>
               </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-[#154249] bg-[#051417] p-2.5">
+                  <span className="text-[10px] text-zinc-400">Total Kekayaan</span>
+                  <div className="mt-0.5 text-sm font-black text-[#64F7B8]">
+                    {Number(selectedPlayer.player.coins || 0).toLocaleString('id-ID')} Koin
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#154249] bg-[#051417] p-2.5">
+                  <span className="text-[10px] text-zinc-400">Koleksi Berlian</span>
+                  <div className="mt-0.5 text-sm font-black text-cyan-300">
+                    {Number(selectedPlayer.player.diamonds || 0).toLocaleString('id-ID')} Berlian
+                  </div>
+                </div>
+              </div>
+
+              {selectedPlayer.player.id !== resolvedMeId && (
+                <form onSubmit={(e) => void handleSendDirectMessage(e)} className="mt-4 space-y-2">
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-[#64F7B8]">
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    <span>Kirim Pesan DM Langsung</span>
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={dmText}
+                      onChange={(e) => setDmText(e.target.value)}
+                      placeholder={`Tulis pesan ke ${getDisplayName(selectedPlayer.player)}...`}
+                      className="flex-1 rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-xs text-white"
+                    />
+                    <button
+                      type="submit"
+                      disabled={sendingDm || !dmText.trim()}
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#64F7B8] px-3 py-2 text-xs font-black text-[#05181B] disabled:opacity-50"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {dmFeedback && <p className="text-[11px] font-bold text-[#64F7B8]">{dmFeedback}</p>}
+                </form>
+              )}
+
               <button
                 type="button"
                 onClick={() => setSelectedPlayer(null)}
-                className="rounded-lg bg-[#0D3036] p-1.5 text-zinc-400 hover:text-white"
+                className="mt-3 w-full rounded-xl border border-[#1B525C] bg-[#0A252A] py-2 text-xs font-bold text-zinc-300"
               >
-                <X className="h-4 w-4" />
+                Tutup
               </button>
             </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl border border-[#154249] bg-[#051417] p-2.5">
-                <span className="text-[10px] text-zinc-400">Total Kekayaan</span>
-                <div className="mt-0.5 text-sm font-black text-[#64F7B8]">
-                  {Number(selectedPlayer.player.coins || 0).toLocaleString('id-ID')} Koin
-                </div>
-              </div>
-              <div className="rounded-xl border border-[#154249] bg-[#051417] p-2.5">
-                <span className="text-[10px] text-zinc-400">Koleksi Berlian</span>
-                <div className="mt-0.5 text-sm font-black text-cyan-300">
-                  {Number(selectedPlayer.player.diamonds || 0).toLocaleString('id-ID')} Berlian
-                </div>
-              </div>
-            </div>
-
-            {selectedPlayer.player.id !== resolvedMeId && (
-              <form onSubmit={(e) => void handleSendDirectMessage(e)} className="mt-4 space-y-2">
-                <label className="flex items-center gap-1.5 text-[11px] font-bold text-[#64F7B8]">
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  <span>Kirim Pesan DM Langsung</span>
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={dmText}
-                    onChange={(e) => setDmText(e.target.value)}
-                    placeholder={`Tulis pesan ke ${getDisplayName(selectedPlayer.player)}...`}
-                    className="flex-1 rounded-xl border border-[#1B525C] bg-[#051417] px-3 py-2 text-xs text-white"
-                  />
-                  <button
-                    type="submit"
-                    disabled={sendingDm || !dmText.trim()}
-                    className="inline-flex items-center gap-1 rounded-xl bg-[#64F7B8] px-3 py-2 text-xs font-black text-[#05181B] disabled:opacity-50"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                {dmFeedback && <p className="text-[11px] font-bold text-[#64F7B8]">{dmFeedback}</p>}
-              </form>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setSelectedPlayer(null)}
-              className="mt-3 w-full rounded-xl border border-[#1B525C] bg-[#0A252A] py-2 text-xs font-bold text-zinc-300"
-            >
-              Tutup
-            </button>
           </div>
         </div>
       )}

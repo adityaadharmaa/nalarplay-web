@@ -86,9 +86,15 @@ export default function AdminModerationPanel({
         if (error) throw new Error(error.message);
         showToast('Postingan / pengumuman berhasil diperbarui!');
       } else {
+        const adminProf = profilesMap[adminUserId];
+        const adminAuthorName =
+          adminProf?.display_name?.trim() ||
+          adminProf?.username?.trim() ||
+          'Admin NalarPlay';
         const { error } = await supabase.from('community_posts').insert({
           ...payload,
           user_id: adminUserId,
+          author_name: adminAuthorName,
         });
         if (error) throw new Error(error.message);
         showToast('Pengumuman resmi berhasil diterbitkan ke Komunitas!');

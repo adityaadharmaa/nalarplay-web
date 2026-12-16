@@ -24,6 +24,7 @@ export function setCachedProfileMedia(patch: CachedProfileMedia): void {
   try {
     const next = { ...getCachedProfileMedia(), ...patch };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent('nalarplay:profile-updated', { detail: next }));
   } catch {
     // Abaikan error quota storage
   }

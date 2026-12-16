@@ -43,6 +43,12 @@ const TOPUP_PACKAGES = [
   { id: 'pkg-400', coins: 300, bonus: 60, price: 'Rp50.000', tag: '300 Berlian' },
 ];
 
+type HeaderProfileMedia = {
+  displayName?: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+};
+
 export default function NalarPlayPortal() {
   const [remoteGames, setRemoteGames] = useState<Record<string, PortalGameMeta>>({});
   const [detailGame, setDetailGame] = useState<PortalGameMeta | null>(null);
@@ -212,6 +218,46 @@ export default function NalarPlayPortal() {
   const activeCoins = coinsOverride ?? profile?.coins ?? 0;
 
   const [activeTab, setActiveTab] = useState<TabKey>('beranda');
+  const [profileMedia, setProfileMedia] = useState<HeaderProfileMedia>({});
+
+  useEffect(() => {
+    setProfileMedia(getCachedProfileMedia());
+    const onProfileUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<HeaderProfileMedia>).detail;
+      if (detail) setProfileMedia((prev) => ({ ...prev, ...detail }));
+    };
+    window.addEventListener('nalarplay:profile-updated', onProfileUpdated);
+    return () => window.removeEventListener('nalarplay:profile-updated', onProfileUpdated);
+  }, []);
+
+  useEffect(() => {
+    const uid = currentUserId || profile?.id;
+    if (!uid) return;
+    let alive = true;
+    void apiFetch<{
+      ok?: boolean;
+      profile?: {
+        fullName?: string;
+        username?: string;
+        avatarUrl?: string | null;
+        bannerUrl?: string | null;
+      };
+    }>('/api/profile/me', { cache: 'no-store' })
+      .then((res) => {
+        if (!alive || !res?.profile) return;
+        const patch: HeaderProfileMedia = {};
+        const dbName = String(res.profile.fullName || res.profile.username || '').trim();
+        if (dbName) patch.displayName = dbName;
+        if (typeof res.profile.avatarUrl === 'string') patch.avatarUrl = res.profile.avatarUrl;
+        if (typeof res.profile.bannerUrl === 'string') patch.bannerUrl = res.profile.bannerUrl;
+        setProfileMedia((prev) => ({ ...prev, ...patch }));
+        setCachedProfileMedia(patch);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [currentUserId, profile?.id]);
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
@@ -513,10 +559,14 @@ export default function NalarPlayPortal() {
   const pRecord = (profile ?? {}) as Record<string, unknown>;
   const playerEmail = typeof pRecord.email === 'string' ? pRecord.email : '';
   const playerName =
+    (profileMedia.displayName && profileMedia.displayName.trim()) ||
     (typeof pRecord.display_name === 'string' && pRecord.display_name) ||
     (typeof pRecord.full_name === 'string' && pRecord.full_name) ||
     (typeof pRecord.username === 'string' && pRecord.username) ||
     (playerEmail ? playerEmail.split('@')[0] : 'Juragan Nalar');
+  const playerAvatarUrl =
+    (profileMedia.avatarUrl && profileMedia.avatarUrl.trim()) ||
+    (typeof pRecord.avatar_url === 'string' ? pRecord.avatar_url : '');
   const isGoogleLinked = Boolean(playerEmail) && pRecord.is_anonymous !== true;
   const unreadNotifCount = notifications.filter((n) => n.unread).length;
   const spotlightGame = catalogGames[0] || null;
@@ -590,8 +640,16 @@ return (
               aria-label="Profil"
               className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#64F7B8] to-sky-400 p-[2px]"
             >
-              <div className="flex h-full w-full items-center justify-center rounded-full bg-[#071D21] text-xs font-black text-[#64F7B8]">
-                {playerName.slice(0, 1).toUpperCase()}
+              <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#071D21] text-xs font-black text-[#64F7B8]">
+                {playerAvatarUrl ? (
+                  <img
+                    src={playerAvatarUrl}
+                    alt={playerName}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  playerName.slice(0, 1).toUpperCase()
+                )}
               </div>
             </button>
           </div>
