@@ -137,12 +137,17 @@ export default function NalarPlayPortal() {
 
   useEffect(() => {
     let alive = true;
-    void apiFetch<{ games?: PortalGameMeta[] }>('/api/portal-games', { cache: 'no-store' })
+    void apiFetch<{ games?: Array<PortalGameMeta & { coverUrl?: string; gameUrl?: string; sortOrder?: number }> }>('/api/portal-games', { cache: 'no-store' })
       .then((json) => {
         if (!alive || !Array.isArray(json?.games)) return;
         const map: Record<string, PortalGameMeta> = {};
-        for (const g of json.games) {
-          if (g.slug) map[g.slug] = g;
+        for (const raw of json.games) {
+          if (!raw?.slug) continue;
+          map[raw.slug] = {
+            ...raw,
+            thumbnail_url: raw.thumbnail_url ?? raw.coverUrl ?? undefined,
+            banner_url: raw.banner_url ?? raw.coverUrl ?? undefined,
+          };
         }
         setRemoteGames(map);
       })

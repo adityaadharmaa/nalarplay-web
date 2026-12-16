@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Coins, Diamond, Maximize2, Minimize2, RotateCw } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
 import type { GameItem, GameSave, Profile } from '@/types/portal';
@@ -32,9 +32,38 @@ export default function ExternalGamePlayer({
 }: ExternalGamePlayerProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [iframeKey, setIframeKey] = useState(0);
+  const sessionTicketRef = useRef<{ sessionId: string; nonce: string } | null>(null);
+
+  const issueGameSessionTicket = useCallback(async () => {
+    try {
+      const res = await apiFetch<{
+        ok?: boolean;
+        sessionId?: string;
+        session_id?: string;
+        nonce?: string;
+      }>('/api/games/start', {
+        method: 'POST',
+        body: JSON.stringify({ gameSlug: game.slug }),
+      });
+      const sessionId = res?.sessionId || res?.session_id || '';
+      const nonce = res?.nonce || '';
+      if (sessionId && nonce) {
+        sessionTicketRef.current = { sessionId, nonce };
+        return sessionTicketRef.current;
+      }
+    } catch {
+      // Abaikan jika user belum login / offline
+    }
+    return null;
+  }, [game.slug]);
+
+  useEffect(() => {
+    sessionTicketRef.current = null;
+    void issueGameSessionTicket();
+  }, [issueGameSessionTicket, iframeKey]);
   const [liveCoins, setLiveCoins] = useState(portalCoins);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [iframeKey, setIframeKey] = useState(0);
 
   useEffect(() => {
     setLiveCoins(portalCoins);
@@ -104,21 +133,29 @@ export default function ExternalGamePlayer({
         }
 
         if (msg.action === 'ADD_COINS') {
-          const amount = Math.min(25000, Math.max(1, Math.floor(Number(msg.payload?.amount || 0))));
+          const amount = Math.min(250, Math.max(1, Math.floor(Number(msg.payload?.amount || 0))));
+          const ticket = sessionTicketRef.current || (await issueGameSessionTicket());
+          if (!ticket) {
+            throw new Error('Tiket sesi game belum siap. Pastikan akun terhubung dan coba lagi.');
+          }
           const res = await apiFetch<{
             ok?: boolean;
-            wallet?: { coins?: number };
+            creditedCoins?: number;
+            wallet?: { coins?: number; diamonds?: number };
           }>('/api/games/reward', {
             method: 'POST',
             body: JSON.stringify({
               gameSlug: game.slug,
+              sessionId: ticket.sessionId,
+              nonce: ticket.nonce,
               coins: amount,
               score: Number(msg.payload?.score || 0),
-              durationSec: Number(msg.payload?.durationSec || 0),
             }),
           });
+          sessionTicketRef.current = null;
+          void issueGameSessionTicket();
           const nextBalance =
-            typeof res?.wallet?.coins === 'number' ? res.wallet.coins : liveCoins + amount;
+            typeof res?.wallet?.coins === 'number' ? res.wallet.coins : liveCoins + (res?.creditedCoins ?? amount);
           setLiveCoins(nextBalance);
           onCoinsChanged?.(nextBalance);
           if (typeof window !== 'undefined' && res?.wallet) {
@@ -171,6 +208,7 @@ export default function ExternalGamePlayer({
     onSaveProgress,
     onSpendPortalCoins,
     portalDiamonds,
+    issueGameSessionTicket,
     profile,
   ]);
 
