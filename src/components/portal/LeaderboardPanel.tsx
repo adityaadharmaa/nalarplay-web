@@ -62,11 +62,18 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
         .filter((p) => Boolean(p.email) && !p.is_banned)
         .map((p) => {
           if (meId && p.id === meId) {
+            const resolvedName =
+              cachedMe.displayName?.trim() ||
+              p.display_name ||
+              p.full_name ||
+              p.username;
             return {
               ...p,
-              username: cachedMe.displayName || p.display_name || p.full_name || p.username,
-              avatar_url: p.avatar_url || cachedMe.avatarUrl || null,
-              banner_url: p.banner_url || cachedMe.bannerUrl || null,
+              display_name: resolvedName,
+              full_name: resolvedName,
+              username: resolvedName,
+              avatar_url: cachedMe.avatarUrl || p.avatar_url || null,
+              banner_url: cachedMe.bannerUrl || p.banner_url || null,
             };
           }
           return p;
@@ -271,8 +278,8 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
             </div>
 
             <div className="px-4 pb-4">
-              <div className="-mt-7 flex items-end gap-3">
-                <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-[#07191C] bg-[#0B2D33] text-lg font-black text-[#64F7B8] shadow-lg">
+              <div className="flex items-start gap-3">
+                <div className="relative z-10 -mt-7 flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-[#07191C] bg-[#0B2D33] text-lg font-black text-[#64F7B8] shadow-lg">
                   {selectedPlayer.player.avatar_url ? (
                     <img
                       src={selectedPlayer.player.avatar_url}
@@ -283,7 +290,7 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
                     getDisplayName(selectedPlayer.player).charAt(0).toUpperCase()
                   )}
                 </div>
-                <div className="pb-0.5">
+                <div className="min-w-0 pt-2">
                   <div className="flex items-center gap-1.5">
                     <h4 className="text-sm font-black">{getDisplayName(selectedPlayer.player)}</h4>
                     {selectedPlayer.player.is_vip && (
