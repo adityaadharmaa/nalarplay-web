@@ -347,13 +347,12 @@ export default function NalarPlayPortal() {
         initialSaveData={loadedSaveData}
         onExit={() => { localStorage.removeItem("nalarplay_persist_game"); setActiveGame(null); }}
         onSaveProgress={async (data, score) => {
-          await Promise.allSettled([
-            saveGameProgress('juragan-ojol', data, score),
-            apiFetch('/api/games/juragan-ojol/save', {
-              method: 'PUT',
-              body: JSON.stringify({ saveData: data, highScore: score }),
-            }),
-          ]);
+          void saveGameProgress('juragan-ojol', data, score).catch(() => {});
+          await apiFetch('/api/games/juragan-ojol/save', {
+            method: 'PUT',
+            keepalive: true,
+            body: JSON.stringify({ saveData: data, highScore: score }),
+          });
         }}
         onSpendPortalCoins={async (amount, reason) => {
           try {
@@ -390,13 +389,12 @@ export default function NalarPlayPortal() {
           setActiveGame(null);
         }}
         onSaveProgress={async (data, score) => {
-          await Promise.allSettled([
-            saveGameProgress(activeGame.slug, data, score),
-            apiFetch(`/api/games/${encodeURIComponent(activeGame.slug)}/save`, {
-              method: 'PUT',
-              body: JSON.stringify({ saveData: data, highScore: score }),
-            }),
-          ]);
+          void saveGameProgress(activeGame.slug, data, score).catch(() => {});
+          await apiFetch(`/api/games/${encodeURIComponent(activeGame.slug)}/save`, {
+            method: 'PUT',
+            keepalive: true,
+            body: JSON.stringify({ saveData: data, highScore: score }),
+          });
         }}
         onSpendPortalCoins={async (amount, reason, gameSlug) => {
           const res = await apiFetch<{
