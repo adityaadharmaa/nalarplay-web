@@ -2,21 +2,21 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Award, Crown, Diamond, Medal, MessageSquare, RefreshCw, Send, Trophy, X } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { getCachedProfileMedia } from '@/lib/profileMediaUpload';
+import { apiFetch } from '@/lib/apiClient';
 
 interface LeaderboardPlayer {
   id: string;
+  rank?: number;
   username?: string | null;
   display_name?: string | null;
   full_name?: string | null;
   avatar_url?: string | null;
   banner_url?: string | null;
-  email?: string | null;
   coins?: number | null;
   diamonds?: number | null;
   is_vip?: boolean | null;
-  is_banned?: boolean | null;
 }
 
 interface LeaderboardPanelProps {
@@ -43,41 +43,35 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
     try {
       let meId = currentUserId || '';
       if (!meId) {
-        const { data: authData } = await supabase.auth.getUser();
+        const sb = getSupabaseBrowser();
+        const { data: authData } = await sb.auth.getUser();
         meId = authData.user?.id || '';
       }
       if (meId) setResolvedMeId(meId);
 
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .not('email', 'is', null)
-        .order(metric, { ascending: false })
-        .limit(20);
-
-      if (error) throw new Error(error.message);
+      const res = await apiFetch<{ ok?: boolean; players?: LeaderboardPlayer[] }>(
+        `/api/leaderboard?metric=${metric}&limit=20`
+      );
 
       const cachedMe = getCachedProfileMedia();
-      const clean = ((data || []) as LeaderboardPlayer[])
-        .filter((p) => Boolean(p.email) && !p.is_banned)
-        .map((p) => {
-          if (meId && p.id === meId) {
-            const resolvedName =
-              cachedMe.displayName?.trim() ||
-              p.display_name ||
-              p.full_name ||
-              p.username;
-            return {
-              ...p,
-              display_name: resolvedName,
-              full_name: resolvedName,
-              username: resolvedName,
-              avatar_url: cachedMe.avatarUrl || p.avatar_url || null,
-              banner_url: cachedMe.bannerUrl || p.banner_url || null,
-            };
-          }
-          return p;
-        });
+      const clean = (Array.isArray(res.players) ? res.players : []).map((p) => {
+        if (meId && p.id === meId) {
+          const resolvedName =
+            cachedMe.displayName?.trim() ||
+            p.display_name ||
+            p.full_name ||
+            p.username;
+          return {
+            ...p,
+            display_name: resolvedName,
+            full_name: resolvedName,
+            username: resolvedName,
+            avatar_url: cachedMe.avatarUrl || p.avatar_url || null,
+            banner_url: cachedMe.bannerUrl || p.banner_url || null,
+          };
+        }
+        return p;
+      });
       setPlayers(clean);
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Gagal memuat papan peringkat.');
@@ -94,7 +88,7 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
     p.display_name?.trim() ||
     p.full_name?.trim() ||
     p.username?.trim() ||
-    (p.email ? p.email.split('@')[0] : 'Juragan NalarPlay');
+    'Juragan NalarPlay';
 
   const handleSendDirectMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,12 +96,13 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
     setSendingDm(true);
     setDmFeedback(null);
     try {
-      const { error } = await supabase.from('dm_messages').insert({
-        sender_id: resolvedMeId,
-        recipient_id: selectedPlayer.player.id,
-        body: dmText.trim(),
+      await apiFetch('/api/dm/messages', {
+        method: 'POST',
+        body: JSON.stringify({
+          recipient_id: selectedPlayer.player.id,
+          body: dmText.trim(),
+        }),
       });
-      if (error) throw new Error(error.message);
       setDmText('');
       setDmFeedback('Pesan DM terkirim! Cek percakapan di tab Pesan.');
     } catch (err) {
@@ -179,7 +174,7 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
       ) : (
         <div className="space-y-1.5">
           {players.slice(0, 10).map((p, idx) => {
-            const rank = idx + 1;
+            const rank = p.rank || idx + 1;
             const name = getDisplayName(p);
             const isMe = p.id === resolvedMeId;
             return (
@@ -255,11 +250,9 @@ export default function LeaderboardPanel({ currentUserId }: LeaderboardPanelProp
         </div>
       )}
 
-      {/* Modal Profil Publik & Kirim Pesan DM */}
       {selectedPlayer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-[#1B525C] bg-[#07191C] text-white shadow-2xl">
-            {/* Banner Sampul Pemain */}
             <div className="relative h-24 w-full bg-gradient-to-r from-[#0F3D45] via-[#0B2D33] to-[#134E4A]">
               {selectedPlayer.player.banner_url && (
                 <img

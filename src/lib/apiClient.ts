@@ -18,6 +18,9 @@ const DECOUPLED_PREFIXES = [
   '/api/games',
   '/api/profile',
   '/api/portal-games',
+  '/api/leaderboard',
+  '/api/community',
+  '/api/dm',
 ];
 
 export function resolveApiUrl(path: string): { url: string; isDecoupled: boolean } {

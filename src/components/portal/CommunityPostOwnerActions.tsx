@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Check, Pencil, Trash2, X } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiClient';
 
 interface CommunityPostOwnerActionsProps {
   postId: string;
@@ -34,8 +34,10 @@ export default function CommunityPostOwnerActions({
     try {
       const payload: Record<string, string> = { body: cleanContent };
       if (title.trim()) payload.title = title.trim();
-      const { error } = await supabase.from('community_posts').update(payload).eq('id', postId);
-      if (error) throw new Error(error.message);
+      await apiFetch(`/api/community/posts/${encodeURIComponent(postId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
       setEditing(false);
       onNotify?.('Postingan berhasil diperbarui.');
       await onUpdated();
@@ -49,8 +51,9 @@ export default function CommunityPostOwnerActions({
   const handleDelete = async () => {
     setBusy(true);
     try {
-      const { error } = await supabase.from('community_posts').delete().eq('id', postId);
-      if (error) throw new Error(error.message);
+      await apiFetch(`/api/community/posts/${encodeURIComponent(postId)}`, {
+        method: 'DELETE',
+      });
       onNotify?.('Postingan berhasil dihapus.');
       await onUpdated();
     } catch (err) {

@@ -14,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiClient';
 import type {
   AdminCommunityPost,
   AdminCreatorClip,
@@ -71,7 +72,7 @@ export default function AdminModerationPanel({
     if (!bodyText.trim() || !adminUserId) return;
     setPosting(true);
     try {
-      const payload: Record<string, unknown> = {
+      const payload = {
         title: title.trim() || 'Pengumuman Resmi Tim NalarPlay',
         category,
         body: bodyText.trim(),
@@ -79,24 +80,16 @@ export default function AdminModerationPanel({
       };
 
       if (editingPostId) {
-        const { error } = await supabase
-          .from('community_posts')
-          .update(payload)
-          .eq('id', editingPostId);
-        if (error) throw new Error(error.message);
+        await apiFetch(`/api/community/posts/${encodeURIComponent(editingPostId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
         showToast('Postingan / pengumuman berhasil diperbarui!');
       } else {
-        const adminProf = profilesMap[adminUserId];
-        const adminAuthorName =
-          adminProf?.display_name?.trim() ||
-          adminProf?.username?.trim() ||
-          'Admin NalarPlay';
-        const { error } = await supabase.from('community_posts').insert({
-          ...payload,
-          user_id: adminUserId,
-          author_name: adminAuthorName,
+        await apiFetch('/api/community/posts', {
+          method: 'POST',
+          body: JSON.stringify(payload),
         });
-        if (error) throw new Error(error.message);
         showToast('Pengumuman resmi berhasil diterbitkan ke Komunitas!');
       }
 
@@ -111,16 +104,16 @@ export default function AdminModerationPanel({
 
   const handleTogglePinPost = async (post: AdminCommunityPost) => {
     const nextPin = !post.is_pinned;
-    const { error } = await supabase
-      .from('community_posts')
-      .update({ is_pinned: nextPin })
-      .eq('id', post.id);
-    if (error) {
-      showToast(error.message);
-      return;
+    try {
+      await apiFetch(`/api/community/posts/${encodeURIComponent(post.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_pinned: nextPin }),
+      });
+      showToast(nextPin ? 'Postingan disematkan di atas!' : 'Sematan postingan dilepas.');
+      await onRefresh();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengubah status pin.');
     }
-    showToast(nextPin ? 'Postingan disematkan di atas!' : 'Sematan postingan dilepas.');
-    await onRefresh();
   };
 
   const handleApproveClip = async (clip: AdminCreatorClip) => {
@@ -198,21 +191,22 @@ export default function AdminModerationPanel({
       confirmLabel: 'Hapus Postingan',
       variant: 'danger',
       onConfirm: async () => {
-        const { error } = await supabase.from('community_posts').delete().eq('id', post.id);
-        if (error) {
-          showToast(error.message);
-          return;
+        try {
+          await apiFetch(`/api/community/posts/${encodeURIComponent(post.id)}`, {
+            method: 'DELETE',
+          });
+          if (editingPostId === post.id) resetPostForm();
+          showToast('Postingan berhasil dihapus.');
+          await onRefresh();
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Gagal menghapus postingan.');
         }
-        if (editingPostId === post.id) resetPostForm();
-        showToast('Postingan berhasil dihapus.');
-        await onRefresh();
       },
     });
   };
 
   return (
     <div className="space-y-4 text-xs">
-      {/* 1. Form Pengumuman / Edit Postingan Komunitas */}
       <form
         onSubmit={(e) => void handleSavePost(e)}
         className="space-y-2.5 rounded-2xl border border-[#174A52] bg-[#07191C] p-3.5"
@@ -286,7 +280,6 @@ export default function AdminModerationPanel({
         </button>
       </form>
 
-      {/* 2. Verifikasi Klip Kreator (Full CRUD) */}
       <div className="space-y-2 rounded-2xl border border-[#174A52] bg-[#07191C] p-3.5">
         <div className="flex items-center gap-2 font-black text-white">
           <Film className="h-4 w-4 text-amber-300" />
@@ -402,7 +395,6 @@ export default function AdminModerationPanel({
         )}
       </div>
 
-      {/* 3. Moderasi & Edit Postingan Komunitas */}
       <div className="space-y-2 rounded-2xl border border-[#174A52] bg-[#07191C] p-3.5">
         <div className="font-black text-white">Moderasi Postingan Komunitas ({posts.length})</div>
         <div className="space-y-2">

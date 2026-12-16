@@ -24,7 +24,7 @@ import ReferralMissionsCard from './ReferralMissionsCard';
 
 import CommunityPostOwnerActions from './CommunityPostOwnerActions';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { Diamond, Award, Bell, Bookmark, CalendarCheck, Check, CheckCircle2, ChevronRight, Coins, Copy, Crown,
   Camera,
   ImagePlus,
@@ -289,95 +289,64 @@ export function KomunitasTabView({
   const loadCommunityData = useCallback(async () => {
     try {
       const sb = supabase;
-      const { data: postRows } = await sb
-        .from('community_posts')
-        .select('*')
-        .order('is_pinned', { ascending: false })
-        .order('created_at', { ascending: false })
-        .limit(40);
+      const [postRes, authRes] = await Promise.all([
+        apiFetch<{
+          ok?: boolean;
+          posts?: Array<{
+            id: string;
+            user_id?: string | null;
+            author_name?: string;
+            author_avatar_url?: string | null;
+            title?: string;
+            category?: string;
+            body?: string;
+            is_pinned?: boolean;
+            likes_count?: number;
+            comments_count?: number;
+            is_liked?: boolean;
+            created_at?: string;
+          }>;
+        }>('/api/community/posts'),
+        sb.auth.getUser(),
+      ]);
 
-      const {
-        data: { user: activeUser },
-      } = await sb.auth.getUser();
+      const activeUser = authRes.data.user;
       if (activeUser?.id) {
         setCurrentUid(activeUser.id);
       }
 
-      if (Array.isArray(postRows)) {
-        const userIds = Array.from(
-          new Set(
-            postRows
-              .map((r) => (typeof r.user_id === 'string' ? r.user_id : ''))
-              .filter(Boolean)
-          )
-        );
-        const profMap: Record<string, { name?: string; avatar?: string }> = {};
-        if (userIds.length > 0) {
-          const { data: profRows } = await sb
-            .from('profiles')
-            .select('id, display_name, full_name, username, avatar_url')
-            .in('id', userIds);
-          if (Array.isArray(profRows)) {
-            for (const pr of profRows) {
-              const pName = String(pr.display_name || pr.full_name || pr.username || '').trim();
-              profMap[String(pr.id)] = {
-                name: pName || undefined,
-                avatar: typeof pr.avatar_url === 'string' ? pr.avatar_url : undefined,
-              };
-            }
-          }
-        }
+      const apiPosts = Array.isArray(postRes.posts) ? postRes.posts : [];
+      setPosts(
+        apiPosts.map((r) => {
+          const uid = typeof r.user_id === 'string' ? r.user_id : null;
+          const fallbackAuthor = String(r.author_name || 'Juragan Nalar');
+          return {
+            id: String(r.id),
+            user_id: uid,
+            is_pinned: Boolean(r.is_pinned),
+            author_name:
+              fallbackAuthor ||
+              (uid && activeUser?.id && uid === activeUser.id ? playerName : 'Juragan Nalar'),
+            author_avatar_url: typeof r.author_avatar_url === 'string' ? r.author_avatar_url : null,
+            category: (['Umum', 'Saran Fitur', 'Lapor Bug'].includes(String(r.category))
+              ? String(r.category)
+              : 'Umum') as CommunityPostRow['category'],
+            title: String(r.title || ''),
+            body: String(r.body || ''),
+            likes_count: Number(r.likes_count || 0),
+            comments_count: Number(r.comments_count || 0),
+            created_at: String(r.created_at || ''),
+          };
+        })
+      );
 
-        setPosts(
-          postRows.map((r) => {
-            const uid = typeof r.user_id === 'string' ? r.user_id : null;
-            const liveProf = uid ? profMap[uid] : undefined;
-            const fallbackAuthor = String(r.author_name || 'Juragan Nalar');
-            const resolvedAuthor =
-              liveProf?.name ||
-              (uid && activeUser?.id && uid === activeUser.id ? playerName : fallbackAuthor);
-            return {
-              id: String(r.id),
-              user_id: uid,
-              is_pinned: Boolean(r.is_pinned),
-              author_name: resolvedAuthor,
-              author_avatar_url: liveProf?.avatar || null,
-              category: (['Umum', 'Saran Fitur', 'Lapor Bug'].includes(String(r.category))
-                ? String(r.category)
-                : 'Umum') as CommunityPostRow['category'],
-              title: String(r.title || ''),
-              body: String(r.body || ''),
-              likes_count: Number(r.likes_count || 0),
-              comments_count: Number(r.comments_count || 0),
-              created_at: String(r.created_at || ''),
-            };
-          })
-        );
-      }
+      setLikedIds(apiPosts.filter((r) => Boolean(r.is_liked)).map((r) => String(r.id)));
 
-      const { data: donRows } = await sb.from('server_donations').select('amount_idr');
-      if (Array.isArray(donRows) && donRows.length > 0) {
-        const sum = donRows.reduce((acc, row) => acc + Number(row.amount_idr || 0), 0);
-        void (sum);
-        void (51 + donRows.length);
-      }
-
-      const {
-        data: { user },
-      } = await sb.auth.getUser();
-      if (user) {
-        const { data: likeRows } = await sb
-          .from('community_post_likes')
-          .select('post_id')
-          .eq('user_id', user.id);
-        if (Array.isArray(likeRows)) {
-          setLikedIds(likeRows.map((l) => String(l.post_id)));
-        }
-
+      if (activeUser) {
         const { data: clipRows } = await sb
           .from('creator_clips')
           .select('*')
-          .eq('user_id', user.id)
+          .eq('user_id', activeUser.id)
           .order('created_at', { ascending: false });
         if (Array.isArray(clipRows)) {
           setMyClips(
@@ -393,11 +362,11 @@ export function KomunitasTabView({
         }
       }
     } catch {
-      // Tetap aman jika tabel belum dimigrasi
+      // Tetap aman jika jaringan sementara terputus
     } finally {
       setLoadingPosts(false);
     }
-  }, []);
+  }, [playerName]);
 
   useEffect(() => {
     void loadCommunityData();
@@ -407,15 +376,18 @@ export function KomunitasTabView({
     setActiveCommentsPost(post);
     setCommentsList([]);
     try {
-      const sb = getSupabaseBrowser();
-      const { data } = await sb
-        .from('community_comments')
-        .select('*')
-        .eq('post_id', post.id)
-        .order('created_at', { ascending: true });
-      if (Array.isArray(data)) {
+      const res = await apiFetch<{
+        ok?: boolean;
+        comments?: Array<{
+          id: string;
+          author_name?: string;
+          body?: string;
+          created_at?: string;
+        }>;
+      }>(`/api/community/posts/${encodeURIComponent(post.id)}/comments`);
+      if (Array.isArray(res.comments)) {
         setCommentsList(
-          data.map((c) => ({
+          res.comments.map((c) => ({
             id: String(c.id),
             author_name: String(c.author_name || 'Juragan Nalar'),
             body: String(c.body || ''),
@@ -432,28 +404,32 @@ export function KomunitasTabView({
     if (!activeCommentsPost || !commentDraft.trim() || submitting) return;
     setSubmitting(true);
     try {
-      const sb = getSupabaseBrowser();
-      const {
-        data: { user },
-      } = await sb.auth.getUser();
       const bodyText = commentDraft.trim();
-      const { error } = await sb.from('community_comments').insert({
-        post_id: activeCommentsPost.id,
-        user_id: user?.id ?? null,
-        author_name: playerName,
-        body: bodyText,
-      });
-      if (error) throw error;
+      const res = await apiFetch<{ ok?: boolean; comments_count?: number }>(
+        `/api/community/posts/${encodeURIComponent(activeCommentsPost.id)}/comments`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ body: bodyText }),
+        }
+      );
       setCommentDraft('');
       setPosts((prev) =>
         prev.map((p) =>
-          p.id === activeCommentsPost.id ? { ...p, comments_count: p.comments_count + 1 } : p
+          p.id === activeCommentsPost.id
+            ? {
+                ...p,
+                comments_count:
+                  typeof res.comments_count === 'number'
+                    ? res.comments_count
+                    : p.comments_count + 1,
+              }
+            : p
         )
       );
       await openPostComments(activeCommentsPost);
       showToast('Balasan diskusi terkirim!');
-    } catch {
-      showToast('Gagal mengirim komentar. Pastikan SQL Fase 2 sudah dijalankan.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengirim komentar.');
     } finally {
       setSubmitting(false);
     }
@@ -469,10 +445,21 @@ export function KomunitasTabView({
     );
 
     try {
-      const sb = getSupabaseBrowser();
-      const { data, error } = await sb.rpc('toggle_community_like', { p_post_id: postId });
-      if (!error && typeof data === 'number') {
-        setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, likes_count: data } : p)));
+      const res = await apiFetch<{ ok?: boolean; liked?: boolean; likes_count?: number }>(
+        `/api/community/posts/${encodeURIComponent(postId)}/like`,
+        { method: 'POST' }
+      );
+      if (typeof res.likes_count === 'number') {
+        setPosts((prev) =>
+          prev.map((p) => (p.id === postId ? { ...p, likes_count: res.likes_count! } : p))
+        );
+      }
+      if (typeof res.liked === 'boolean') {
+        setLikedIds((prev) =>
+          res.liked
+            ? Array.from(new Set([...prev, postId]))
+            : prev.filter((x) => x !== postId)
+        );
       }
     } catch {
       // Abaikan
@@ -486,25 +473,21 @@ export function KomunitasTabView({
     }
     setSubmitting(true);
     try {
-      const sb = getSupabaseBrowser();
-      const {
-        data: { user },
-      } = await sb.auth.getUser();
-      const { error } = await sb.from('community_posts').insert({
-        user_id: user?.id ?? null,
-        author_name: playerName,
-        category: newCat,
-        title: newTitle.trim(),
-        body: newBody.trim(),
+      await apiFetch('/api/community/posts', {
+        method: 'POST',
+        body: JSON.stringify({
+          category: newCat,
+          title: newTitle.trim(),
+          body: newBody.trim(),
+        }),
       });
-      if (error) throw error;
       setNewTitle('');
       setNewBody('');
       setPostModalOpen(false);
-      showToast('Topik diskusi berhasil dipublikasikan!');
+      showToast('Topik diskusi diterbitkan & misi harian selesai!');
       await loadCommunityData();
-    } catch {
-      showToast('Gagal menyimpan topik. Pastikan skema SQL Fase 2 sudah dijalankan.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan topik diskusi.');
     } finally {
       setSubmitting(false);
     }
@@ -975,7 +958,6 @@ interface DmMessageRow {
 
 export function PesanTabView({
   currentUserId,
-  playerName,
   onUnreadCountChange,
   showToast,
 }: {
@@ -988,16 +970,57 @@ export function PesanTabView({
   const [searchChat, setSearchChat] = useState('');
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [players, setPlayers] = useState<PlayerDirectoryItem[]>([]);
-  const [messages, setMessages] = useState<DmMessageRow[]>([]);
+  const [conversations, setConversations] = useState<
+    Array<{
+      peerId: string;
+      peerName: string;
+      lastText: string;
+      lastTime: string;
+      unread: number;
+    }>
+  >([]);
   const [activePeer, setActivePeer] = useState<{ id: string; name: string } | null>(null);
+  const [activeMessages, setActiveMessages] = useState<
+    Array<{
+      id: string;
+      sender_id: string;
+      recipient_id: string;
+      body: string;
+      created_at: string;
+    }>
+  >([]);
   const [draftMsg, setDraftMsg] = useState('');
   const [sending, setSending] = useState(false);
+  const inFlightRef = useRef(false);
+  const errorCountRef = useRef(0);
 
-  const loadPlayersAndMessages = useCallback(async () => {
+  const loadPeerMessages = useCallback(async (peerId: string) => {
     try {
-      const sb = getSupabaseBrowser();
+      const res = await apiFetch<{
+        ok?: boolean;
+        messages?: Array<{
+          id: string;
+          sender_id: string;
+          recipient_id: string;
+          body: string;
+          created_at: string;
+        }>;
+      }>(`/api/dm/messages/${encodeURIComponent(peerId)}`);
+      if (Array.isArray(res.messages)) {
+        setActiveMessages(res.messages);
+      }
+    } catch {
+      // Abaikan jika gagal memuat sementara
+    }
+  }, []);
+
+  const loadConversationsAndPlayers = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    try {
       let resolvedUid = currentUserId;
       if (!resolvedUid) {
+        const sb = getSupabaseBrowser();
         const {
           data: { user },
         } = await sb.auth.getUser();
@@ -1007,21 +1030,40 @@ export function PesanTabView({
         }
       }
 
-      const { data: profRows } = await sb
-        .from('profiles')
-        .select('*')
-        .limit(30);
+      const [lbRes, convRes] = await Promise.all([
+        apiFetch<{
+          ok?: boolean;
+          players?: Array<{
+            id: string;
+            display_name?: string | null;
+            full_name?: string | null;
+            username?: string | null;
+            coins?: number | null;
+          }>;
+        }>('/api/leaderboard?metric=coins&limit=50'),
+        resolvedUid
+          ? apiFetch<{
+              ok?: boolean;
+              conversations?: Array<{
+                peer_id: string;
+                peer?: { id?: string; display_name?: string | null };
+                last_message?: string;
+                last_at?: string;
+                unread_count?: number;
+              }>;
+            }>('/api/dm/conversations')
+          : Promise.resolve({ conversations: [] }),
+      ]);
 
-      if (Array.isArray(profRows)) {
-        const mappedPlayers: PlayerDirectoryItem[] = profRows
+      if (Array.isArray(lbRes.players)) {
+        const mappedPlayers: PlayerDirectoryItem[] = lbRes.players
           .filter((r) => String(r.id || '') !== resolvedUid)
           .map((r) => {
-            const email = typeof r.email === 'string' ? r.email : '';
             const label =
-              (typeof r.display_name === 'string' && r.display_name) ||
-              (typeof r.full_name === 'string' && r.full_name) ||
-              (typeof r.username === 'string' && r.username) ||
-              (email ? email.split('@')[0] : `Juragan #${String(r.id).slice(0, 4).toUpperCase()}`);
+              (typeof r.display_name === 'string' && r.display_name.trim()) ||
+              (typeof r.full_name === 'string' && r.full_name.trim()) ||
+              (typeof r.username === 'string' && r.username.trim()) ||
+              `Juragan #${String(r.id).slice(0, 4).toUpperCase()}`;
             return {
               id: String(r.id),
               name: label,
@@ -1031,158 +1073,80 @@ export function PesanTabView({
         setPlayers(mappedPlayers);
       }
 
-      if (!resolvedUid) return;
-
-      const { data: msgRows } = await sb
-        .from('dm_messages')
-        .select('*')
-        .or(`sender_id.eq.${resolvedUid},recipient_id.eq.${resolvedUid}`)
-        .order('created_at', { ascending: true })
-        .limit(150);
-
-      if (Array.isArray(msgRows)) {
-        const typed: DmMessageRow[] = msgRows.map((m) => ({
-          id: String(m.id),
-          sender_id: String(m.sender_id),
-          sender_name: String(m.sender_name || 'Pemain'),
-          recipient_id: String(m.recipient_id),
-          recipient_name: String(m.recipient_name || 'Pemain'),
-          body: String(m.body || ''),
-          is_read: Boolean(m.is_read),
-          created_at: String(m.created_at || ''),
-        }));
-        setMessages(typed);
-        const unreadTotal = typed.filter(
-          (m) => m.recipient_id === resolvedUid && !m.is_read
-        ).length;
-        onUnreadCountChange?.(unreadTotal);
-      }
+      const rawConvs = Array.isArray(convRes.conversations) ? convRes.conversations : [];
+      const mappedConvs = rawConvs.map((c) => ({
+        peerId: String(c.peer_id),
+        peerName:
+          (c.peer?.display_name && c.peer.display_name.trim()) ||
+          `Juragan #${String(c.peer_id).slice(0, 4).toUpperCase()}`,
+        lastText: String(c.last_message || ''),
+        lastTime: c.last_at ? formatRelativeTime(c.last_at) : '',
+        unread: Number(c.unread_count || 0),
+      }));
+      setConversations(mappedConvs);
+      const unreadTotal = mappedConvs.reduce((acc, item) => acc + item.unread, 0);
+      onUnreadCountChange?.(unreadTotal);
+      errorCountRef.current = 0;
     } catch {
-      // Aman jika tabel Fase 3 belum dibuat
+      errorCountRef.current += 1;
+    } finally {
+      inFlightRef.current = false;
     }
   }, [currentUserId, onUnreadCountChange]);
 
   useEffect(() => {
-    void loadPlayersAndMessages();
+    errorCountRef.current = 0;
+    void loadConversationsAndPlayers();
     const timer = window.setInterval(() => {
-      void loadPlayersAndMessages();
-    }, 8000);
-    return () => window.clearInterval(timer);
-  }, [loadPlayersAndMessages]);
-
-  useEffect(() => {
-    if (!uid) return;
-    let channel: ReturnType<ReturnType<typeof getSupabaseBrowser>['channel']> | null = null;
-    try {
-      const sb = getSupabaseBrowser();
-      channel = sb
-        .channel(`nalarplay-dm-${uid}`)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'dm_messages' },
-          () => {
-            void loadPlayersAndMessages();
-          }
-        )
-        .subscribe();
-    } catch {}
-    return () => {
-      if (channel) {
-        try {
-          void getSupabaseBrowser().removeChannel(channel);
-        } catch {}
+      if (document.visibilityState === 'hidden') return;
+      if (errorCountRef.current >= 2) return;
+      void loadConversationsAndPlayers();
+      if (activePeer) {
+        void loadPeerMessages(activePeer.id);
       }
-    };
-  }, [uid, loadPlayersAndMessages]);
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [loadConversationsAndPlayers, loadPeerMessages, activePeer]);
 
   const openChatWithPeer = async (peer: { id: string; name: string }) => {
     setActivePeer(peer);
+    setActiveMessages([]);
     setDirectoryOpen(false);
-    if (!uid) return;
-    try {
-      const sb = getSupabaseBrowser();
-      await sb
-        .from('dm_messages')
-        .update({ is_read: true })
-        .eq('sender_id', peer.id)
-        .eq('recipient_id', uid)
-        .eq('is_read', false);
-      void loadPlayersAndMessages();
-    } catch {}
+    await loadPeerMessages(peer.id);
+    void loadConversationsAndPlayers();
   };
 
   const sendMessage = async () => {
     if (!activePeer || !draftMsg.trim() || sending) return;
     setSending(true);
     try {
-      const sb = getSupabaseBrowser();
-      let senderUid = uid;
-      if (!senderUid) {
-        const {
-          data: { user },
-        } = await sb.auth.getUser();
-        if (user?.id) {
-          senderUid = user.id;
-          setUid(user.id);
-        }
-      }
-      if (!senderUid) throw new Error('Sesi belum siap');
-
-      const { error } = await sb.from('dm_messages').insert({
-        sender_id: senderUid,
-        sender_name: playerName,
-        recipient_id: activePeer.id,
-        recipient_name: activePeer.name,
-        body: draftMsg.trim(),
+      await apiFetch('/api/dm/messages', {
+        method: 'POST',
+        body: JSON.stringify({
+          recipient_id: activePeer.id,
+          body: draftMsg.trim(),
+        }),
       });
-      if (error) throw error;
       setDraftMsg('');
-      await loadPlayersAndMessages();
-    } catch {
-      showToast('Gagal mengirim pesan. Jalankan SQL Fase 3 di Supabase terlebih dahulu.');
+      await loadPeerMessages(activePeer.id);
+      await loadConversationsAndPlayers();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengirim pesan.');
     } finally {
       setSending(false);
     }
   };
 
-  const threadMap = new Map<
-    string,
-    { peerId: string; peerName: string; lastText: string; lastTime: string; unread: number }
-  >();
-
-  for (const m of messages) {
-    const isSender = m.sender_id === uid;
-    const peerId = isSender ? m.recipient_id : m.sender_id;
-    const peerName = isSender ? m.recipient_name : m.sender_name;
-    const prev = threadMap.get(peerId);
-    const unreadInc = !isSender && !m.is_read ? 1 : 0;
-    threadMap.set(peerId, {
-      peerId,
-      peerName,
-      lastText: m.body,
-      lastTime: formatRelativeTime(m.created_at),
-      unread: (prev?.unread || 0) + unreadInc,
-    });
-  }
-
-  const threadList = Array.from(threadMap.values()).filter((t) =>
+  const threadList = conversations.filter((t) =>
     t.peerName.toLowerCase().includes(searchChat.trim().toLowerCase())
   );
-
-  const activeConversation = activePeer
-    ? messages.filter(
-        (m) =>
-          (m.sender_id === uid && m.recipient_id === activePeer.id) ||
-          (m.sender_id === activePeer.id && m.recipient_id === uid)
-      )
-    : [];
 
   return (
     <main className="space-y-4 px-4 pb-28 pt-4">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-black text-white">Pesan Pemain</h1>
-          <p className="text-xs text-zinc-400">Direct Message real-time antar pemain NalarPlay.</p>
+          <p className="text-xs text-zinc-400">Direct Message antar pemain NalarPlay.</p>
         </div>
         <button
           type="button"
@@ -1261,12 +1225,12 @@ export function PesanTabView({
           </div>
 
           <div className="my-3 max-h-64 space-y-2 overflow-y-auto">
-            {activeConversation.length === 0 ? (
+            {activeMessages.length === 0 ? (
               <p className="py-6 text-center text-xs text-zinc-400">
                 Mulai sapa {activePeer.name} untuk bertukar strategi atau diskusi game.
               </p>
             ) : (
-              activeConversation.map((m) => {
+              activeMessages.map((m) => {
                 const isMine = m.sender_id === uid;
                 return (
                   <div
@@ -1388,7 +1352,6 @@ export function PesanTabView({
     </main>
   );
 }
-
 
 export function DompetTabView({
   onOpenTopup,
