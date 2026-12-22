@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { BookOpen, Car, Gamepad2, Heart, Image as ImageIcon, Play, Sparkles, X } from 'lucide-react';
+import { BookOpen, Car, Gamepad2, Heart, Image as ImageIcon, Play, Rocket, Sparkles, X } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import type { GameItem } from '@/types/portal';
 
@@ -148,7 +148,27 @@ export function PortalCatalogSection({
       status: 'active',
     }));
 
-  const mergedRemoteGames: PortalGameMeta[] = [...remoteGames, ...extraPublishedMetas];
+  const NALAR_SPACE_BUILTIN_META: PortalGameMeta = {
+  slug: 'nalar-space',
+  title: 'NalarSpace: Orbital Agency',
+  tagline: 'Rakit roketmu dari lapisan awan hingga menjelajah planet Mars & Titan!',
+  category: 'Simulasi Luar Angkasa',
+  description:
+    'Bangun agensi antariksa dari nol! Rakit komponen roket sesuai level, selesaikan kontrak peluncuran satelit & misi astronot, teliti teknologi propulsi di Research Lab, dan taklukkan tata surya.',
+  how_to_play: [
+    'Masuk ke tab Hangar untuk merakit Nose Cone, Stage-2, Tangki, Mesin, dan Booster sesuai Level Agensi.',
+    'Ambil Kontrak Satelit atau Misi Astronot di tab Kontrak lalu luncurkan roket di Launchpad.',
+    'Tekan Deploy Satelit saat mencapai ketinggian orbit target, atau kembalikan kapsul astronot dengan selamat.',
+    'Gunakan dana kontrak untuk Riset teknologi baru dan membuka roket antarplanet hingga Level 10 MAX!',
+  ],
+  screenshots: [],
+  status: 'active',
+};
+
+const baseMerged: PortalGameMeta[] = [...remoteGames, ...extraPublishedMetas];
+  const mergedRemoteGames: PortalGameMeta[] = baseMerged.some((g) => g.slug === 'nalar-space')
+    ? baseMerged
+    : [...baseMerged, NALAR_SPACE_BUILTIN_META];
 
   const visibleEntries =
     loaded && mergedRemoteGames.length > 0
@@ -202,6 +222,8 @@ export function PortalCatalogSection({
           >
             {game.slug === 'juragan-ojol' ? (
               <Car className="h-7 w-7" />
+            ) : game.slug === 'nalar-space' ? (
+              <Rocket className="h-7 w-7" />
             ) : (
               <Gamepad2 className="h-7 w-7" />
             )}

@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 const JuraganOjolGame = dynamic(() => import('@/components/games/JuraganOjolGame'), { ssr: false });
+const NalarSpaceGame = dynamic(() => import('@/components/games/NalarSpaceGame'), { ssr: false });
 import { usePortal } from '@/hooks/usePortal';
 import type { GameItem } from '@/types/portal';
 
@@ -418,6 +419,47 @@ export default function NalarPlayPortal() {
           }
           return spendPortalCoins(amount, reason);
         }}
+      />
+    );
+  }
+
+  if (activeGame?.slug === 'nalar-space') {
+    return (
+      <NalarSpaceGame
+        portalCoins={activeCoins}
+        portalDiamonds={diamonds}
+        initialSaveData={loadedSaveData}
+        onExit={() => {
+          localStorage.removeItem('nalarplay_persist_game');
+          setActiveGame(null);
+        }}
+        onSaveProgress={async (data, score) => {
+          void saveGameProgress('nalar-space', data, score).catch(() => {});
+          await apiFetch('/api/games/nalar-space/save', {
+            method: 'PUT',
+            keepalive: true,
+            body: JSON.stringify({ saveData: data, highScore: score }),
+          });
+        }}
+        onSpendPortalCoins={async (amount, reason) => {
+          try {
+            const res = await apiFetch<{
+              ok?: boolean;
+              wallet?: { coins?: number; diamonds?: number };
+            }>('/api/wallet/spend', {
+              method: 'POST',
+              body: JSON.stringify({ amount, reason: reason || 'nalar-space' }),
+            });
+            if (typeof res?.wallet?.coins === 'number') {
+              setCoinsOverride(res.wallet.coins);
+              return res.wallet.coins;
+            }
+          } catch {
+            // Fallback ke hook lokal
+          }
+          return spendPortalCoins(amount, reason);
+        }}
+        onCoinsChanged={(nextCoins) => setCoinsOverride(nextCoins)}
       />
     );
   }
