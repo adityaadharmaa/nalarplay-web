@@ -1,3 +1,4 @@
+import type { AgencyContract as _ContractType, ContractFitAnalysis as _FitType } from './types';
 import type {
   AgencyContract,
   ComputedRocketSpecs,
@@ -829,4 +830,194 @@ export function formatAgencyCash(amount: number): string {
     return `$${(amount / 1_000).toFixed(1)}K`;
   }
   return `$${Math.round(amount).toLocaleString('id-ID')}`;
+}
+
+
+export function analyzeContractFit(
+  specs: ComputedRocketSpecs,
+  contract: _ContractType | null
+): _FitType {
+  if (!contract) {
+    return {
+      status: 'optimal',
+      ratio: 1,
+      label: 'MODE BEBAS',
+      detail: 'Tidak ada kontrak aktif. Roket siap uji terbang.',
+      payloadOk: true,
+      altitudeOk: true,
+      twrOk: specs.canLiftOff,
+    };
+  }
+
+  const twrOk = specs.canLiftOff;
+  const altitudeOk = specs.effectiveMaxKm >= contract.targetAltitudeKm;
+  const payloadOk =
+    contract.type === 'satellite'
+      ? specs.payloadKind === 'satellite'
+      : contract.type === 'astronaut' || contract.requiresSafeReturn
+        ? specs.payloadKind === 'crew' || specs.payloadKind === 'lander'
+        : true;
+
+  const ratio = Number(
+    (specs.effectiveMaxKm / Math.max(1, contract.targetAltitudeKm)).toFixed(2)
+  );
+
+  if (!twrOk) {
+    return {
+      status: 'invalid',
+      ratio,
+      label: 'TWR KURANG',
+      detail: 'Daya dorong mesin kurang kuat untuk mengangkat beban roket.',
+      payloadOk,
+      altitudeOk,
+      twrOk,
+    };
+  }
+
+  if (!payloadOk) {
+    const reqName =
+      contract.type === 'satellite'
+        ? 'Fairing Satelit'
+        : 'Kapsul Astronot / Lander';
+    return {
+      status: 'invalid',
+      ratio,
+      label: 'MUATAN SALAH',
+      detail: `Kontrak ini mewajibkan ${reqName} pada bagian Nose.`,
+      payloadOk,
+      altitudeOk,
+      twrOk,
+    };
+  }
+
+  if (!altitudeOk) {
+    const deficit = Math.max(1, Math.round(contract.targetAltitudeKm - specs.effectiveMaxKm));
+    return {
+      status: 'invalid',
+      ratio,
+      label: 'JANGKAUAN KURANG',
+      detail: `Kurang ${formatAltitude(deficit)} lagi untuk mencapai target kontrak.`,
+      payloadOk,
+      altitudeOk,
+      twrOk,
+    };
+  }
+
+  if (ratio > 2.2) {
+    return {
+      status: 'overkill',
+      ratio,
+      label: `OVERKILL ${ratio.toFixed(1)}x`,
+      detail: 'Spesifikasi roket jauh melebihi kontrak (boros bahan bakar). Gunakan komponen lebih ringkas atau Auto-Build.',
+      payloadOk,
+      altitudeOk,
+      twrOk,
+    };
+  }
+
+  return {
+    status: 'optimal',
+    ratio,
+    label: `IDEAL (${Math.round(ratio * 100)}%)`,
+    detail: 'Spesifikasi roket pas dan efisien untuk menyelesaikan kontrak ini!',
+    payloadOk,
+    altitudeOk,
+    twrOk,
+  };
+}
+
+export function buildOptimalLoadoutForContract(
+  contract: _ContractType | null,
+  unlockedParts: string[],
+  level: number,
+  cash: number,
+  researchLevels: Record<string, number>
+): {
+  loadout: RocketLoadout | null;
+  partsToBuy: RocketPart[];
+  totalBuyCost: number;
+} {
+  const targetKm = contract?.targetAltitudeKm ?? 15;
+  const reqType = contract?.type ?? 'cargo';
+  const needsCrew = Boolean(contract?.requiresSafeReturn || reqType === 'astronaut');
+  const needsSat = reqType === 'satellite';
+
+  const bySlot = {
+    nose: ROCKET_PARTS.filter((p) => p.slot === 'nose' && p.unlockLevel <= level),
+    upper: ROCKET_PARTS.filter((p) => p.slot === 'upper' && p.unlockLevel <= level),
+    core: ROCKET_PARTS.filter((p) => p.slot === 'core' && p.unlockLevel <= level),
+    engine: ROCKET_PARTS.filter((p) => p.slot === 'engine' && p.unlockLevel <= level),
+    booster: ROCKET_PARTS.filter((p) => p.slot === 'booster' && p.unlockLevel <= level),
+  };
+
+  interface Candidate {
+    loadout: RocketLoadout;
+    partsToBuy: RocketPart[];
+    totalBuyCost: number;
+    fuelCost: number;
+    overkillScore: number;
+  }
+
+  const valid: Candidate[] = [];
+
+  for (const nose of bySlot.nose) {
+    if (needsSat && nose.payloadKind !== 'satellite') continue;
+    if (needsCrew && nose.payloadKind !== 'crew' && nose.payloadKind !== 'lander') continue;
+
+    for (const upper of bySlot.upper) {
+      for (const core of bySlot.core) {
+        for (const engine of bySlot.engine) {
+          for (const booster of bySlot.booster) {
+            const candidateLoadout: RocketLoadout = {
+              nose: nose.id,
+              upper: upper.id,
+              core: core.id,
+              engine: engine.id,
+              booster: booster.id,
+            };
+            const sp = computeRocketSpecs(candidateLoadout, researchLevels);
+            if (!sp.canLiftOff) continue;
+            if (sp.effectiveMaxKm < targetKm) continue;
+
+            const chosen = [nose, upper, core, engine, booster];
+            const toBuy = chosen.filter((p) => !unlockedParts.includes(p.id));
+            const buyCost = toBuy.reduce((acc, p) => acc + p.cost, 0);
+            if (buyCost > cash) continue;
+
+            const ratio = sp.effectiveMaxKm / Math.max(1, targetKm);
+            // Ideal target ratio is ~1.18x (enough margin without overkill)
+            const overkillScore = Math.abs(ratio - 1.18);
+
+            valid.push({
+              loadout: candidateLoadout,
+              partsToBuy: toBuy,
+              totalBuyCost: buyCost,
+              fuelCost: sp.buildCost,
+              overkillScore,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  if (valid.length === 0) {
+    return { loadout: null, partsToBuy: [], totalBuyCost: 0 };
+  }
+
+  valid.sort((a, b) => {
+    // Prefer builds that use already-owned parts or cheapest purchase first, then least overkill
+    if (a.totalBuyCost !== b.totalBuyCost) return a.totalBuyCost - b.totalBuyCost;
+    if (Math.abs(a.overkillScore - b.overkillScore) > 0.15) {
+      return a.overkillScore - b.overkillScore;
+    }
+    return a.fuelCost - b.fuelCost;
+  });
+
+  const best = valid[0];
+  return {
+    loadout: best.loadout,
+    partsToBuy: best.partsToBuy,
+    totalBuyCost: best.totalBuyCost,
+  };
 }

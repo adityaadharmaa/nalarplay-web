@@ -61,6 +61,16 @@ export interface AgencyContract {
   minAgencyLevel: number;
 }
 
+export interface ContractFitAnalysis {
+  status: 'invalid' | 'optimal' | 'overkill';
+  ratio: number;
+  label: string;
+  detail: string;
+  payloadOk: boolean;
+  altitudeOk: boolean;
+  twrOk: boolean;
+}
+
 export type ResearchBranch = 'rocket' | 'infra';
 
 export interface ResearchNodeDef {
@@ -100,7 +110,8 @@ export type FlightPhase =
   | 'countdown'
   | 'ascent'
   | 'stage_sep'
-  | 'apogee'
+  | 'orbiting'
+  | 'deploying'
   | 'reentry'
   | 'landing_burn'
   | 'landed';
@@ -115,7 +126,11 @@ export interface FlightTelemetry {
   fuelPct: number;
   pitchDeg: number;
   stageSeparated: boolean;
+  stageSepAnimProgress: number;
+  orbitProgress: number;
+  deployAnimProgress: number;
   satelliteDeployed: boolean;
+  reachedContractAltitude: boolean;
   heatShieldActive: boolean;
   parachuteDeployed: boolean;
   landingLegsProgress: number;
