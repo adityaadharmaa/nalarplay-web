@@ -41,6 +41,7 @@ export interface ComputedRocketSpecs {
   hasStage2: boolean;
   hasHeatShield: boolean;
   hasRecovery: boolean;
+  usesParachuteOnly: boolean;
   buildCost: number;
 }
 
@@ -101,6 +102,7 @@ export type FlightPhase =
   | 'stage_sep'
   | 'apogee'
   | 'reentry'
+  | 'landing_burn'
   | 'landed';
 
 export interface FlightTelemetry {
@@ -116,6 +118,9 @@ export interface FlightTelemetry {
   satelliteDeployed: boolean;
   heatShieldActive: boolean;
   parachuteDeployed: boolean;
+  landingLegsProgress: number;
+  landingBurnActive: boolean;
+  usesParachuteOnly: boolean;
   launchDurationSec: number;
   outcomeTitle?: string;
   outcomeSummary?: string;

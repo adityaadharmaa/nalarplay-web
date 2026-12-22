@@ -5,26 +5,27 @@ import {
   ArrowLeft,
   CheckCircle2,
   Coins,
-  Compass,
   Diamond,
   FileCheck2,
   Flame,
   FlaskConical,
-  Gauge,
   Lock,
   Orbit,
   RefreshCw,
   Rocket,
   Satellite,
   Shield,
-  Sparkles,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
   Wrench,
   Zap,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
+import HangarAssemblyCanvas from './nalar-space/HangarAssemblyCanvas';
 import SpaceFlightCanvas from './nalar-space/SpaceFlightCanvas';
+import { spaceSound } from './nalar-space/soundEngine';
 import {
   AGENCY_LEVELS,
   RESEARCH_NODES,
@@ -73,7 +74,10 @@ function normalizeSave(raw?: Record<string, unknown> | null): NalarSpaceSaveStat
       : generateContractsForLevel(level);
 
   return {
-    agencyName: typeof raw.agencyName === 'string' && raw.agencyName.trim() ? raw.agencyName.trim() : base.agencyName,
+    agencyName:
+      typeof raw.agencyName === 'string' && raw.agencyName.trim()
+        ? raw.agencyName.trim()
+        : base.agencyName,
     cash: Math.max(0, Number(raw.cash ?? base.cash)),
     xp,
     level,
@@ -113,7 +117,6 @@ function normalizeSave(raw?: Record<string, unknown> | null): NalarSpaceSaveStat
 
 export default function NalarSpaceGame({
   portalCoins,
-  portalDiamonds = 0,
   initialSaveData,
   onExit,
   onSaveProgress,
@@ -131,9 +134,7 @@ export default function NalarSpaceGame({
             return local;
           }
         }
-      } catch {
-        // Abaikan error localStorage
-      }
+      } catch {}
     }
     return cloud;
   });
@@ -141,6 +142,9 @@ export default function NalarSpaceGame({
   const [livePortalCoins, setLivePortalCoins] = useState(portalCoins);
   const [activeTab, setActiveTab] = useState<SpaceTab>('launchpad');
   const [selectedSlot, setSelectedSlot] = useState<RocketPartSlot>('engine');
+  const [assemblyPulseId, setAssemblyPulseId] = useState(0);
+  const [lastAssembledSlot, setLastAssembledSlot] = useState<RocketPartSlot | null>(null);
+  const [muted, setMuted] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [busyReward, setBusyReward] = useState(false);
@@ -150,6 +154,19 @@ export default function NalarSpaceGame({
   useEffect(() => {
     setLivePortalCoins(portalCoins);
   }, [portalCoins]);
+
+  useEffect(() => {
+    return () => {
+      spaceSound.stopEngineRumble();
+    };
+  }, []);
+
+  const toggleSound = () => {
+    const next = !muted;
+    setMuted(next);
+    spaceSound.setMuted(next);
+    if (!next) spaceSound.playUiClick(740);
+  };
 
   const showNotice = useCallback((msg: string) => {
     setToast(msg);
@@ -161,7 +178,6 @@ export default function NalarSpaceGame({
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Issue anti-cheat session ticket for NalarPlay Coin rewards
   const refreshSessionTicket = useCallback(async () => {
     try {
       const res = await apiFetch<{
@@ -178,9 +194,7 @@ export default function NalarSpaceGame({
       if (sessionId && nonce) {
         sessionTicketRef.current = { sessionId, nonce };
       }
-    } catch {
-      // Tetap bisa bermain lokal meskipun tiket sesi tertunda
-    }
+    } catch {}
   }, []);
 
   useEffect(() => {
@@ -221,14 +235,11 @@ export default function NalarSpaceGame({
             );
           }
         }
-      } catch {
-        // Jika durasi sesi belum cukup 10 detik, abaikan tanpa mengganggu gameplay
-      }
+      } catch {}
     },
     [onCoinsChanged, refreshSessionTicket]
   );
 
-  // Persist save helper
   const commitSave = useCallback(
     (updater: (prev: NalarSpaceSaveState) => NalarSpaceSaveState) => {
       setSave((prev) => {
@@ -248,9 +259,7 @@ export default function NalarSpaceGame({
         if (typeof window !== 'undefined') {
           try {
             window.localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(finalState));
-          } catch {
-            // Abaikan error quota
-          }
+          } catch {}
         }
         void onSaveProgress(
           finalState as unknown as Record<string, unknown>,
@@ -292,7 +301,6 @@ export default function NalarSpaceGame({
     [save.level]
   );
 
-  // Flight Simulation State
   const [telemetry, setTelemetry] = useState<FlightTelemetry>(() => ({
     phase: 'idle',
     countdownSec: 0,
@@ -306,20 +314,30 @@ export default function NalarSpaceGame({
     satelliteDeployed: false,
     heatShieldActive: false,
     parachuteDeployed: false,
+    landingLegsProgress: 0,
+    landingBurnActive: false,
+    usesParachuteOnly: specs.usesParachuteOnly,
     launchDurationSec: 0,
   }));
 
-  // Sync idle target altitude when contract or specs change
+  const flightRef = useRef<FlightTelemetry>(telemetry);
+  useEffect(() => {
+    flightRef.current = telemetry;
+  }, [telemetry]);
+
   useEffect(() => {
     setTelemetry((prev) => {
       if (prev.phase !== 'idle') return prev;
-      return {
+      const next: FlightTelemetry = {
         ...prev,
         targetAltitudeKm: activeContract?.targetAltitudeKm || selectedMilestone.altitudeKm,
         maxPossibleKm: specs.effectiveMaxKm,
+        usesParachuteOnly: specs.usesParachuteOnly,
       };
+      flightRef.current = next;
+      return next;
     });
-  }, [activeContract, selectedMilestone, specs.effectiveMaxKm]);
+  }, [activeContract, selectedMilestone, specs.effectiveMaxKm, specs.usesParachuteOnly]);
 
   // Passive Satellite Telemetry Income + Research Completion Timer
   useEffect(() => {
@@ -333,7 +351,6 @@ export default function NalarSpaceGame({
         const nextResearchLevels = { ...prev.researchLevels };
         const remainingJobs: NalarSpaceSaveState['activeResearch'] = [];
 
-        // 1. Passive income from satellites in orbit
         const satTechLv = prev.researchLevels['res-orbital-income'] || 0;
         if (prev.satellitesInOrbit > 0) {
           const perSec = prev.satellitesInOrbit * (8 + satTechLv * 18);
@@ -341,7 +358,6 @@ export default function NalarSpaceGame({
           changed = true;
         }
 
-        // 2. Check completed parallel research jobs
         for (const job of prev.activeResearch) {
           if (currentNow >= job.endsAtMs) {
             nextResearchLevels[job.nodeId] = job.targetLevel;
@@ -364,58 +380,88 @@ export default function NalarSpaceGame({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Active Flight Physics Loop
+  // 60 FPS Smooth Flight Physics Loop using requestAnimationFrame
   useEffect(() => {
     if (telemetry.phase === 'idle' || telemetry.phase === 'landed') return;
 
-    const tickMs = 80;
-    const dt = tickMs / 1000;
+    let rafId = 0;
+    let lastTime = performance.now();
+    let lastBeepSecond = 4;
+    let stageSepSoundPlayed = false;
 
-    const loop = window.setInterval(() => {
-      setTelemetry((prev) => {
-        if (prev.phase === 'idle' || prev.phase === 'landed') return prev;
+    const step = (now: number) => {
+      const dt = Math.min(0.033, (now - lastTime) / 1000);
+      lastTime = now;
 
-        if (prev.phase === 'countdown') {
-          const nextCd = prev.countdownSec - dt;
-          if (nextCd <= 0) {
-            return {
-              ...prev,
-              phase: 'ascent',
-              countdownSec: 0,
-              velocityKmS: 0.4,
-            };
-          }
-          return { ...prev, countdownSec: nextCd };
+      const prev = flightRef.current;
+      if (prev.phase === 'idle' || prev.phase === 'landed') return;
+
+      let next: FlightTelemetry = { ...prev };
+
+      if (prev.phase === 'countdown') {
+        const nextCd = Math.max(0, prev.countdownSec - dt);
+        const ceilSec = Math.ceil(nextCd);
+        if (ceilSec < lastBeepSecond && ceilSec >= 1) {
+          lastBeepSecond = ceilSec;
+          spaceSound.playCountdownBeep(false);
+        }
+        // Main engines ignite at T-0.85s on the pad before clamp release
+        if (nextCd <= 0.85) {
+          spaceSound.startEngineRumble(0.55);
+        }
+        if (nextCd <= 0) {
+          spaceSound.playCountdownBeep(true);
+          spaceSound.startEngineRumble(0.95);
+          next = {
+            ...prev,
+            phase: 'ascent',
+            countdownSec: 0,
+            velocityKmS: 0.08,
+          };
+        } else {
+          next = { ...prev, countdownSec: nextCd };
+        }
+      } else if (prev.phase === 'ascent' || prev.phase === 'stage_sep') {
+        // Gradual liftoff & smooth kinematic curve (never teleports!)
+        const fuelDrainRate = Math.max(5.2, 13.5 - specs.fuelCapacity * 0.045);
+        const nextFuel = Math.max(0, prev.fuelPct - fuelDrainRate * dt);
+        const progress = 1 - nextFuel / 100;
+
+        // Smooth cubic ease-in climb so rocket slowly clears the tower first!
+        const climbCurve = Math.pow(progress, 2.25);
+        const nextAlt = Math.min(prev.maxPossibleKm, prev.maxPossibleKm * climbCurve);
+        const stageSepTriggered =
+          specs.hasStage2 && !prev.stageSeparated && progress >= 0.54;
+
+        if (stageSepTriggered && !stageSepSoundPlayed) {
+          stageSepSoundPlayed = true;
+          spaceSound.playStageSep();
         }
 
-        if (prev.phase === 'ascent' || prev.phase === 'stage_sep') {
-          const fuelDrainRate = Math.max(5.5, 16 - specs.fuelCapacity * 0.055);
-          const nextFuel = Math.max(0, prev.fuelPct - fuelDrainRate * dt);
-          const progress = 1 - nextFuel / 100;
+        // Gravity turn starts gradually only after clearing tower & clouds (progress > 0.25)
+        const nextPitch =
+          progress <= 0.22 ? 0 : Math.min(62, ((progress - 0.22) / 0.78) * 62);
+        const nextVel = Math.max(
+          0.12,
+          (prev.maxPossibleKm / 12) * Math.pow(progress, 1.35)
+        );
 
-          // Smooth exponential climb toward effectiveMaxKm
-          const curve = Math.pow(progress, 1.35);
-          const nextAlt = Math.min(prev.maxPossibleKm, prev.maxPossibleKm * curve);
-          const stageSepTriggered =
-            specs.hasStage2 && !prev.stageSeparated && progress >= 0.52;
+        spaceSound.updateEngineRumble(Math.max(0.35, 1 - progress * 0.45));
 
-          const nextPitch = Math.min(68, progress * 65);
-          const nextVel = Math.max(0.5, (prev.maxPossibleKm / 14) * (0.4 + progress));
-
-          if (nextFuel <= 0) {
-            // Reached Apogee!
-            return {
-              ...prev,
-              phase: 'apogee',
-              altitudeKm: prev.maxPossibleKm,
-              fuelPct: 0,
-              velocityKmS: 0.2,
-              pitchDeg: 75,
-              stageSeparated: specs.hasStage2 ? true : prev.stageSeparated,
-            };
-          }
-
-          return {
+        if (nextFuel <= 0) {
+          spaceSound.updateEngineRumble(0.15);
+          next = {
+            ...prev,
+            phase: 'apogee',
+            altitudeKm: prev.maxPossibleKm,
+            fuelPct: 0,
+            velocityKmS: 0.15,
+            pitchDeg: prev.usesParachuteOnly ? 0 : 68,
+            stageSeparated: specs.hasStage2 ? true : prev.stageSeparated,
+            launchDurationSec: prev.launchDurationSec + dt,
+          };
+        } else {
+          next = {
             ...prev,
             phase: stageSepTriggered ? 'stage_sep' : 'ascent',
             altitudeKm: nextAlt,
@@ -426,129 +472,191 @@ export default function NalarSpaceGame({
             launchDurationSec: prev.launchDurationSec + dt,
           };
         }
+      } else if (prev.phase === 'apogee') {
+        const holdTime = prev.launchDurationSec + dt;
+        // Give player a clean window at apogee to deploy satellite
+        const apogeeWaitLimit =
+          (specs.payloadKind === 'satellite' || specs.payloadKind === 'lander') &&
+          !prev.satelliteDeployed &&
+          prev.altitudeKm >= 90
+            ? 15.5
+            : 12.5;
 
-        if (prev.phase === 'apogee') {
-          // Hold at apogee briefly so player can click DEPLOY SATELLITE if carrying satellite
-          const holdTime = prev.launchDurationSec + dt;
-          if (holdTime >= 16.5) {
-            return {
-              ...prev,
-              phase: 'reentry',
-              launchDurationSec: holdTime,
-              heatShieldActive: specs.hasHeatShield && prev.altitudeKm >= 80,
-              pitchDeg: 180,
-            };
-          }
-          return { ...prev, launchDurationSec: holdTime };
-        }
-
-        if (prev.phase === 'reentry') {
-          const descentSpeed = Math.max(1.5, prev.altitudeKm * 0.22);
-          const nextAlt = Math.max(0, prev.altitudeKm - descentSpeed * dt);
-          const chute = nextAlt <= Math.max(4, prev.maxPossibleKm * 0.15) && specs.hasRecovery;
-
-          if (nextAlt <= 0) {
-            // Flight Completed! Evaluate Contract & Rewards
-            const peakKm = prev.maxPossibleKm;
-            const targetKm = prev.targetAltitudeKm;
-            const reachedTarget = peakKm >= targetKm;
-            const contractNeedsSat = activeContract?.type === 'satellite';
-            const contractNeedsCrew = activeContract?.requiresSafeReturn;
-
-            const satOk = !contractNeedsSat || prev.satelliteDeployed;
-            const crewOk = !contractNeedsCrew || (specs.payloadKind === 'crew' || specs.payloadKind === 'lander');
-            const contractSucceeded = Boolean(activeContract && reachedTarget && satOk && crewOk);
-
-            const contractBonusMult = 1 + (save.researchLevels['res-contract'] || 0) * 0.12;
-            const recoveryBonusMult = 1 + (save.researchLevels['res-recovery'] || 0) * 0.1;
-
-            const baseFlightCash = Math.round((45 + Math.log10(Math.max(2, peakKm)) * 95) * recoveryBonusMult);
-            const contractCash = contractSucceeded
-              ? Math.round((activeContract?.rewardCash || 0) * contractBonusMult)
-              : 0;
-            const totalCashEarned = baseFlightCash + contractCash;
-            const totalXpEarned =
-              Math.round(25 + Math.log10(Math.max(2, peakKm)) * 35) +
-              (contractSucceeded ? activeContract?.rewardXp || 0 : 0);
-
-            const portalCoinsWon = contractSucceeded
-              ? activeContract?.rewardPortalCoins || 5
-              : reachedTarget
-                ? 3
-                : 1;
-
-            // Update persistent agency state
-            commitSave((s) => {
-              const nextCompleted =
-                contractSucceeded && activeContract
-                  ? Array.from(new Set([...s.completedContractIds, activeContract.id]))
-                  : s.completedContractIds;
-              const nextActiveCtr =
-                contractSucceeded && activeContract
-                  ? s.availableContracts.find((c) => !nextCompleted.includes(c.id))?.id ||
-                    s.availableContracts[0]?.id ||
-                    null
-                  : s.activeContractId;
-
-              return {
-                ...s,
-                cash: s.cash + totalCashEarned,
-                xp: s.xp + totalXpEarned,
-                highestAltitudeKm: Math.max(s.highestAltitudeKm, peakKm),
-                totalLaunches: s.totalLaunches + 1,
-                satellitesInOrbit: s.satellitesInOrbit + (prev.satelliteDeployed ? 1 : 0),
-                astronautsReturned:
-                  s.astronautsReturned +
-                  (crewOk && (specs.payloadKind === 'crew' || specs.payloadKind === 'lander') && reachedTarget
-                    ? 1
-                    : 0),
-                activeContractId: nextActiveCtr,
-                completedContractIds: nextCompleted,
-              };
-            });
-
-            void awardPortalCoins(portalCoinsWon, Math.max(peakKm, save.xp + totalXpEarned));
-
-            let summary = `Puncak: ${formatAltitude(peakKm)} • +${formatAgencyCash(totalCashEarned)} & +${totalXpEarned} XP`;
-            if (contractSucceeded && activeContract) {
-              summary = `Kontrak "${activeContract.title}" SUKSES! +${formatAgencyCash(totalCashEarned)} & +${totalXpEarned} XP`;
-            } else if (activeContract && !reachedTarget) {
-              summary = `Ketinggian belum mencapai target kontrak (${formatAltitude(targetKm)}). Upgrade komponen di Hangar!`;
-            } else if (activeContract && !satOk) {
-              summary = 'Target tercapai, tetapi Satelit belum di-Deploy saat di orbit!';
-            } else if (activeContract && !crewOk) {
-              summary = 'Kontrak ini mewajibkan Kapsul Astronot terpasang di Hangar!';
-            }
-
-            return {
-              ...prev,
-              phase: 'landed',
-              altitudeKm: 0,
-              velocityKmS: 0,
-              pitchDeg: 0,
-              heatShieldActive: false,
-              parachuteDeployed: false,
-              outcomeTitle: contractSucceeded ? 'MISI & KONTRAK SUKSES!' : 'PENERBANGAN SELESAI',
-              outcomeSummary: summary,
-              outcomeSuccess: contractSucceeded || reachedTarget,
-            };
-          }
-
-          return {
+        if (holdTime >= apogeeWaitLimit) {
+          spaceSound.stopEngineRumble();
+          next = {
             ...prev,
+            phase: 'reentry',
+            launchDurationSec: holdTime,
+            heatShieldActive: specs.hasHeatShield && prev.altitudeKm >= 80,
+            // SpaceX booster flips upright (0 deg) tail-first for propulsive landing!
+            pitchDeg: 0,
+          };
+        } else {
+          next = { ...prev, launchDurationSec: holdTime };
+        }
+      } else if (prev.phase === 'reentry' || prev.phase === 'landing_burn') {
+        const burnThresholdKm = prev.usesParachuteOnly
+          ? Math.max(2.5, prev.maxPossibleKm * 0.25)
+          : Math.max(6, Math.min(28, prev.maxPossibleKm * 0.18));
+
+        const inFinalLandingPhase = prev.altitudeKm <= burnThresholdKm;
+        const descentRate = inFinalLandingPhase
+          ? Math.max(0.85, prev.altitudeKm * 0.55)
+          : Math.max(2.5, prev.altitudeKm * 0.42);
+
+        const nextAlt = Math.max(0, prev.altitudeKm - descentRate * dt);
+
+        if (prev.usesParachuteOnly) {
+          // Small cloud-experiment rocket uses parachute
+          const chuteOpen = nextAlt <= burnThresholdKm;
+          next = {
+            ...prev,
+            phase: 'reentry',
             altitudeKm: nextAlt,
-            velocityKmS: chute ? 0.3 : descentSpeed,
-            heatShieldActive: specs.hasHeatShield && nextAlt > 15,
-            parachuteDeployed: chute,
+            velocityKmS: chuteOpen ? 0.12 : descentRate,
+            parachuteDeployed: chuteOpen,
+            pitchDeg: 0,
+          };
+        } else {
+          // SpaceX Propulsive Hoverslam Landing (NO parachute!)
+          const legsTarget = nextAlt <= burnThresholdKm * 0.65 ? 1 : 0;
+          const nextLegs =
+            legsTarget > prev.landingLegsProgress
+              ? Math.min(1, prev.landingLegsProgress + dt * 1.45)
+              : prev.landingLegsProgress;
+
+          if (inFinalLandingPhase) {
+            spaceSound.startEngineRumble(0.82);
+          }
+
+          next = {
+            ...prev,
+            phase: inFinalLandingPhase ? 'landing_burn' : 'reentry',
+            altitudeKm: nextAlt,
+            velocityKmS: inFinalLandingPhase ? Math.max(0.05, nextAlt * 0.12) : descentRate,
+            heatShieldActive: specs.hasHeatShield && nextAlt > 18,
+            parachuteDeployed: false,
+            landingBurnActive: inFinalLandingPhase,
+            landingLegsProgress: nextLegs,
             pitchDeg: 0,
           };
         }
 
-        return prev;
-      });
-    }, tickMs);
+        if (nextAlt <= 0) {
+          spaceSound.stopEngineRumble();
+          spaceSound.playTouchdown();
 
-    return () => window.clearInterval(loop);
+          const peakKm = prev.maxPossibleKm;
+          const targetKm = prev.targetAltitudeKm;
+          const reachedTarget = peakKm >= targetKm;
+          const contractNeedsSat = activeContract?.type === 'satellite';
+          const contractNeedsCrew = activeContract?.requiresSafeReturn;
+
+          const satOk = !contractNeedsSat || prev.satelliteDeployed;
+          const crewOk =
+            !contractNeedsCrew ||
+            specs.payloadKind === 'crew' ||
+            specs.payloadKind === 'lander';
+          const contractSucceeded = Boolean(
+            activeContract && reachedTarget && satOk && crewOk
+          );
+
+          if (contractSucceeded || reachedTarget) {
+            window.setTimeout(() => spaceSound.playSuccessFanfare(), 240);
+          }
+
+          const contractBonusMult = 1 + (save.researchLevels['res-contract'] || 0) * 0.12;
+          const recoveryBonusMult = 1 + (save.researchLevels['res-recovery'] || 0) * 0.1;
+
+          const baseFlightCash = Math.round(
+            (45 + Math.log10(Math.max(2, peakKm)) * 95) * recoveryBonusMult
+          );
+          const contractCash = contractSucceeded
+            ? Math.round((activeContract?.rewardCash || 0) * contractBonusMult)
+            : 0;
+          const totalCashEarned = baseFlightCash + contractCash;
+          const totalXpEarned =
+            Math.round(25 + Math.log10(Math.max(2, peakKm)) * 35) +
+            (contractSucceeded ? activeContract?.rewardXp || 0 : 0);
+
+          const portalCoinsWon = contractSucceeded
+            ? activeContract?.rewardPortalCoins || 5
+            : reachedTarget
+              ? 3
+              : 1;
+
+          commitSave((s) => {
+            const nextCompleted =
+              contractSucceeded && activeContract
+                ? Array.from(new Set([...s.completedContractIds, activeContract.id]))
+                : s.completedContractIds;
+            const nextActiveCtr =
+              contractSucceeded && activeContract
+                ? s.availableContracts.find((c) => !nextCompleted.includes(c.id))?.id ||
+                  s.availableContracts[0]?.id ||
+                  null
+                : s.activeContractId;
+
+            return {
+              ...s,
+              cash: s.cash + totalCashEarned,
+              xp: s.xp + totalXpEarned,
+              highestAltitudeKm: Math.max(s.highestAltitudeKm, peakKm),
+              totalLaunches: s.totalLaunches + 1,
+              satellitesInOrbit: s.satellitesInOrbit + (prev.satelliteDeployed ? 1 : 0),
+              astronautsReturned:
+                s.astronautsReturned +
+                (crewOk &&
+                (specs.payloadKind === 'crew' || specs.payloadKind === 'lander') &&
+                reachedTarget
+                  ? 1
+                  : 0),
+              activeContractId: nextActiveCtr,
+              completedContractIds: nextCompleted,
+            };
+          });
+
+          void awardPortalCoins(portalCoinsWon, Math.max(peakKm, save.xp + totalXpEarned));
+
+          let summary = `Puncak: ${formatAltitude(peakKm)} • +${formatAgencyCash(totalCashEarned)} & +${totalXpEarned} XP`;
+          if (contractSucceeded && activeContract) {
+            summary = `Kontrak "${activeContract.title}" SUKSES! +${formatAgencyCash(totalCashEarned)} & +${totalXpEarned} XP`;
+          } else if (activeContract && !reachedTarget) {
+            summary = `Ketinggian belum mencapai target kontrak (${formatAltitude(targetKm)}). Upgrade komponen di Hangar!`;
+          } else if (activeContract && !satOk) {
+            summary = 'Target tercapai, tetapi Satelit belum di-Deploy saat di orbit!';
+          } else if (activeContract && !crewOk) {
+            summary = 'Kontrak ini mewajibkan Kapsul Astronot terpasang di Hangar!';
+          }
+
+          next = {
+            ...next,
+            phase: 'landed',
+            altitudeKm: 0,
+            velocityKmS: 0,
+            pitchDeg: 0,
+            heatShieldActive: false,
+            parachuteDeployed: false,
+            landingBurnActive: false,
+            landingLegsProgress: prev.usesParachuteOnly ? 0 : 1,
+            outcomeTitle: contractSucceeded ? 'MISI & KONTRAK SUKSES!' : 'PENDARATAN SELESAI',
+            outcomeSummary: summary,
+            outcomeSuccess: contractSucceeded || reachedTarget,
+          };
+        }
+      }
+
+      flightRef.current = next;
+      setTelemetry(next);
+
+      if (next.phase !== 'idle' && next.phase !== 'landed') {
+        rafId = window.requestAnimationFrame(step);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
   }, [
     telemetry.phase,
     specs,
@@ -562,20 +670,23 @@ export default function NalarSpaceGame({
   const handleLaunchRocket = () => {
     if (telemetry.phase !== 'idle' && telemetry.phase !== 'landed') return;
     if (!specs.canLiftOff) {
-      showNotice('TWR < 1.05! Roket terlalu berat. Pasang mesin lebih kuat atau kurangi beban di Hangar.');
+      spaceSound.playUiClick(240);
+      showNotice('TWR < 1.05! Roket terlalu berat. Pasang mesin lebih kuat di Hangar.');
       return;
     }
     if (save.cash < specs.buildCost) {
+      spaceSound.playUiClick(240);
       showNotice(`Dana bahan bakar kurang (${formatAgencyCash(specs.buildCost)} dibutuhkan).`);
       return;
     }
 
+    spaceSound.playCountdownBeep(false);
     commitSave((prev) => ({
       ...prev,
       cash: Math.max(0, prev.cash - specs.buildCost),
     }));
 
-    setTelemetry({
+    const initialFlight: FlightTelemetry = {
       phase: 'countdown',
       countdownSec: 3,
       altitudeKm: 0,
@@ -588,8 +699,13 @@ export default function NalarSpaceGame({
       satelliteDeployed: false,
       heatShieldActive: false,
       parachuteDeployed: false,
+      landingLegsProgress: 0,
+      landingBurnActive: false,
+      usesParachuteOnly: specs.usesParachuteOnly,
       launchDurationSec: 0,
-    });
+    };
+    flightRef.current = initialFlight;
+    setTelemetry(initialFlight);
   };
 
   const handleDeploySatellite = () => {
@@ -602,12 +718,16 @@ export default function NalarSpaceGame({
       showNotice('Satelit hanya bisa dilepas di atas Garis Kármán (90+ KM)!');
       return;
     }
-    setTelemetry((prev) => ({ ...prev, satelliteDeployed: true }));
-    showNotice('Satelit berhasil dilepas ke orbit! Pendapatan telemetri aktif.');
+    spaceSound.playSatelliteDeploy();
+    const updated = { ...flightRef.current, satelliteDeployed: true };
+    flightRef.current = updated;
+    setTelemetry(updated);
+    showNotice('Satelit dilepas ke orbit! Satelit kini mengorbit Bumi secara mandiri.');
   };
 
   const handleResetPad = () => {
-    setTelemetry({
+    spaceSound.playUiClick(620);
+    const resetState: FlightTelemetry = {
       phase: 'idle',
       countdownSec: 0,
       altitudeKm: 0,
@@ -620,13 +740,19 @@ export default function NalarSpaceGame({
       satelliteDeployed: false,
       heatShieldActive: false,
       parachuteDeployed: false,
+      landingLegsProgress: 0,
+      landingBurnActive: false,
+      usesParachuteOnly: specs.usesParachuteOnly,
       launchDurationSec: 0,
-    });
+    };
+    flightRef.current = resetState;
+    setTelemetry(resetState);
   };
 
   const handleBuyOrEquipPart = (partId: string) => {
     const part = getPartById(partId);
     if (save.level < part.unlockLevel) {
+      spaceSound.playUiClick(240);
       showNotice(`Terbuka pada Agensi Level ${part.unlockLevel}!`);
       return;
     }
@@ -634,24 +760,31 @@ export default function NalarSpaceGame({
     const alreadyUnlocked = save.unlockedParts.includes(part.id);
     if (!alreadyUnlocked) {
       if (save.cash < part.cost) {
+        spaceSound.playUiClick(240);
         showNotice(`Dana tidak cukup. Butuh ${formatAgencyCash(part.cost)}.`);
         return;
       }
+      spaceSound.playAssembleSound();
+      setLastAssembledSlot(part.slot);
+      setAssemblyPulseId((p) => p + 1);
       commitSave((prev) => ({
         ...prev,
         cash: prev.cash - part.cost,
         unlockedParts: [...prev.unlockedParts, part.id],
         loadout: { ...prev.loadout, [part.slot]: part.id },
       }));
-      showNotice(`Membeli & memasang ${part.name}!`);
+      showNotice(`Merakit & memasang ${part.name}!`);
       return;
     }
 
+    spaceSound.playAssembleSound();
+    setLastAssembledSlot(part.slot);
+    setAssemblyPulseId((p) => p + 1);
     commitSave((prev) => ({
       ...prev,
       loadout: { ...prev.loadout, [part.slot]: part.id },
     }));
-    showNotice(`${part.name} dipasang ke roket.`);
+    showNotice(`${part.name} terpasang di VAB Hangar.`);
   };
 
   const handleStartResearch = (nodeId: string) => {
@@ -677,6 +810,7 @@ export default function NalarSpaceGame({
       return;
     }
 
+    spaceSound.playUiClick(820);
     const speedLv = save.researchLevels['res-speed'] || 0;
     const speedFactor = Math.max(0.35, 1 - speedLv * 0.08);
     const durationMs = Math.round((node.baseDurationSec + currentLv * 5) * speedFactor * 1000);
@@ -705,6 +839,7 @@ export default function NalarSpaceGame({
     setBusyReward(true);
     try {
       const nextCoins = await onSpendPortalCoins(5, `Instant Research: ${nodeId}`, 'nalar-space');
+      spaceSound.playSuccessFanfare();
       setLivePortalCoins(nextCoins);
       onCoinsChanged?.(nextCoins);
       commitSave((prev) => ({
@@ -732,6 +867,7 @@ export default function NalarSpaceGame({
       return;
     }
 
+    spaceSound.playSuccessFanfare();
     commitSave((prev) => ({
       ...prev,
       cash: prev.cash + ms.rewardCash,
@@ -743,6 +879,7 @@ export default function NalarSpaceGame({
   };
 
   const handleExitGame = () => {
+    spaceSound.stopEngineRumble();
     void onSaveProgress(
       save as unknown as Record<string, unknown>,
       Math.max(save.highestAltitudeKm, save.xp)
@@ -767,7 +904,8 @@ export default function NalarSpaceGame({
     telemetry.phase === 'ascent' ||
     telemetry.phase === 'stage_sep' ||
     telemetry.phase === 'apogee' ||
-    telemetry.phase === 'reentry';
+    telemetry.phase === 'reentry' ||
+    telemetry.phase === 'landing_burn';
 
   const canDeploySatNow =
     isFlying &&
@@ -780,14 +918,25 @@ export default function NalarSpaceGame({
       {/* Top Agency Header */}
       <header className="sticky top-0 z-30 border-b border-[#16464F] bg-[#06181B]/95 px-3.5 py-2.5 backdrop-blur-md">
         <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={handleExitGame}
-            className="inline-flex items-center gap-1 rounded-xl border border-[#1E5964] bg-[#0B2A30] px-2.5 py-1.5 text-xs font-extrabold text-[#64F7B8]"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Portal</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleExitGame}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#1E5964] bg-[#0B2A30] px-2.5 py-1.5 text-xs font-extrabold text-[#64F7B8]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Portal</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleSound}
+              aria-label="Toggle Sound"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-xl border border-[#1E5964] bg-[#0B2A30] text-cyan-300"
+            >
+              {muted ? <VolumeX className="h-3.5 w-3.5 text-rose-400" /> : <Volume2 className="h-3.5 w-3.5" />}
+            </button>
+          </div>
 
           <div className="min-w-0 text-center">
             <div className="flex items-center justify-center gap-1.5">
@@ -804,7 +953,7 @@ export default function NalarSpaceGame({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-black text-[#64F7B8]">
+            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-2 py-1 text-[11px] font-black text-[#64F7B8]">
               {formatAgencyCash(save.cash)}
             </div>
             <div className="flex items-center gap-1 rounded-xl border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-[10px] font-black text-amber-300">
@@ -814,7 +963,7 @@ export default function NalarSpaceGame({
           </div>
         </div>
 
-        {/* XP Bar to Next Agency Level */}
+        {/* XP Bar */}
         <div className="mt-2 flex items-center gap-2 text-[10px]">
           <span className="font-bold text-zinc-400">XP</span>
           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#0C2B30]">
@@ -880,7 +1029,7 @@ export default function NalarSpaceGame({
               </div>
             )}
 
-            {/* Rocket Readiness Telemetry Strip */}
+            {/* Rocket Readiness Strip */}
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-xl border border-[#16464F] bg-[#07191C] p-2.5">
                 <div className="text-[10px] text-zinc-400">Daya Jangkau</div>
@@ -889,13 +1038,9 @@ export default function NalarSpaceGame({
                 </div>
               </div>
               <div className="rounded-xl border border-[#16464F] bg-[#07191C] p-2.5">
-                <div className="text-[10px] text-zinc-400">Rasio TWR</div>
-                <div
-                  className={`mt-0.5 text-xs font-black ${
-                    specs.canLiftOff ? 'text-cyan-300' : 'text-rose-400'
-                  }`}
-                >
-                  {specs.twr}x {specs.canLiftOff ? '(Siap)' : '(Berat)'}
+                <div className="text-[10px] text-zinc-400">Sistem Mendarat</div>
+                <div className="mt-0.5 truncate text-xs font-black text-cyan-300">
+                  {specs.usesParachuteOnly ? 'Parasut Awan' : 'SpaceX Propulsive'}
                 </div>
               </div>
               <div className="rounded-xl border border-[#16464F] bg-[#07191C] p-2.5">
@@ -912,7 +1057,7 @@ export default function NalarSpaceGame({
               </div>
             </div>
 
-            {/* Flight Outcome Report Card */}
+            {/* Flight Outcome Card */}
             {telemetry.phase === 'landed' && telemetry.outcomeTitle && (
               <div
                 className={`rounded-2xl border p-3.5 ${
@@ -938,7 +1083,7 @@ export default function NalarSpaceGame({
               </div>
             )}
 
-            {/* Primary Flight Action Buttons */}
+            {/* Primary Action Buttons */}
             <div className="space-y-2">
               {canDeploySatNow && (
                 <button
@@ -965,7 +1110,10 @@ export default function NalarSpaceGame({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('hangar')}
+                    onClick={() => {
+                      spaceSound.playUiClick(680);
+                      setActiveTab('hangar');
+                    }}
                     className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#1E5964] bg-[#0A252A] px-4 py-3.5 text-xs font-extrabold text-[#64F7B8]"
                   >
                     <Wrench className="h-4 w-4" />
@@ -977,43 +1125,60 @@ export default function NalarSpaceGame({
                   {telemetry.phase === 'countdown'
                     ? `Hitung Mundur Peluncuran: T-${Math.ceil(telemetry.countdownSec)} detik...`
                     : telemetry.phase === 'apogee'
-                      ? 'Mencapai Puncak Orbit! Menunggu pelepasan muatan...'
-                      : telemetry.phase === 'reentry'
-                        ? 'Kapsul & Booster kembali memasuki atmosfer Bumi...'
-                        : `Roket sedang meluncur menuju ${formatAltitude(telemetry.maxPossibleKm)}...`}
+                      ? 'Mencapai Puncak Orbit! Siap melepaskan muatan...'
+                      : telemetry.phase === 'landing_burn'
+                        ? 'SpaceX Landing Burn aktif! Kaki pendarat membentang di atas Drone Ship...'
+                        : telemetry.phase === 'reentry'
+                          ? telemetry.usesParachuteOnly
+                            ? 'Parasut eksperimen mengembang untuk pendaratan lembut...'
+                            : 'Booster kembali memasuki atmosfer menuju Offshore Drone Ship...'
+                          : `Roket mendaki mulus menuju ${formatAltitude(telemetry.maxPossibleKm)}...`}
                 </div>
               )}
             </div>
 
             {/* Agency Quick Stats */}
             <div className="flex items-center justify-between rounded-2xl border border-[#143D44] bg-[#06181B] px-3.5 py-2.5 text-[11px] text-zinc-400">
-              <span>Rekor: <strong className="text-white">{formatAltitude(save.highestAltitudeKm)}</strong></span>
-              <span>Satelit: <strong className="text-cyan-300">{save.satellitesInOrbit}</strong></span>
-              <span>Astronot: <strong className="text-amber-300">{save.astronautsReturned}</strong></span>
+              <span>
+                Rekor: <strong className="text-white">{formatAltitude(save.highestAltitudeKm)}</strong>
+              </span>
+              <span>
+                Satelit: <strong className="text-cyan-300">{save.satellitesInOrbit}</strong>
+              </span>
+              <span>
+                Astronot: <strong className="text-amber-300">{save.astronautsReturned}</strong>
+              </span>
             </div>
           </>
         )}
 
-        {/* TAB 2: CUSTOM ROCKET BUILDER (HANGAR) */}
+        {/* TAB 2: CUSTOM ROCKET BUILDER (HANGAR WITH LIVE ROBOTIC & ENGINEER ASSEMBLY) */}
         {activeTab === 'hangar' && (
           <div className="space-y-3">
-            <div className="rounded-2xl border border-[#1B525C] bg-[#081F23] p-3.5">
+            <HangarAssemblyCanvas
+              loadout={save.loadout}
+              selectedSlot={selectedSlot}
+              assemblyPulseId={assemblyPulseId}
+              lastAssembledSlot={lastAssembledSlot}
+            />
+
+            <div className="rounded-2xl border border-[#1B525C] bg-[#081F23] p-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-sm font-black text-white">Hangar Rakit Roket</h2>
-                  <p className="text-[11px] text-zinc-400">
-                    Pasang komponen per bagian. Naikkan Level Agensi untuk membuka roket antarplanet!
+                  <h2 className="text-xs font-black text-white">VAB Hangar Perakitan Roket</h2>
+                  <p className="text-[10px] text-zinc-400">
+                    Pilih bagian roket untuk dirakit oleh robot & teknisi VAB.
                   </p>
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] text-zinc-400">Jangkauan Rakit</span>
-                  <div className="text-sm font-black text-[#64F7B8]">
+                  <span className="text-[10px] text-zinc-400">Daya Jangkau</span>
+                  <div className="text-xs font-black text-[#64F7B8]">
                     {formatAltitude(specs.effectiveMaxKm)}
                   </div>
                 </div>
               </div>
 
-              <div className="mt-3 grid grid-cols-4 gap-1.5 text-center text-[10px]">
+              <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-center text-[10px]">
                 <div className="rounded-lg bg-[#051417] p-1.5">
                   <span className="text-zinc-400">Massa</span>
                   <div className="font-black text-white">{specs.totalMassTon}t</div>
@@ -1024,13 +1189,19 @@ export default function NalarSpaceGame({
                 </div>
                 <div className="rounded-lg bg-[#051417] p-1.5">
                   <span className="text-zinc-400">TWR</span>
-                  <div className={`font-black ${specs.canLiftOff ? 'text-[#64F7B8]' : 'text-rose-400'}`}>
+                  <div
+                    className={`font-black ${
+                      specs.canLiftOff ? 'text-[#64F7B8]' : 'text-rose-400'
+                    }`}
+                  >
                     {specs.twr}x
                   </div>
                 </div>
                 <div className="rounded-lg bg-[#051417] p-1.5">
-                  <span className="text-zinc-400">2-Stage</span>
-                  <div className="font-black text-amber-300">{specs.hasStage2 ? 'YA' : 'TIDAK'}</div>
+                  <span className="text-zinc-400">Landing</span>
+                  <div className="truncate font-black text-amber-300">
+                    {specs.usesParachuteOnly ? 'Parasut' : 'SpaceX'}
+                  </div>
                 </div>
               </div>
             </div>
@@ -1049,7 +1220,10 @@ export default function NalarSpaceGame({
                 <button
                   key={sl.id}
                   type="button"
-                  onClick={() => setSelectedSlot(sl.id)}
+                  onClick={() => {
+                    spaceSound.playUiClick(680);
+                    setSelectedSlot(sl.id);
+                  }}
                   className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-extrabold transition ${
                     selectedSlot === sl.id
                       ? 'bg-[#64F7B8] text-[#05181B]'
@@ -1061,7 +1235,7 @@ export default function NalarSpaceGame({
               ))}
             </div>
 
-            {/* Parts List for Selected Slot */}
+            {/* Parts List */}
             <div className="space-y-2">
               {ROCKET_PARTS.filter((p) => p.slot === selectedSlot).map((part) => {
                 const isEquipped = save.loadout[selectedSlot] === part.id;
@@ -1100,7 +1274,7 @@ export default function NalarSpaceGame({
                           )}
                           <span className="text-zinc-400">{part.massTon} ton</span>
                           {part.payloadKind !== 'none' && (
-                            <span className="text-amber-300 uppercase">
+                            <span className="uppercase text-amber-300">
                               Muatan: {part.payloadKind}
                             </span>
                           )}
@@ -1124,7 +1298,7 @@ export default function NalarSpaceGame({
                             onClick={() => handleBuyOrEquipPart(part.id)}
                             className="rounded-xl bg-[#64F7B8] px-3 py-1.5 text-[11px] font-black text-[#05181B]"
                           >
-                            {isUnlocked ? 'Pasang' : formatAgencyCash(part.cost)}
+                            {isUnlocked ? 'Rakit' : formatAgencyCash(part.cost)}
                           </button>
                         )}
                       </div>
@@ -1136,13 +1310,13 @@ export default function NalarSpaceGame({
           </div>
         )}
 
-        {/* TAB 3: CONTRACTS (SATELIT & ASTRONOT) */}
+        {/* TAB 3: CONTRACTS */}
         {activeTab === 'contracts' && (
           <div className="space-y-3">
             <div className="rounded-2xl border border-[#1B525C] bg-[#081F23] p-3.5">
               <h2 className="text-sm font-black text-white">Papan Kontrak Agensi</h2>
               <p className="mt-0.5 text-[11px] text-zinc-400">
-                Pilih kontrak peluncuran Satelit atau misi Astronot, rakit roket yang sesuai di Hangar, lalu luncurkan!
+                Pilih kontrak peluncuran Satelit atau misi Astronot, rakit roket di Hangar, lalu luncurkan!
               </p>
             </div>
 
@@ -1194,6 +1368,7 @@ export default function NalarSpaceGame({
                       <button
                         type="button"
                         onClick={() => {
+                          spaceSound.playUiClick(740);
                           commitSave((prev) => ({ ...prev, activeContractId: ctr.id }));
                           setActiveTab('launchpad');
                           showNotice(`Kontrak "${ctr.title}" diaktifkan!`);
@@ -1235,6 +1410,7 @@ export default function NalarSpaceGame({
                           'Unlock Research Slot 3 NalarSpace',
                           'nalar-space'
                         );
+                        spaceSound.playSuccessFanfare();
                         setLivePortalCoins(nextCoins);
                         onCoinsChanged?.(nextCoins);
                         commitSave((prev) => ({ ...prev, researchSlotsUnlocked: 3 }));
@@ -1251,14 +1427,16 @@ export default function NalarSpaceGame({
                 )}
               </div>
 
-              {/* Active Parallel Research Slots */}
               {save.activeResearch.length > 0 && (
                 <div className="mt-3 space-y-2">
                   {save.activeResearch.map((job) => {
                     const node = RESEARCH_NODES.find((n) => n.id === job.nodeId);
                     const totalMs = Math.max(1, job.endsAtMs - job.startedAtMs);
                     const remSec = Math.max(0, Math.ceil((job.endsAtMs - nowMs) / 1000));
-                    const pct = Math.min(100, Math.max(0, ((nowMs - job.startedAtMs) / totalMs) * 100));
+                    const pct = Math.min(
+                      100,
+                      Math.max(0, ((nowMs - job.startedAtMs) / totalMs) * 100)
+                    );
                     return (
                       <div
                         key={job.nodeId}
@@ -1416,6 +1594,7 @@ export default function NalarSpaceGame({
                           <button
                             type="button"
                             onClick={() => {
+                              spaceSound.playUiClick(740);
                               commitSave((prev) => ({ ...prev, selectedDestinationId: ms.id }));
                               setActiveTab('launchpad');
                               showNotice(`Tujuan ditetapkan ke ${ms.name}`);
@@ -1452,7 +1631,10 @@ export default function NalarSpaceGame({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                spaceSound.playUiClick(620);
+                setActiveTab(tab.id);
+              }}
               className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-extrabold transition ${
                 active ? 'bg-[#64F7B8]/15 text-[#64F7B8]' : 'text-zinc-400 hover:text-zinc-200'
               }`}

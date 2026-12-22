@@ -632,6 +632,13 @@ export function computeRocketSpecs(
   const effectiveMaxKm = canLiftOff ? Math.max(2, Math.round(baseMaxKm * rangeMultiplier)) : 0;
 
   const fuelCapacity = parts.reduce((sum, p) => sum + p.fuelCapacity, 0);
+  // Roket kecil eksperimen atmosfer (<= 25 KM & single stage) memakai parasut;
+  // roket orbital & berat (> 25 KM atau 2-stage / reusable booster) memakai SpaceX propulsive landing!
+  const usesParachuteOnly =
+    effectiveMaxKm <= 25 &&
+    !upper.hasStage2 &&
+    booster.id === 'booster-chute' &&
+    nose.payloadKind === 'none';
   const buildCost = Math.round(parts.reduce((sum, p) => sum + p.cost, 0) * 0.12);
 
   return {
@@ -645,6 +652,7 @@ export function computeRocketSpecs(
     hasStage2: Boolean(upper.hasStage2),
     hasHeatShield: Boolean(nose.hasHeatShield),
     hasRecovery: Boolean(booster.hasRecovery),
+    usesParachuteOnly,
     buildCost,
   };
 }
