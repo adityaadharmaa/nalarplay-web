@@ -1035,858 +1035,649 @@ export default function NalarSpaceGame({
     !telemetry.satelliteDeployed &&
     (specs.payloadKind === 'satellite' || specs.payloadKind === 'lander');
 
+  const PANEL = 'rounded-3xl border border-cyan-400/20 bg-slate-900/65 backdrop-blur-xl';
+  const TILE = 'rounded-2xl border border-white/5 bg-slate-950/60';
+  const LABEL = 'text-[9px] font-semibold uppercase tracking-widest text-slate-400';
+  const NUM = 'font-mono tabular-nums';
+  const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300';
+  const PRESS = `transition active:translate-y-px active:scale-[0.99] disabled:active:scale-100 ${FOCUS}`;
+  const BTN_PRIMARY = `${PRESS} inline-flex items-center justify-center gap-2 rounded-2xl bg-cyan-400 font-bold text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.25)]`;
+  const BTN_GHOST = `${PRESS} inline-flex items-center justify-center gap-2 rounded-2xl border border-cyan-400/25 bg-cyan-400/5 font-semibold text-cyan-200`;
+
+  const fitUi = {
+    optimal: { badge: 'IDEAL', chip: 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300', bar: 'bg-emerald-400' },
+    overkill: { badge: 'OVERKILL', chip: 'border-amber-400/40 bg-amber-400/10 text-amber-300', bar: 'bg-amber-400' },
+    invalid: { badge: 'KURANG', chip: 'border-rose-400/40 bg-rose-400/10 text-rose-300', bar: 'bg-rose-500' },
+  }[contractFit.status];
+
+  const fitChip = (
+    <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[9px] font-bold tracking-widest ${fitUi.chip}`}>
+      {fitUi.badge}
+    </span>
+  );
+
+  const payloadName = { satellite: 'Satelit', crew: 'Astronot', lander: 'Lander', none: 'Kosong' }[specs.payloadKind];
+
+  const flightStatus =
+    telemetry.phase === 'countdown'
+      ? `Hitung mundur peluncuran: T-${Math.ceil(telemetry.countdownSec)} detik`
+      : telemetry.phase === 'stage_sep'
+        ? 'Pemisahan Stage 1 & booster. Mesin vakum Stage 2 menyala.'
+        : telemetry.phase === 'orbiting'
+          ? `Mengorbit Bumi di ${formatAltitude(telemetry.altitudeKm)} (${Math.round(telemetry.orbitProgress * 100)}% putaran)`
+          : telemetry.phase === 'deploying'
+            ? 'Fairing terbuka. Satelit meluncur ke lintasan orbit.'
+            : telemetry.phase === 'landing_burn'
+              ? 'Landing burn aktif. Kaki pendarat membentang di atas drone ship.'
+              : telemetry.phase === 'reentry'
+                ? telemetry.usesParachuteOnly
+                  ? 'Parasut mengembang untuk pendaratan lembut.'
+                  : 'Booster memasuki atmosfer menuju drone ship.'
+                : `Mendaki menuju target ${formatAltitude(Math.min(telemetry.maxPossibleKm, telemetry.targetAltitudeKm))}`;
+
+  const corners = (children: React.ReactNode) => (
+    <div className="relative p-1.5">
+      {[
+        'left-0 top-0 rounded-tl-xl border-l-2 border-t-2',
+        'right-0 top-0 rounded-tr-xl border-r-2 border-t-2',
+        'bottom-0 left-0 rounded-bl-xl border-b-2 border-l-2',
+        'bottom-0 right-0 rounded-br-xl border-b-2 border-r-2',
+      ].map((pos) => (
+        <span key={pos} aria-hidden className={`pointer-events-none absolute h-5 w-5 border-cyan-400/70 ${pos}`} />
+      ))}
+      {children}
+    </div>
+  );
+
+  const bar = (pct: number, fill: string, height = 'h-1.5') => (
+    <div className={`${height} w-full overflow-hidden rounded-full bg-slate-800/80`}>
+      <div className={`h-full rounded-full transition-all duration-300 ${fill}`} style={{ width: `${pct}%` }} />
+    </div>
+  );
+
+  const rewards = (cash: number, xp: number, coins: number) => (
+    <div className={`${TILE} grid grid-cols-3 divide-x divide-white/5 py-2 text-center`}>
+      <div>
+        <div className={LABEL}>Dana</div>
+        <div className={`${NUM} text-sm font-bold text-emerald-300`}>+{formatAgencyCash(cash)}</div>
+      </div>
+      <div>
+        <div className={LABEL}>XP</div>
+        <div className={`${NUM} text-sm font-bold text-cyan-300`}>+{xp}</div>
+      </div>
+      <div>
+        <div className={LABEL}>Koin</div>
+        <div className={`${NUM} text-sm font-bold text-amber-300`}>+{coins}</div>
+      </div>
+    </div>
+  );
+
+  const sectionHead = (title: string, sub: string, aside?: React.ReactNode) => (
+    <div className="flex items-end justify-between gap-3 px-1">
+      <div>
+        <h2 className="text-lg font-bold tracking-tight text-white">{title}</h2>
+        <p className="text-[11px] leading-relaxed text-slate-400">{sub}</p>
+      </div>
+      {aside}
+    </div>
+  );
+
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-[#041012] text-white">
-      {/* Top Agency Header */}
-      <header className="sticky top-0 z-30 border-b border-[#16464F] bg-[#06181B]/95 px-3.5 py-2.5 backdrop-blur-md">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleExitGame}
-              className="inline-flex items-center gap-1 rounded-xl border border-[#1E5964] bg-[#0B2A30] px-2.5 py-1.5 text-xs font-extrabold text-[#64F7B8]"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Portal</span>
+    <div className="mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-[#030712] bg-[radial-gradient(ellipse_at_top,#060D1A,#030712_70%)] text-slate-100">
+      {/* Top Command Bar */}
+      <header className="sticky top-0 z-30 border-b border-cyan-400/20 bg-[#060D1A]/85 pt-[env(safe-area-inset-top,0px)] backdrop-blur-xl">
+        <div className="space-y-2.5 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={handleExitGame} className={`${BTN_GHOST} h-9 px-3 text-xs`}>
+              <ArrowLeft className="h-4 w-4" />
+              Portal
             </button>
-
-            <button
-              type="button"
-              onClick={toggleSound}
-              aria-label="Toggle Sound"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-xl border border-[#1E5964] bg-[#0B2A30] text-cyan-300"
-            >
-              {muted ? (
-                <VolumeX className="h-3.5 w-3.5 text-rose-400" />
-              ) : (
-                <Volume2 className="h-3.5 w-3.5" />
-              )}
+            <button type="button" onClick={toggleSound} aria-label={muted ? 'Nyalakan suara' : 'Matikan suara'} className={`${BTN_GHOST} h-9 w-9`}>
+              {muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4" />}
             </button>
+            <div className="ml-auto flex items-center gap-1.5">
+              <div className={`${NUM} flex h-9 items-center rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 text-xs font-bold text-emerald-300`}>
+                {formatAgencyCash(save.cash)}
+              </div>
+              <div className={`${NUM} flex h-9 items-center gap-1.5 rounded-full border border-amber-400/25 bg-amber-400/10 px-3 text-xs font-bold text-amber-300`}>
+                <Coins className="h-3.5 w-3.5" />
+                {livePortalCoins.toLocaleString('id-ID')}
+              </div>
+            </div>
           </div>
-
-          <div className="min-w-0 text-center">
-            <div className="flex items-center justify-center gap-1.5">
-              <span className="rounded bg-[#64F7B8]/20 px-1.5 py-0.5 text-[10px] font-black text-[#64F7B8]">
-                LV.{save.level} {save.level >= 10 ? 'MAX' : ''}
-              </span>
-              <h1 className="truncate text-xs font-black tracking-wide text-white">
-                {save.agencyName}
-              </h1>
+          <div className="flex items-center gap-2.5">
+            <span className={`${NUM} shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-2 py-1 text-[11px] font-bold text-cyan-300`}>
+              LV.{save.level}{save.level >= 10 ? ' MAX' : ''}
+            </span>
+            <div className="min-w-0 flex-1">
+              <h1 className="truncate text-sm font-bold text-white">{save.agencyName}</h1>
+              <p className="truncate text-[10px] text-slate-400">
+                {currentLevelTier.zoneName} ({currentLevelTier.maxRangeHint})
+              </p>
             </div>
-            <p className="truncate text-[10px] text-zinc-400">
-              {currentLevelTier.zoneName} ({currentLevelTier.maxRangeHint})
-            </p>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-2 py-1 text-[11px] font-black text-[#64F7B8]">
-              {formatAgencyCash(save.cash)}
-            </div>
-            <div className="flex items-center gap-1 rounded-xl border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-[10px] font-black text-amber-300">
-              <Coins className="h-3 w-3" />
-              <span>{livePortalCoins.toLocaleString('id-ID')}</span>
-            </div>
+            <span className={`${NUM} shrink-0 text-[10px] text-slate-400`}>
+              {nextLevelTier ? `${save.xp}/${nextLevelTier.xpRequired} XP` : 'XP MAKS'}
+            </span>
           </div>
         </div>
-
-        {/* XP Bar */}
-        <div className="mt-2 flex items-center gap-2 text-[10px]">
-          <span className="font-bold text-zinc-400">XP</span>
-          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#0C2B30]">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#64F7B8] to-cyan-400 transition-all"
-              style={{ width: `${xpProgressPct}%` }}
-            />
-          </div>
-          <span className="font-mono font-bold text-cyan-300">
-            {nextLevelTier ? `${save.xp}/${nextLevelTier.xpRequired}` : 'MAX LEVEL'}
-          </span>
-        </div>
+        {bar(xpProgressPct, 'bg-gradient-to-r from-cyan-400 to-emerald-400', 'h-0.5')}
       </header>
 
-      {/* Toast Feedback */}
       {toast && (
-        <div className="mx-3.5 mt-2.5 rounded-xl border border-[#64F7B8]/40 bg-[#0A2E35] px-3 py-2 text-xs font-bold text-[#64F7B8] shadow-lg">
-          {toast}
+        <div role="status" className="pointer-events-none fixed inset-x-0 bottom-[calc(6.5rem+env(safe-area-inset-bottom,0px))] z-40 mx-auto max-w-[480px] px-4">
+          <div className="rounded-2xl border border-cyan-400/40 bg-slate-900/95 px-4 py-3 text-xs font-semibold text-cyan-100 shadow-[0_0_24px_rgba(34,211,238,0.15)] backdrop-blur-xl">
+            {toast}
+          </div>
         </div>
       )}
 
-      {/* Main Content Area */}
-      <main className="flex-1 space-y-3.5 px-3.5 pb-24 pt-3">
-        {/* TAB 1: LAUNCHPAD & FLIGHT */}
+      <main className="flex-1 space-y-4 px-4 pb-32 pt-4">
         {activeTab === 'launchpad' && (
           <>
-            <SpaceFlightCanvas
-              loadout={save.loadout}
-              telemetry={telemetry}
-              destinationName={activeContract?.title || selectedMilestone.name}
-              satellitesInOrbit={save.satellitesInOrbit}
-            />
+            {corners(
+              <SpaceFlightCanvas
+                loadout={save.loadout}
+                telemetry={telemetry}
+                destinationName={activeContract?.title || selectedMilestone.name}
+                satellitesInOrbit={save.satellitesInOrbit}
+              />
+            )}
 
-            {/* Active Contract Banner + Fit Badge */}
-            {activeContract && (
-              <div className="rounded-2xl border border-[#1B525C] bg-[#081F23] p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded bg-cyan-400/15 px-1.5 py-0.5 text-[9px] font-black uppercase text-cyan-300">
-                        {activeContract.type === 'satellite'
-                          ? 'Kontrak Satelit'
-                          : activeContract.type === 'astronaut'
-                            ? 'Misi Astronot'
-                            : 'Kontrak Kargo'}
-                      </span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
-                          contractFit.status === 'optimal'
-                            ? 'bg-emerald-500/20 text-[#64F7B8]'
-                            : contractFit.status === 'overkill'
-                              ? 'bg-amber-400/20 text-amber-300'
-                              : 'bg-rose-500/20 text-rose-300'
-                        }`}
-                      >
-                        {contractFit.label}
-                      </span>
-                    </div>
-                    <h3 className="mt-1 text-xs font-black text-white">{activeContract.title}</h3>
-                    <p className="mt-0.5 text-[11px] text-zinc-400">{activeContract.description}</p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="text-xs font-black text-[#64F7B8]">
-                      +{formatAgencyCash(activeContract.rewardCash)}
-                    </div>
-                    <div className="text-[10px] font-bold text-amber-300">
-                      +{activeContract.rewardPortalCoins} Koin
-                    </div>
-                  </div>
+            {isFlying && (
+              <section className={`${PANEL} space-y-3 p-4`} aria-live="polite">
+                <div className="flex items-start gap-2.5">
+                  <span className="mt-1 h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400 motion-reduce:animate-none" />
+                  <p className="text-xs font-semibold leading-relaxed text-cyan-100">{flightStatus}</p>
                 </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    ['Altitud', formatAltitude(telemetry.altitudeKm)],
+                    ['Kecepatan', `${telemetry.velocityKmS.toFixed(2)} km/s`],
+                    ['Bahan bakar', `${Math.round(telemetry.fuelPct)}%`],
+                  ].map(([k, v]) => (
+                    <div key={k} className={`${TILE} p-2.5`}>
+                      <div className={LABEL}>{k}</div>
+                      <div className={`${NUM} mt-1 truncate text-sm font-bold text-white`}>{v}</div>
+                    </div>
+                  ))}
+                </div>
+                {bar(telemetry.fuelPct, 'bg-emerald-400')}
+              </section>
+            )}
 
+            {telemetry.phase === 'landed' && telemetry.outcomeTitle && (
+              <section className={`rounded-3xl border p-4 ${telemetry.outcomeSuccess ? 'border-emerald-400/40 bg-emerald-400/10' : 'border-amber-400/40 bg-amber-400/10'}`}>
+                <h3 className={`text-sm font-bold ${telemetry.outcomeSuccess ? 'text-emerald-300' : 'text-amber-300'}`}>
+                  {telemetry.outcomeTitle}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">{telemetry.outcomeSummary}</p>
+                <button type="button" onClick={handleResetPad} className={`${BTN_GHOST} mt-3 w-full py-2.5 text-xs`}>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Siapkan roket
+                </button>
+              </section>
+            )}
+
+            {canDeploySatNow && (
+              <button type="button" onClick={handleDeploySatellite} className={`${PRESS} flex w-full animate-pulse items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-emerald-400 py-4 text-sm font-black tracking-wider text-slate-950 shadow-[0_0_32px_rgba(52,211,153,0.45)] motion-reduce:animate-none`}>
+                <Satellite className="h-5 w-5" />
+                DEPLOY SATELIT · {formatAltitude(telemetry.altitudeKm)}
+              </button>
+            )}
+
+            {!isFlying && (
+              <div className="flex gap-2.5">
+                <button type="button" onClick={handleLaunchRocket} className={`${BTN_PRIMARY} min-h-[60px] flex-1 px-3`}>
+                  <Flame className="h-5 w-5" />
+                  <span className="text-left leading-tight">
+                    <span className="block text-sm font-black tracking-wider">LUNCURKAN ROKET</span>
+                    <span className={`${NUM} block text-[10px] font-semibold opacity-70`}>Biaya {formatAgencyCash(specs.buildCost)}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    spaceSound.playUiClick(680);
+                    setActiveTab('hangar');
+                  }}
+                  className={`${BTN_GHOST} flex-col !gap-1 px-4 text-[10px]`}
+                >
+                  <Wrench className="h-4 w-4" />
+                  Rakit
+                </button>
+              </div>
+            )}
+
+            {activeContract && (
+              <section className={`${PANEL} space-y-3 p-4`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className={LABEL}>
+                    {activeContract.type === 'satellite' ? 'Kontrak satelit' : activeContract.type === 'astronaut' ? 'Misi astronot' : 'Kontrak kargo'}
+                  </span>
+                  {fitChip}
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white">{activeContract.title}</h3>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{activeContract.description}</p>
+                </div>
+                {rewards(activeContract.rewardCash, activeContract.rewardXp, activeContract.rewardPortalCoins)}
                 {!isFlying && contractFit.status !== 'optimal' && (
-                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-400/10 px-2.5 py-1.5">
-                    <span className="text-[10px] font-bold text-amber-200">
-                      {contractFit.detail}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleAutoBuildForContract}
-                      className="shrink-0 rounded-lg bg-[#64F7B8] px-2 py-1 text-[10px] font-black text-[#05181B]"
-                    >
+                  <div className={`flex items-center gap-3 rounded-2xl border p-2.5 ${fitUi.chip}`}>
+                    <span className="flex-1 text-[10px] leading-relaxed">{contractFit.detail}</span>
+                    <button type="button" onClick={handleAutoBuildForContract} className={`${BTN_PRIMARY} shrink-0 px-3 py-2 text-[11px]`}>
+                      <Sparkles className="h-3.5 w-3.5" />
                       Auto-Build
                     </button>
                   </div>
                 )}
-              </div>
+              </section>
             )}
 
-            {/* Rocket Readiness Strip */}
             <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-xl border border-[#16464F] bg-[#07191C] p-2.5">
-                <div className="text-[10px] text-zinc-400">Target / Maks</div>
-                <div className="mt-0.5 truncate text-xs font-black text-[#64F7B8]">
-                  {formatAltitude(activeContract?.targetAltitudeKm || specs.effectiveMaxKm)}
+              {[
+                ['Target', formatAltitude(activeContract?.targetAltitudeKm || specs.effectiveMaxKm), 'text-cyan-300'],
+                ['Mendarat', specs.usesParachuteOnly ? 'Parasut' : 'Propulsif', 'text-emerald-300'],
+                ['Muatan', payloadName, specs.payloadKind === 'none' ? 'text-slate-400' : 'text-amber-300'],
+              ].map(([k, v, color]) => (
+                <div key={k} className={`${TILE} p-3`}>
+                  <div className={LABEL}>{k}</div>
+                  <div className={`${NUM} mt-1 truncate text-xs font-bold ${color}`}>{v}</div>
                 </div>
-              </div>
-              <div className="rounded-xl border border-[#16464F] bg-[#07191C] p-2.5">
-                <div className="text-[10px] text-zinc-400">Sistem Mendarat</div>
-                <div className="mt-0.5 truncate text-xs font-black text-cyan-300">
-                  {specs.usesParachuteOnly ? 'Parasut Awan' : 'SpaceX Propulsive'}
-                </div>
-              </div>
-              <div className="rounded-xl border border-[#16464F] bg-[#07191C] p-2.5">
-                <div className="text-[10px] text-zinc-400">Muatan Aktif</div>
-                <div className="mt-0.5 truncate text-xs font-black text-amber-300">
-                  {specs.payloadKind === 'satellite'
-                    ? 'Satelit'
-                    : specs.payloadKind === 'crew'
-                      ? 'Astronot'
-                      : specs.payloadKind === 'lander'
-                        ? 'Lander'
-                        : 'Kosong'}
-                </div>
-              </div>
+              ))}
             </div>
 
-            {/* Flight Outcome Card */}
-            {telemetry.phase === 'landed' && telemetry.outcomeTitle && (
-              <div
-                className={`rounded-2xl border p-3.5 ${
-                  telemetry.outcomeSuccess
-                    ? 'border-[#64F7B8]/50 bg-[#082A2F]'
-                    : 'border-amber-400/40 bg-[#23190B]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-black text-white">{telemetry.outcomeTitle}</h3>
-                  <button
-                    type="button"
-                    onClick={handleResetPad}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#64F7B8] px-2.5 py-1 text-[11px] font-black text-[#05181B]"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    Siapkan Roket
-                  </button>
+            <div className={`${PANEL} grid grid-cols-3 divide-x divide-white/5 py-3 text-center`}>
+              {[
+                ['Rekor', formatAltitude(save.highestAltitudeKm)],
+                ['Satelit', save.satellitesInOrbit],
+                ['Astronot', save.astronautsReturned],
+              ].map(([k, v]) => (
+                <div key={k}>
+                  <div className={LABEL}>{k}</div>
+                  <div className={`${NUM} mt-1 text-sm font-bold text-white`}>{v}</div>
                 </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-zinc-300">
-                  {telemetry.outcomeSummary}
-                </p>
-              </div>
-            )}
-
-            {/* Primary Action Buttons */}
-            <div className="space-y-2">
-              {canDeploySatNow && (
-                <button
-                  type="button"
-                  onClick={handleDeploySatellite}
-                  className="flex w-full animate-pulse items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-[#64F7B8] py-3 text-xs font-black text-[#05181B] shadow-lg"
-                >
-                  <Satellite className="h-4 w-4" />
-                  <span>DEPLOY SATELIT DI ORBIT ({formatAltitude(telemetry.altitudeKm)})!</span>
-                </button>
-              )}
-
-              {!isFlying ? (
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handleLaunchRocket}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#64F7B8] to-[#2DD4BF] py-3.5 text-xs font-black text-[#05181B] shadow-[0_8px_24px_rgba(100,247,184,0.28)]"
-                  >
-                    <Flame className="h-4 w-4" />
-                    <span>LUNCURKAN ROKET ({formatAgencyCash(specs.buildCost)})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      spaceSound.playUiClick(680);
-                      setActiveTab('hangar');
-                    }}
-                    className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#1E5964] bg-[#0A252A] px-4 py-3.5 text-xs font-extrabold text-[#64F7B8]"
-                  >
-                    <Wrench className="h-4 w-4" />
-                    <span>Rakit</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-cyan-400/30 bg-[#082026] p-3 text-center text-xs font-bold text-cyan-300">
-                  {telemetry.phase === 'countdown'
-                    ? `Hitung Mundur Peluncuran: T-${Math.ceil(telemetry.countdownSec)} detik...`
-                    : telemetry.phase === 'stage_sep'
-                      ? 'Pemisahan Stage 1 & Booster! Menyalakan mesin vakum Stage 2...'
-                      : telemetry.phase === 'orbiting'
-                        ? `Mengorbit Bumi di ${formatAltitude(telemetry.altitudeKm)} (${Math.round(telemetry.orbitProgress * 100)}% putaran)...`
-                        : telemetry.phase === 'deploying'
-                          ? 'Fairing terbuka! Satelit meluncur keluar menuju lintasan orbit...'
-                          : telemetry.phase === 'landing_burn'
-                            ? 'SpaceX Landing Burn aktif! Kaki pendarat membentang di atas Drone Ship...'
-                            : telemetry.phase === 'reentry'
-                              ? telemetry.usesParachuteOnly
-                                ? 'Parasut eksperimen mengembang untuk pendaratan lembut...'
-                                : 'Booster kembali memasuki atmosfer menuju Offshore Drone Ship...'
-                              : `Roket mendaki mulus menuju target ${formatAltitude(Math.min(telemetry.maxPossibleKm, telemetry.targetAltitudeKm))}...`}
-                </div>
-              )}
-            </div>
-
-            {/* Agency Quick Stats */}
-            <div className="flex items-center justify-between rounded-2xl border border-[#143D44] bg-[#06181B] px-3.5 py-2.5 text-[11px] text-zinc-400">
-              <span>
-                Rekor: <strong className="text-white">{formatAltitude(save.highestAltitudeKm)}</strong>
-              </span>
-              <span>
-                Satelit: <strong className="text-cyan-300">{save.satellitesInOrbit}</strong>
-              </span>
-              <span>
-                Astronot: <strong className="text-amber-300">{save.astronautsReturned}</strong>
-              </span>
+              ))}
             </div>
           </>
         )}
 
-        {/* TAB 2: CUSTOM ROCKET BUILDER (HANGAR WITH AUTO-BUILD & OVERKILL INDICATOR) */}
         {activeTab === 'hangar' && (
-          <div className="space-y-3">
-            <HangarAssemblyCanvas
-              loadout={save.loadout}
-              selectedSlot={selectedSlot}
-              assemblyPulseId={assemblyPulseId}
-              lastAssembledSlot={lastAssembledSlot}
-            />
+          <>
+            {corners(
+              <HangarAssemblyCanvas
+                loadout={save.loadout}
+                selectedSlot={selectedSlot}
+                assemblyPulseId={assemblyPulseId}
+                lastAssembledSlot={lastAssembledSlot}
+              />
+            )}
 
-            {/* Contract Fit & Anti-Overkill Gauge Card */}
-            <div className="rounded-2xl border border-[#1B525C] bg-[#081F23] p-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <h2 className="text-xs font-black text-white">Indikator Kesesuaian Kontrak</h2>
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
-                        contractFit.status === 'optimal'
-                          ? 'bg-emerald-500/20 text-[#64F7B8]'
-                          : contractFit.status === 'overkill'
-                            ? 'bg-amber-400/20 text-amber-300'
-                            : 'bg-rose-500/20 text-rose-300'
-                      }`}
-                    >
-                      {contractFit.label}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[10px] leading-relaxed text-zinc-300">
-                    {contractFit.detail}
-                  </p>
-                </div>
+            <section className={`${PANEL} space-y-3 p-4`}>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-white">Kesesuaian kontrak</h2>
+                {fitChip}
               </div>
-
-              {/* Visual Range vs Target Gauge */}
+              <p className="text-[11px] leading-relaxed text-slate-400">{contractFit.detail}</p>
               {activeContract && (
-                <div className="mt-2.5">
-                  <div className="flex justify-between text-[10px] font-bold">
-                    <span className="text-zinc-400">
-                      Jangkauan Roket: <strong className="text-white">{formatAltitude(specs.effectiveMaxKm)}</strong>
-                    </span>
-                    <span className="text-cyan-300">
-                      Target Kontrak: {formatAltitude(activeContract.targetAltitudeKm)}
-                    </span>
+                <div>
+                  <div className="mb-2 flex justify-between gap-2">
+                    <div>
+                      <div className={LABEL}>Jangkauan roket</div>
+                      <div className={`${NUM} text-base font-bold text-white`}>{formatAltitude(specs.effectiveMaxKm)}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className={LABEL}>Target</div>
+                      <div className={`${NUM} text-base font-bold text-cyan-300`}>{formatAltitude(activeContract.targetAltitudeKm)}</div>
+                    </div>
                   </div>
-                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[#051417]">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        contractFit.status === 'optimal'
-                          ? 'bg-[#64F7B8]'
-                          : contractFit.status === 'overkill'
-                            ? 'bg-amber-400'
-                            : 'bg-rose-500'
-                      }`}
-                      style={{
-                        width: `${Math.min(100, Math.max(8, (specs.effectiveMaxKm / Math.max(1, activeContract.targetAltitudeKm * 1.5)) * 100))}%`,
-                      }}
-                    />
+                  <div className="relative">
+                    {bar(Math.min(100, Math.max(8, (specs.effectiveMaxKm / Math.max(1, activeContract.targetAltitudeKm * 1.5)) * 100)), fitUi.bar, 'h-2.5')}
+                    {/* Penanda target: skala gauge = 150% target */}
+                    <span aria-hidden className="absolute -top-1 left-[66.67%] h-[18px] w-0.5 rounded bg-white" />
                   </div>
                 </div>
               )}
-
-              {/* Quick Builder Buttons: Auto-Build Optimal vs Manual Reset */}
-              <div className="mt-2.5 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={handleAutoBuildForContract}
-                  className="flex items-center justify-center gap-1.5 rounded-xl bg-[#64F7B8] px-2.5 py-2 text-[11px] font-black text-[#05181B]"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>Auto-Build Kontrak</span>
+              <div className="grid grid-cols-4 gap-1.5 text-center">
+                {[
+                  ['Massa', `${specs.totalMassTon}t`, 'text-white'],
+                  ['Dorong', `${specs.totalThrustKn}kN`, 'text-cyan-300'],
+                  ['TWR', `${specs.twr}x`, specs.canLiftOff ? 'text-emerald-300' : 'text-rose-400'],
+                  ['BBM', formatAgencyCash(specs.buildCost), 'text-amber-300'],
+                ].map(([k, v, color]) => (
+                  <div key={k} className={`${TILE} px-1 py-2.5`}>
+                    <div className={LABEL}>{k}</div>
+                    <div className={`${NUM} mt-1 truncate text-xs font-bold ${color}`}>{v}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <button type="button" onClick={handleAutoBuildForContract} className={`${BTN_PRIMARY} flex-1 py-2.5 text-xs`}>
+                  <Sparkles className="h-4 w-4" />
+                  Auto-Build Kontrak
                 </button>
-                <button
-                  type="button"
-                  onClick={handleResetToStarterBuild}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-[#1E5964] bg-[#0B2A30] px-2.5 py-2 text-[11px] font-extrabold text-zinc-200"
-                >
+                <button type="button" onClick={handleResetToStarterBuild} className={`${BTN_GHOST} px-4 py-2.5 text-xs`}>
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Rakit dari Awal</span>
+                  Reset
                 </button>
               </div>
+            </section>
 
-              {/* Telemetry Specs Grid */}
-              <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-center text-[10px]">
-                <div className="rounded-lg bg-[#051417] p-1.5">
-                  <span className="text-zinc-400">Massa</span>
-                  <div className="font-black text-white">{specs.totalMassTon}t</div>
-                </div>
-                <div className="rounded-lg bg-[#051417] p-1.5">
-                  <span className="text-zinc-400">Dorong</span>
-                  <div className="font-black text-cyan-300">{specs.totalThrustKn}kN</div>
-                </div>
-                <div className="rounded-lg bg-[#051417] p-1.5">
-                  <span className="text-zinc-400">TWR</span>
-                  <div
-                    className={`font-black ${
-                      specs.canLiftOff ? 'text-[#64F7B8]' : 'text-rose-400'
-                    }`}
-                  >
-                    {specs.twr}x
-                  </div>
-                </div>
-                <div className="rounded-lg bg-[#051417] p-1.5">
-                  <span className="text-zinc-400">Bahan Bakar</span>
-                  <div className="truncate font-black text-amber-300">
-                    {formatAgencyCash(specs.buildCost)}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Slot Selector */}
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
+            <div className="grid grid-cols-5 gap-1 rounded-2xl border border-cyan-400/20 bg-slate-900/65 p-1 backdrop-blur-xl">
               {(
                 [
-                  { id: 'nose', label: 'Nose / Muatan' },
+                  { id: 'nose', label: 'Muatan' },
                   { id: 'upper', label: 'Stage-2' },
-                  { id: 'core', label: 'Tangki Utama' },
+                  { id: 'core', label: 'Tangki' },
                   { id: 'engine', label: 'Mesin' },
-                  { id: 'booster', label: 'Booster / Kaki' },
+                  { id: 'booster', label: 'Booster' },
                 ] as Array<{ id: RocketPartSlot; label: string }>
               ).map((sl) => (
                 <button
                   key={sl.id}
                   type="button"
+                  aria-pressed={selectedSlot === sl.id}
                   onClick={() => {
                     spaceSound.playUiClick(680);
                     setSelectedSlot(sl.id);
                   }}
-                  className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-extrabold transition ${
-                    selectedSlot === sl.id
-                      ? 'bg-[#64F7B8] text-[#05181B]'
-                      : 'border border-[#184B54] bg-[#081E22] text-zinc-300'
-                  }`}
+                  className={`${PRESS} rounded-xl py-2 text-[10px] font-bold ${selectedSlot === sl.id ? 'bg-cyan-400 text-slate-950' : 'text-slate-400'}`}
                 >
                   {sl.label}
                 </button>
               ))}
             </div>
 
-            {/* Parts List with Contract Suitability Hint */}
-            <div className="space-y-2">
+            <div className="space-y-3">
               {ROCKET_PARTS.filter((p) => p.slot === selectedSlot).map((part) => {
                 const isEquipped = save.loadout[selectedSlot] === part.id;
                 const isUnlocked = save.unlockedParts.includes(part.id);
                 const levelLocked = save.level < part.unlockLevel;
                 const targetKm = activeContract?.targetAltitudeKm ?? 0;
-                const isOverkillPart =
-                  targetKm > 0 && part.maxAltitudeKm > targetKm * 2.5;
+                const isOverkillPart = targetKm > 0 && part.maxAltitudeKm > targetKm * 2.5;
 
                 return (
-                  <div
-                    key={part.id}
-                    className={`rounded-2xl border p-3 transition ${
-                      isEquipped
-                        ? 'border-[#64F7B8] bg-[#0A2D33]'
-                        : levelLocked
-                          ? 'border-[#143D44] bg-[#051417]/80 opacity-75'
-                          : 'border-[#184B54] bg-[#081E22]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className="rounded px-1.5 py-0.5 text-[9px] font-black text-[#05181B]"
-                            style={{ backgroundColor: part.accentColor }}
-                          >
-                            {part.tierLabel}
-                          </span>
-                          <h4 className="truncate text-xs font-black text-white">{part.name}</h4>
-                          {isOverkillPart && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
-                              <AlertTriangle className="h-2.5 w-2.5" />
-                              Overkill
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1 text-[11px] text-zinc-400">{part.description}</p>
-                        <div className="mt-1.5 flex flex-wrap gap-2 text-[10px] font-bold">
-                          <span className="text-[#64F7B8]">
-                            +{formatAltitude(part.maxAltitudeKm)}
-                          </span>
-                          {part.thrustKn > 0 && (
-                            <span className="text-cyan-300">+{part.thrustKn} kN</span>
-                          )}
-                          <span className="text-zinc-400">{part.massTon} ton</span>
-                          {part.payloadKind !== 'none' && (
-                            <span className="uppercase text-amber-300">
-                              Muatan: {part.payloadKind}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="shrink-0">
-                        {levelLocked ? (
-                          <span className="inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[10px] font-bold text-zinc-400">
-                            <Lock className="h-3 w-3" />
-                            Lv.{part.unlockLevel}
-                          </span>
-                        ) : isEquipped ? (
-                          <span className="inline-flex items-center gap-1 rounded-xl bg-[#64F7B8]/20 px-2.5 py-1.5 text-[10px] font-black text-[#64F7B8]">
-                            <CheckCircle2 className="h-3 w-3" />
-                            Terpasang
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleBuyOrEquipPart(part.id)}
-                            className="rounded-xl bg-[#64F7B8] px-3 py-1.5 text-[11px] font-black text-[#05181B]"
-                          >
-                            {isUnlocked ? 'Rakit' : formatAgencyCash(part.cost)}
-                          </button>
-                        )}
-                      </div>
+                  <article key={part.id} className={`rounded-3xl border p-4 backdrop-blur-xl ${isEquipped ? 'border-emerald-400/60 bg-emerald-400/10' : 'border-cyan-400/20 bg-slate-900/65'} ${levelLocked ? 'opacity-60' : ''}`}>
+                    <div className="flex items-center gap-2">
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: part.accentColor }} />
+                      <span className={LABEL}>{part.tierLabel}</span>
+                      {isOverkillPart && (
+                        <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-amber-300">
+                          <AlertTriangle className="h-3 w-3" />
+                          Overkill
+                        </span>
+                      )}
                     </div>
-                  </div>
+                    <h4 className="mt-1.5 text-sm font-bold text-white">{part.name}</h4>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{part.description}</p>
+                    <div className={`${NUM} mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] font-semibold`}>
+                      <span className="text-emerald-300">+{formatAltitude(part.maxAltitudeKm)}</span>
+                      {part.thrustKn > 0 && <span className="text-cyan-300">+{part.thrustKn} kN</span>}
+                      <span className="text-slate-400">{part.massTon} ton</span>
+                      {part.payloadKind !== 'none' && <span className="uppercase text-amber-300">Muatan: {part.payloadKind}</span>}
+                    </div>
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/5 pt-3">
+                      <span className={`${NUM} text-xs font-bold text-slate-300`}>
+                        {isUnlocked ? 'Dimiliki' : formatAgencyCash(part.cost)}
+                      </span>
+                      {levelLocked ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400">
+                          <Lock className="h-3.5 w-3.5" />
+                          Terbuka Lv.{part.unlockLevel}
+                        </span>
+                      ) : isEquipped ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
+                          <CheckCircle2 className="h-4 w-4" />
+                          Terpasang
+                        </span>
+                      ) : (
+                        <button type="button" onClick={() => handleBuyOrEquipPart(part.id)} className={`${BTN_PRIMARY} px-4 py-2 text-[11px]`}>
+                          {isUnlocked ? 'Pasang' : 'Beli & pasang'}
+                        </button>
+                      )}
+                    </div>
+                  </article>
                 );
               })}
             </div>
-          </div>
+          </>
         )}
 
-        {/* TAB 3: CONTRACTS (AUTO-BUILDS OPTIMAL ROCKET WHEN ACCEPTED!) */}
         {activeTab === 'contracts' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-[#1B525C] bg-[#081F23] p-3.5">
-              <h2 className="text-sm font-black text-white">Papan Kontrak Agensi</h2>
-              <p className="mt-0.5 text-[11px] text-zinc-400">
-                Saat mengambil kontrak, roket otomatis dirakit sesuai spesifikasi target (atau ubah manual di Hangar).
-              </p>
-            </div>
-
-            <div className="space-y-2.5">
-              {save.availableContracts.map((ctr) => {
-                const isSelected = activeContract?.id === ctr.id;
-                const isDone = save.completedContractIds.includes(ctr.id);
-                return (
-                  <div
-                    key={ctr.id}
-                    className={`rounded-2xl border p-3.5 transition ${
-                      isSelected
-                        ? 'border-[#64F7B8] bg-[#0A2D33]'
-                        : 'border-[#184B54] bg-[#081E22]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          {ctr.type === 'satellite' ? (
-                            <Satellite className="h-3.5 w-3.5 text-cyan-300" />
-                          ) : ctr.type === 'astronaut' ? (
-                            <Users className="h-3.5 w-3.5 text-amber-300" />
-                          ) : (
-                            <Shield className="h-3.5 w-3.5 text-[#64F7B8]" />
-                          )}
-                          <span className="text-[10px] font-bold text-zinc-400">{ctr.client}</span>
-                          {isDone && (
-                            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-black text-emerald-300">
-                              SELESAI
-                            </span>
-                          )}
-                        </div>
-                        <h3 className="mt-1 text-xs font-black text-white">{ctr.title}</h3>
-                        <p className="mt-0.5 text-[11px] text-zinc-300">{ctr.description}</p>
-                        <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-bold">
-                          <span className="rounded bg-[#051417] px-2 py-0.5 text-cyan-300">
-                            Target: {formatAltitude(ctr.targetAltitudeKm)}
-                          </span>
-                          <span className="rounded bg-[#051417] px-2 py-0.5 text-[#64F7B8]">
-                            +{formatAgencyCash(ctr.rewardCash)}
-                          </span>
-                          <span className="rounded bg-[#051417] px-2 py-0.5 text-amber-300">
-                            +{ctr.rewardXp} XP • +{ctr.rewardPortalCoins} Koin
-                          </span>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const auto = buildOptimalLoadoutForContract(
-                            ctr,
-                            save.unlockedParts,
-                            save.level,
-                            save.cash,
-                            save.researchLevels
-                          );
-                          spaceSound.playAssembleSound();
-                          commitSave((prev) => ({
-                            ...prev,
-                            activeContractId: ctr.id,
-                            cash: auto.loadout
-                              ? Math.max(0, prev.cash - auto.totalBuyCost)
-                              : prev.cash,
-                            unlockedParts: auto.loadout
-                              ? Array.from(
-                                  new Set([
-                                    ...prev.unlockedParts,
-                                    ...auto.partsToBuy.map((p) => p.id),
-                                  ])
-                                )
-                              : prev.unlockedParts,
-                            loadout: auto.loadout ?? prev.loadout,
-                          }));
-                          setActiveTab('launchpad');
-                          showNotice(
-                            auto.loadout
-                              ? `Kontrak "${ctr.title}" aktif & roket otomatis dirakit sesuai target!`
-                              : `Kontrak "${ctr.title}" aktif! Cek Hangar untuk menyesuaikan roket.`
-                          );
-                        }}
-                        className={`shrink-0 rounded-xl px-3 py-2 text-[11px] font-black ${
-                          isSelected
-                            ? 'bg-[#64F7B8] text-[#05181B]'
-                            : 'border border-[#64F7B8]/40 bg-[#0B2E35] text-[#64F7B8]'
-                        }`}
-                      >
-                        {isSelected ? 'Aktif' : 'Ambil'}
-                      </button>
-                    </div>
+          <>
+            {sectionHead('Papan kontrak', 'Ambil kontrak dan roket otomatis dirakit sesuai target. Bisa diubah di Hangar.')}
+            {save.availableContracts.map((ctr) => {
+              const isSelected = activeContract?.id === ctr.id;
+              const isDone = save.completedContractIds.includes(ctr.id);
+              const TypeIcon = ctr.type === 'satellite' ? Satellite : ctr.type === 'astronaut' ? Users : Shield;
+              return (
+                <article key={ctr.id} className={`${PANEL} space-y-3 p-4 ${isSelected ? '!border-emerald-400/60' : ''}`}>
+                  <div className="flex items-center gap-2">
+                    <TypeIcon className="h-4 w-4 text-cyan-300" />
+                    <span className={LABEL}>{ctr.client}</span>
+                    {isDone && <span className="ml-auto text-[9px] font-bold tracking-widest text-emerald-300">SELESAI</span>}
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 4: RESEARCH LAB */}
-        {activeTab === 'research' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-[#1B525C] bg-[#081F23] p-3.5">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-sm font-black text-white">Research Lab</h2>
-                  <p className="text-[11px] text-zinc-400">
-                    Slot Riset Paralel: {save.activeResearch.length} / {save.researchSlotsUnlocked} aktif
-                  </p>
-                </div>
-                {save.researchSlotsUnlocked < 3 && (
+                  <div>
+                    <h3 className="text-sm font-bold text-white">{ctr.title}</h3>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{ctr.description}</p>
+                    <p className={`${NUM} mt-2 text-xs font-bold text-cyan-300`}>Target {formatAltitude(ctr.targetAltitudeKm)}</p>
+                  </div>
+                  {rewards(ctr.rewardCash, ctr.rewardXp, ctr.rewardPortalCoins)}
                   <button
                     type="button"
-                    onClick={async () => {
-                      try {
-                        const nextCoins = await onSpendPortalCoins(
-                          25,
-                          'Unlock Research Slot 3 NalarSpace',
-                          'nalar-space'
-                        );
-                        spaceSound.playSuccessFanfare();
-                        setLivePortalCoins(nextCoins);
-                        onCoinsChanged?.(nextCoins);
-                        commitSave((prev) => ({ ...prev, researchSlotsUnlocked: 3 }));
-                        showNotice('Slot Riset ke-3 berhasil dibuka!');
-                      } catch (err) {
-                        showNotice(err instanceof Error ? err.message : 'Butuh 25 Koin NalarPlay.');
-                      }
+                    onClick={() => {
+                      const auto = buildOptimalLoadoutForContract(ctr, save.unlockedParts, save.level, save.cash, save.researchLevels);
+                      spaceSound.playAssembleSound();
+                      commitSave((prev) => ({
+                        ...prev,
+                        activeContractId: ctr.id,
+                        cash: auto.loadout ? Math.max(0, prev.cash - auto.totalBuyCost) : prev.cash,
+                        unlockedParts: auto.loadout
+                          ? Array.from(new Set([...prev.unlockedParts, ...auto.partsToBuy.map((p) => p.id)]))
+                          : prev.unlockedParts,
+                        loadout: auto.loadout ?? prev.loadout,
+                      }));
+                      setActiveTab('launchpad');
+                      showNotice(
+                        auto.loadout
+                          ? `Kontrak "${ctr.title}" aktif & roket otomatis dirakit sesuai target!`
+                          : `Kontrak "${ctr.title}" aktif! Cek Hangar untuk menyesuaikan roket.`
+                      );
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl bg-amber-400/20 px-2.5 py-1.5 text-[10px] font-black text-amber-300 ring-1 ring-amber-400/40"
+                    className={`${isSelected ? BTN_GHOST : BTN_PRIMARY} w-full py-2.5 text-xs`}
                   >
-                    <Diamond className="h-3 w-3" />
-                    <span>+Slot 3 (25 Koin)</span>
+                    {isSelected ? 'Kontrak aktif' : 'Ambil kontrak'}
                   </button>
-                )}
-              </div>
+                </article>
+              );
+            })}
+          </>
+        )}
 
-              {save.activeResearch.length > 0 && (
-                <div className="mt-3 space-y-2">
-                  {save.activeResearch.map((job) => {
-                    const node = RESEARCH_NODES.find((n) => n.id === job.nodeId);
-                    const totalMs = Math.max(1, job.endsAtMs - job.startedAtMs);
-                    const remSec = Math.max(0, Math.ceil((job.endsAtMs - nowMs) / 1000));
-                    const pct = Math.min(
-                      100,
-                      Math.max(0, ((nowMs - job.startedAtMs) / totalMs) * 100)
-                    );
-                    return (
-                      <div
-                        key={job.nodeId}
-                        className="rounded-xl border border-cyan-400/35 bg-[#051417] p-2.5"
-                      >
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-black text-white">
-                            {node?.name} (Lv.{job.targetLevel})
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-[11px] text-cyan-300">{remSec}d</span>
-                            <button
-                              type="button"
-                              disabled={busyReward}
-                              onClick={() => void handleInstantFinishResearch(job.nodeId)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#64F7B8] px-2 py-0.5 text-[10px] font-black text-[#05181B]"
-                            >
-                              <Zap className="h-2.5 w-2.5" />
-                              5 Koin
-                            </button>
-                          </div>
-                        </div>
-                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#0E2F36]">
-                          <div
-                            className="h-full bg-cyan-400 transition-all"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
+        {activeTab === 'research' && (
+          <>
+            {sectionHead(
+              'Lab riset',
+              `${save.activeResearch.length} dari ${save.researchSlotsUnlocked} slot paralel aktif`,
+              save.researchSlotsUnlocked < 3 ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const nextCoins = await onSpendPortalCoins(25, 'Unlock Research Slot 3 NalarSpace', 'nalar-space');
+                      spaceSound.playSuccessFanfare();
+                      setLivePortalCoins(nextCoins);
+                      onCoinsChanged?.(nextCoins);
+                      commitSave((prev) => ({ ...prev, researchSlotsUnlocked: 3 }));
+                      showNotice('Slot Riset ke-3 berhasil dibuka!');
+                    } catch (err) {
+                      showNotice(err instanceof Error ? err.message : 'Butuh 25 Koin NalarPlay.');
+                    }
+                  }}
+                  className={`${PRESS} inline-flex shrink-0 items-center gap-1.5 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-[10px] font-bold text-amber-300`}
+                >
+                  <Diamond className="h-3.5 w-3.5" />
+                  Slot 3 · 25 Koin
+                </button>
+              ) : null
+            )}
+
+            {save.activeResearch.map((job) => {
+              const node = RESEARCH_NODES.find((n) => n.id === job.nodeId);
+              const totalMs = Math.max(1, job.endsAtMs - job.startedAtMs);
+              const remSec = Math.max(0, Math.ceil((job.endsAtMs - nowMs) / 1000));
+              const pct = Math.min(100, Math.max(0, ((nowMs - job.startedAtMs) / totalMs) * 100));
+              return (
+                <div key={job.nodeId} className={`${PANEL} space-y-3 p-4`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white">{node?.name} (Lv.{job.targetLevel})</span>
+                    <span className={`${NUM} text-sm font-bold text-cyan-300`}>{remSec}d</span>
+                  </div>
+                  {bar(pct, 'bg-gradient-to-r from-cyan-400 to-emerald-400 ease-linear !duration-1000')}
+                  <button type="button" disabled={busyReward} onClick={() => void handleInstantFinishResearch(job.nodeId)} className={`${BTN_GHOST} w-full py-2 text-[11px] disabled:opacity-50`}>
+                    <Zap className="h-3.5 w-3.5" />
+                    Percepat · 5 Koin
+                  </button>
                 </div>
-              )}
-            </div>
+              );
+            })}
 
-            <div className="space-y-2">
+            <div className="space-y-3">
               {RESEARCH_NODES.map((node) => {
                 const lv = save.researchLevels[node.id] || 0;
                 const isMax = lv >= node.maxLevel;
                 const running = save.activeResearch.some((j) => j.nodeId === node.id);
                 const cost = Math.round(node.baseCost * Math.pow(node.costMultiplier, lv));
-
                 return (
-                  <div
-                    key={node.id}
-                    className="flex items-center justify-between gap-2 rounded-2xl border border-[#184B54] bg-[#081E22] p-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase ${
-                            node.branch === 'rocket'
-                              ? 'bg-cyan-400/20 text-cyan-300'
-                              : 'bg-amber-400/20 text-amber-300'
-                          }`}
-                        >
+                  <article key={node.id} className={`${PANEL} p-4`}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className={`${LABEL} ${node.branch === 'rocket' ? '!text-cyan-300' : '!text-amber-300'}`}>
                           {node.branch === 'rocket' ? 'Roket' : 'Agensi'}
                         </span>
-                        <h4 className="truncate text-xs font-black text-white">{node.name}</h4>
+                        <h4 className="mt-1 text-xs font-bold text-white">{node.name}</h4>
+                        <p className="mt-0.5 text-[11px] text-emerald-300">{node.effectLabel}</p>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-[#64F7B8]">{node.effectLabel}</p>
-                      <p className="text-[10px] text-zinc-400">
-                        Level {lv} / {node.maxLevel}
-                      </p>
+                      <button
+                        type="button"
+                        disabled={isMax || running}
+                        onClick={() => handleStartResearch(node.id)}
+                        className={`${isMax || running ? BTN_GHOST : BTN_PRIMARY} ${NUM} shrink-0 px-3 py-2 text-[11px]`}
+                      >
+                        {isMax ? 'MAX' : running ? 'Proses' : formatAgencyCash(cost)}
+                      </button>
                     </div>
-
-                    <button
-                      type="button"
-                      disabled={isMax || running}
-                      onClick={() => handleStartResearch(node.id)}
-                      className={`shrink-0 rounded-xl px-3 py-2 text-[11px] font-black ${
-                        isMax
-                          ? 'bg-zinc-800 text-zinc-400'
-                          : running
-                            ? 'bg-cyan-400/20 text-cyan-300'
-                            : 'bg-[#64F7B8] text-[#05181B]'
-                      }`}
-                    >
-                      {isMax ? 'MAX' : running ? 'Proses...' : formatAgencyCash(cost)}
-                    </button>
-                  </div>
+                    <div className="mt-3 flex items-center gap-3">
+                      {bar((lv / node.maxLevel) * 100, 'bg-cyan-400', 'h-1')}
+                      <span className={`${NUM} shrink-0 text-[10px] text-slate-400`}>Lv {lv}/{node.maxLevel}</span>
+                    </div>
+                  </article>
                 );
               })}
             </div>
-          </div>
+          </>
         )}
 
-        {/* TAB 5: STAR MAP & MILESTONES */}
         {activeTab === 'starmap' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-[#1B525C] bg-[#081F23] p-3.5">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-sm font-black text-white">Star Map & Orbit Milestones</h2>
-                  <p className="text-[11px] text-zinc-400">
-                    Buka zona orbit & planet baru dari Awan (5 KM) hingga Mars (55M KM).
-                  </p>
-                </div>
-                <span className="rounded-lg bg-[#64F7B8]/15 px-2 py-1 text-[10px] font-black text-[#64F7B8]">
-                  {save.claimedMilestones.length}/{STAR_MILESTONES.length} Klaim
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-2.5">
+          <>
+            {sectionHead(
+              'Peta bintang',
+              'Dari awan (5 KM) hingga Mars (55M KM).',
+              <span className={`${NUM} shrink-0 text-xs font-bold text-emerald-300`}>
+                {save.claimedMilestones.length}/{STAR_MILESTONES.length} klaim
+              </span>
+            )}
+            <ol className="relative space-y-3 before:absolute before:bottom-4 before:left-[7px] before:top-4 before:w-px before:bg-cyan-400/25">
               {STAR_MILESTONES.map((ms) => {
                 const reached = save.highestAltitudeKm >= ms.altitudeKm;
                 const claimed = save.claimedMilestones.includes(ms.id);
                 const levelUnlocked = save.level >= ms.unlockLevel;
                 const isTarget = save.selectedDestinationId === ms.id;
+                const progress = Math.min(100, (save.highestAltitudeKm / Math.max(1, ms.altitudeKm)) * 100);
 
                 return (
-                  <div
-                    key={ms.id}
-                    className={`rounded-2xl border p-3.5 transition ${
-                      isTarget
-                        ? 'border-cyan-400 bg-[#092830]'
-                        : 'border-[#184B54] bg-[#081E22]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-black tracking-wider text-cyan-300">
-                          {ms.zoneLabel}
-                        </div>
-                        <h3 className="mt-0.5 text-xs font-black text-white">{ms.name}</h3>
-                        <p className="mt-0.5 text-[11px] text-zinc-400">{ms.description}</p>
-                        <div className="mt-1.5 flex flex-wrap gap-2 text-[10px] font-bold text-[#64F7B8]">
-                          <span>+{formatAgencyCash(ms.rewardCash)}</span>
-                          <span>+{ms.rewardXp} XP</span>
-                          <span className="text-amber-300">+{ms.rewardPortalCoins} Koin</span>
-                        </div>
+                  <li key={ms.id} className="relative pl-7">
+                    <span aria-hidden className={`absolute left-0 top-5 h-[15px] w-[15px] rounded-full border-2 ${reached ? 'border-emerald-400 bg-emerald-400' : isTarget ? 'border-cyan-400 bg-cyan-400/30 shadow-[0_0_10px_#22D3EE]' : 'border-slate-600 bg-[#030712]'}`} />
+                    <div className={`${PANEL} space-y-3 p-4 ${isTarget ? '!border-cyan-400/70' : ''}`}>
+                      <div>
+                        <div className={`${LABEL} !text-cyan-300`}>{ms.zoneLabel}</div>
+                        <h3 className="mt-1 text-sm font-bold text-white">{ms.name}</h3>
+                        <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{ms.description}</p>
                       </div>
-
-                      <div className="flex shrink-0 flex-col items-end gap-1.5">
-                        {!levelUnlocked ? (
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2 py-1 text-[10px] font-bold text-zinc-400">
-                            <Lock className="h-3 w-3" />
-                            Lv.{ms.unlockLevel}
-                          </span>
-                        ) : claimed ? (
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-1 text-[10px] font-black text-emerald-300">
-                            <Trophy className="h-3 w-3" />
-                            Diklaim
-                          </span>
-                        ) : reached ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleClaimMilestone(ms.id)}
-                            className="rounded-xl bg-[#64F7B8] px-3 py-1.5 text-[11px] font-black text-[#05181B]"
-                          >
-                            Klaim Hadiah
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              spaceSound.playUiClick(740);
-                              commitSave((prev) => ({ ...prev, selectedDestinationId: ms.id }));
-                              setActiveTab('launchpad');
-                              showNotice(`Tujuan ditetapkan ke ${ms.name}`);
-                            }}
-                            className="rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1.5 text-[10px] font-bold text-cyan-300"
-                          >
-                            Set Target
-                          </button>
-                        )}
+                      <div className="flex items-center gap-3">
+                        {bar(progress, reached ? 'bg-emerald-400' : 'bg-cyan-400', 'h-1')}
+                        <span className={`${NUM} shrink-0 text-[10px] text-slate-400`}>
+                          {reached ? '100%' : `${(Math.floor(progress * 10) / 10).toFixed(1)}%`}
+                        </span>
                       </div>
+                      {rewards(ms.rewardCash, ms.rewardXp, ms.rewardPortalCoins)}
+                      {!levelUnlocked ? (
+                        <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-slate-400">
+                          <Lock className="h-3.5 w-3.5" />
+                          Terbuka Lv.{ms.unlockLevel}
+                        </div>
+                      ) : claimed ? (
+                        <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-emerald-300">
+                          <Trophy className="h-3.5 w-3.5" />
+                          Hadiah diklaim
+                        </div>
+                      ) : reached ? (
+                        <button type="button" onClick={() => void handleClaimMilestone(ms.id)} className={`${BTN_PRIMARY} w-full py-2.5 text-xs`}>
+                          Klaim hadiah
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            spaceSound.playUiClick(740);
+                            commitSave((prev) => ({ ...prev, selectedDestinationId: ms.id }));
+                            setActiveTab('launchpad');
+                            showNotice(`Tujuan ditetapkan ke ${ms.name}`);
+                          }}
+                          className={`${BTN_GHOST} w-full py-2.5 text-xs`}
+                        >
+                          {isTarget ? 'Target saat ini' : 'Jadikan target'}
+                        </button>
+                      )}
                     </div>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
-          </div>
+            </ol>
+          </>
         )}
       </main>
 
-      {/* Bottom 5-Tab Navigation Bar */}
-      <nav className="fixed bottom-0 left-1/2 z-30 grid w-full max-w-[480px] -translate-x-1/2 grid-cols-5 border-t border-[#184B54] bg-[#06181B]/95 px-1.5 py-1.5 backdrop-blur-md">
-        {(
-          [
-            { id: 'launchpad', label: 'Launchpad', icon: Rocket },
-            { id: 'hangar', label: 'Hangar', icon: Wrench },
-            { id: 'contracts', label: 'Kontrak', icon: FileCheck2 },
-            { id: 'research', label: 'Riset', icon: FlaskConical },
-            { id: 'starmap', label: 'Star Map', icon: Orbit },
-          ] as Array<{ id: SpaceTab; label: string; icon: React.ComponentType<{ className?: string }> }>
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                spaceSound.playUiClick(620);
-                setActiveTab(tab.id);
-              }}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-extrabold transition ${
-                active ? 'bg-[#64F7B8]/15 text-[#64F7B8]' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      {/* Bottom Navigation */}
+      <nav className="fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
+        <div className="grid grid-cols-5 gap-1 rounded-3xl border border-cyan-400/20 bg-slate-900/80 p-1.5 shadow-2xl backdrop-blur-xl">
+          {(
+            [
+              { id: 'launchpad', label: 'Launchpad', icon: Rocket },
+              { id: 'hangar', label: 'Hangar', icon: Wrench },
+              { id: 'contracts', label: 'Kontrak', icon: FileCheck2 },
+              { id: 'research', label: 'Riset', icon: FlaskConical },
+              { id: 'starmap', label: 'Star Map', icon: Orbit },
+            ] as Array<{ id: SpaceTab; label: string; icon: React.ComponentType<{ className?: string }> }>
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => {
+                  spaceSound.playUiClick(620);
+                  setActiveTab(tab.id);
+                }}
+                className={`${PRESS} flex flex-col items-center gap-1 rounded-2xl py-2 text-[10px] font-semibold ${active ? 'bg-cyan-400/10 text-cyan-300 shadow-[0_0_18px_rgba(34,211,238,0.18)]' : 'text-slate-500'}`}
+              >
+                <Icon className="h-[18px] w-[18px]" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </nav>
     </div>
   );
