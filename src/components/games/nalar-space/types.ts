@@ -1,33 +1,46 @@
-export type RocketPartSlot = 'nose' | 'upper' | 'core' | 'engine' | 'booster';
+export type RocketPartCategory = 'nose' | 'tank' | 'engine' | 'decoupler' | 'booster';
 
 export type PayloadKind = 'none' | 'satellite' | 'crew' | 'lander';
 
 export interface RocketPart {
   id: string;
-  slot: RocketPartSlot;
+  category: RocketPartCategory;
   name: string;
   tierLabel: string;
   unlockLevel: number;
   cost: number;
-  massTon: number;
+  dryMassTon: number;
+  fuelMassTon: number;
   thrustKn: number;
-  maxAltitudeKm: number;
-  fuelCapacity: number;
+  ispSec: number;
+  /** Ukuran visual 3D */
+  height: number;
+  diameter: number;
   payloadKind: PayloadKind;
-  hasStage2?: boolean;
   hasHeatShield?: boolean;
-  hasRecovery?: boolean;
   accentColor: string;
   bodyColor: string;
   description: string;
 }
 
-export interface RocketLoadout {
-  nose: string;
-  upper: string;
-  core: string;
-  engine: string;
-  booster: string;
+export interface RadialBooster {
+  partId: string;
+  count: 0 | 2 | 4;
+}
+
+export interface StageReport {
+  /** 1 = paling bawah */
+  stage: number;
+  massTon: number;
+  dryMassTon: number;
+  fuelMassTon: number;
+  thrustKn: number;
+  ispSec: number;
+  twr: number;
+  deltaV: number;
+  /** Jangkauan kumulatif sampai stage ini */
+  rangeKm: number;
+  coveredEngines: number;
 }
 
 export interface ComputedRocketSpecs {
@@ -35,13 +48,11 @@ export interface ComputedRocketSpecs {
   totalThrustKn: number;
   twr: number;
   canLiftOff: boolean;
+  totalDeltaV: number;
   effectiveMaxKm: number;
-  fuelCapacity: number;
+  stages: StageReport[];
   payloadKind: PayloadKind;
-  hasStage2: boolean;
   hasHeatShield: boolean;
-  hasRecovery: boolean;
-  usesParachuteOnly: boolean;
   buildCost: number;
 }
 
@@ -88,8 +99,15 @@ export interface ActiveResearchJob {
   slotIndex: number;
   nodeId: string;
   targetLevel: number;
-  startedAtMs: number;
-  endsAtMs: number;
+  durationSec: number;
+  remainingSec: number;
+}
+
+export interface ActiveConstruction {
+  facilityId: FacilityId;
+  targetLevel: number;
+  durationSec: number;
+  remainingSec: number;
 }
 
 export interface StarMilestone {
@@ -124,6 +142,12 @@ export interface FlightTelemetry {
   maxPossibleKm: number;
   velocityKmS: number;
   fuelPct: number;
+  stage1FuelPct: number;
+  stage2FuelPct: number;
+  stageIndex: number;
+  stageCount: number;
+  boostersSeparated: boolean;
+  boosterReturnProgress: number;
   pitchDeg: number;
   stageSeparated: boolean;
   stageSepAnimProgress: number;
@@ -144,6 +168,7 @@ export interface FlightTelemetry {
 
 export interface NalarSpaceSaveState {
   agencyName: string;
+  hasNamedAgency: boolean;
   cash: number;
   xp: number;
   level: number;
@@ -152,7 +177,11 @@ export interface NalarSpaceSaveState {
   satellitesInOrbit: number;
   astronautsReturned: number;
   unlockedParts: string[];
-  loadout: RocketLoadout;
+  rocketStack: string[];
+  radialBooster: RadialBooster;
+  activeConstructions: ActiveConstruction[];
+  simSpeed: SimSpeed;
+  lastTickMs: number;
   activeContractId: string | null;
   availableContracts: AgencyContract[];
   completedContractIds: string[];
@@ -174,7 +203,8 @@ export type FacilityId =
   | 'pad_beta'
   | 'fuel_depot'
   | 'mission_control'
-  | 'drone_ship';
+  | 'drone_ship'
+  | 'landing_zone';
 
 export interface SpaceportFacilityDef {
   id: FacilityId;
@@ -186,6 +216,8 @@ export interface SpaceportFacilityDef {
   baseCost: number;
   costMultiplier: number;
   unlockLevel: number;
+  /** Durasi konstruksi per level, mulai dari upgrade pertama */
+  buildDurationSec: number[];
 }
 
 export interface FacilityEffects {

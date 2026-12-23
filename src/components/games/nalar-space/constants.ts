@@ -1,14 +1,17 @@
-import type { AgencyContract as _ContractType, ContractFitAnalysis as _FitType } from './types';
 import type {
   AgencyContract,
   ComputedRocketSpecs,
+  ContractFitAnalysis,
   FacilityEffects,
   FacilityId,
-  SpaceportFacilityDef,
   NalarSpaceSaveState,
+  PayloadKind,
+  RadialBooster,
   ResearchNodeDef,
-  RocketLoadout,
   RocketPart,
+  RocketPartCategory,
+  SpaceportFacilityDef,
+  StageReport,
   StarMilestone,
 } from './types';
 
@@ -22,396 +25,71 @@ export interface AgencyLevelTier {
 
 export const AGENCY_LEVELS: AgencyLevelTier[] = [
   { level: 1, title: 'Sub-Cloud Rookie', zoneName: 'Batas Awan Bawah', maxRangeHint: 'Maks ~8 KM', xpRequired: 0 },
-  { level: 2, title: 'Cloud Piercer', zoneName: 'Awan Stratosfer Bawah', maxRangeHint: 'Maks ~18 KM', xpRequired: 120 },
-  { level: 3, title: 'Karman Pioneer', zoneName: 'Garis Kármán (Batas Antariksa)', maxRangeHint: 'Maks ~120 KM', xpRequired: 320 },
-  { level: 4, title: 'LEO Operator', zoneName: 'Low Earth Orbit (LEO)', maxRangeHint: 'Maks ~550 KM', xpRequired: 650 },
-  { level: 5, title: 'Orbital Engineer', zoneName: 'Medium Earth Orbit (MEO)', maxRangeHint: 'Maks ~2.500 KM', xpRequired: 1150 },
-  { level: 6, title: 'NavCom Director', zoneName: 'NAV Orbit Satelit', maxRangeHint: 'Maks ~20.200 KM', xpRequired: 1850 },
-  { level: 7, title: 'GEO Architect', zoneName: 'Geostationary Orbit (GEO)', maxRangeHint: 'Maks ~35.786 KM', xpRequired: 2800 },
-  { level: 8, title: 'Lunar Commander', zoneName: 'Orbit & Permukaan Bulan', maxRangeHint: 'Maks ~384.400 KM', xpRequired: 4100 },
-  { level: 9, title: 'Deep Space Voyager', zoneName: 'Ruang Antarplanet Dalam', maxRangeHint: 'Maks ~15.000.000 KM', xpRequired: 5800 },
-  { level: 10, title: 'Interplanetary Sovereign (MAX)', zoneName: 'Mars, Titan & Tata Surya', maxRangeHint: 'Maks 60.000.000+ KM', xpRequired: 8000 },
+  { level: 2, title: 'Cloud Piercer', zoneName: 'Awan Stratosfer Bawah', maxRangeHint: 'Maks ~18 KM', xpRequired: 450 },
+  { level: 3, title: 'Karman Pioneer', zoneName: 'Garis Kármán (Batas Antariksa)', maxRangeHint: 'Maks ~120 KM', xpRequired: 1400 },
+  { level: 4, title: 'LEO Operator', zoneName: 'Low Earth Orbit (LEO)', maxRangeHint: 'Maks ~550 KM', xpRequired: 3400 },
+  { level: 5, title: 'Orbital Engineer', zoneName: 'Medium Earth Orbit (MEO)', maxRangeHint: 'Maks ~2.500 KM', xpRequired: 7200 },
+  { level: 6, title: 'NavCom Director', zoneName: 'NAV Orbit Satelit', maxRangeHint: 'Maks ~20.200 KM', xpRequired: 14500 },
+  { level: 7, title: 'GEO Architect', zoneName: 'Geostationary Orbit (GEO)', maxRangeHint: 'Maks ~35.786 KM', xpRequired: 27000 },
+  { level: 8, title: 'Lunar Commander', zoneName: 'Orbit & Permukaan Bulan', maxRangeHint: 'Maks ~384.400 KM', xpRequired: 48000 },
+  { level: 9, title: 'Deep Space Voyager', zoneName: 'Ruang Antarplanet Dalam', maxRangeHint: 'Maks ~15.000.000 KM', xpRequired: 82000 },
+  { level: 10, title: 'Interplanetary Sovereign (MAX)', zoneName: 'Mars, Titan & Tata Surya', maxRangeHint: 'Maks 60.000.000+ KM', xpRequired: 140000 },
 ];
 
-export const ROCKET_PARTS: RocketPart[] = [
-  // NOSE / PAYLOAD
-  {
-    id: 'nose-basic',
-    slot: 'nose',
-    name: 'Nose Cone Aluminium',
-    tierLabel: 'MK-1',
-    unlockLevel: 1,
-    cost: 0,
-    massTon: 1.2,
-    thrustKn: 0,
-    maxAltitudeKm: 4,
-    fuelCapacity: 0,
-    payloadKind: 'none',
-    accentColor: '#94A3B8',
-    bodyColor: '#E2E8F0',
-    description: 'Kerucut hidung standar untuk uji terbang menembus lapisan awan.',
-  },
-  {
-    id: 'nose-aero',
-    slot: 'nose',
-    name: 'Aero Tip Komposit',
-    tierLabel: 'MK-2',
-    unlockLevel: 2,
-    cost: 450,
-    massTon: 0.9,
-    thrustKn: 0,
-    maxAltitudeKm: 12,
-    fuelCapacity: 0,
-    payloadKind: 'none',
-    accentColor: '#38BDF8',
-    bodyColor: '#F8FAFC',
-    description: 'Mengurangi hambatan udara saat menembus awan tebal.',
-  },
-  {
-    id: 'nose-sat-light',
-    slot: 'nose',
-    name: 'Fairing Satelit Cuaca',
-    tierLabel: 'SAT-1',
-    unlockLevel: 3,
-    cost: 1200,
-    massTon: 1.8,
-    thrustKn: 0,
-    maxAltitudeKm: 45,
-    fuelCapacity: 0,
-    payloadKind: 'satellite',
-    accentColor: '#64F7B8',
-    bodyColor: '#CBD5E1',
-    description: 'Membawa satelit mikro untuk dilepaskan di atas Garis Kármán.',
-  },
-  {
-    id: 'nose-crew-mk1',
-    slot: 'nose',
-    name: 'Kapsul Astronot Garuda-1',
-    tierLabel: 'CREW-1',
-    unlockLevel: 4,
-    cost: 2800,
-    massTon: 3.2,
-    thrustKn: 0,
-    maxAltitudeKm: 180,
-    fuelCapacity: 0,
-    payloadKind: 'crew',
-    hasHeatShield: true,
-    accentColor: '#FBBF24',
-    bodyColor: '#F1F5F9',
-    description: 'Kapsul bertekanan dengan Heat Shield dasar untuk 1 astronot.',
-  },
-  {
-    id: 'nose-sat-nav',
-    slot: 'nose',
-    name: 'Fairing Satelit NAV/GEO',
-    tierLabel: 'SAT-2',
-    unlockLevel: 6,
-    cost: 7500,
-    massTon: 2.6,
-    thrustKn: 0,
-    maxAltitudeKm: 14000,
-    fuelCapacity: 0,
-    payloadKind: 'satellite',
-    accentColor: '#22D3EE',
-    bodyColor: '#E2E8F0',
-    description: 'Pelindung muatan satelit navigasi & telekomunikasi orbit tinggi.',
-  },
-  {
-    id: 'nose-lander-interplanetary',
-    slot: 'nose',
-    name: 'Modul Kru & Koloni Antarplanet',
-    tierLabel: 'MAX-X',
-    unlockLevel: 9,
-    cost: 32000,
-    massTon: 5.5,
-    thrustKn: 0,
-    maxAltitudeKm: 28000000,
-    fuelCapacity: 0,
-    payloadKind: 'lander',
-    hasHeatShield: true,
-    accentColor: '#FB7185',
-    bodyColor: '#FFF1F2',
-    description: 'Kapsul jelajah jauh untuk pendaratan astronot & kargo di Bulan dan Mars.',
-  },
+export const MAX_STACK_PARTS = 10;
+export const LANDING_RESERVE = 0.05;
+export const G0 = 9.81;
 
-  // UPPER STAGE (STAGE 2)
-  {
-    id: 'upper-none',
-    slot: 'upper',
-    name: 'Tanpa Stage-2 (Single Stage)',
-    tierLabel: 'NONE',
-    unlockLevel: 1,
-    cost: 0,
-    massTon: 0,
-    thrustKn: 0,
-    maxAltitudeKm: 0,
-    fuelCapacity: 0,
-    payloadKind: 'none',
-    hasStage2: false,
-    accentColor: '#64748B',
-    bodyColor: '#334155',
-    description: 'Konfigurasi 1 tingkat sederhana untuk penerbangan atmosfer.',
-  },
-  {
-    id: 'upper-leo',
-    slot: 'upper',
-    name: 'Stage-2 Vacuum Kestrel',
-    tierLabel: 'STG-2',
-    unlockLevel: 4,
-    cost: 2400,
-    massTon: 3.4,
-    thrustKn: 140,
-    maxAltitudeKm: 320,
-    fuelCapacity: 35,
-    payloadKind: 'none',
-    hasStage2: true,
-    accentColor: '#38BDF8',
-    bodyColor: '#E0F2FE',
-    description: 'Mengaktifkan Stage Separation di udara untuk mendorong muatan ke orbit LEO.',
-  },
-  {
-    id: 'upper-cryo',
-    slot: 'upper',
-    name: 'Stage-2 Cryogenic Centaur',
-    tierLabel: 'CRYO-2',
-    unlockLevel: 7,
-    cost: 11000,
-    massTon: 4.8,
-    thrustKn: 320,
-    maxAltitudeKm: 24000,
-    fuelCapacity: 55,
-    payloadKind: 'none',
-    hasStage2: true,
-    accentColor: '#64F7B8',
-    bodyColor: '#ECFDF5',
-    description: 'Tingkat atas hidrogen cair untuk manuver orbit GEO dan injeksi Bulan.',
-  },
-  {
-    id: 'upper-starship',
-    slot: 'upper',
-    name: 'Stage-2 Deep Space Fusion',
-    tierLabel: 'FUSION',
-    unlockLevel: 10,
-    cost: 45000,
-    massTon: 6.2,
-    thrustKn: 980,
-    maxAltitudeKm: 35000000,
-    fuelCapacity: 80,
-    payloadKind: 'none',
-    hasStage2: true,
-    accentColor: '#F59E0B',
-    bodyColor: '#FEF3C7',
-    description: 'Stage-2 bertenaga fusi plasma untuk misi lintas planet ke Mars & Titan.',
-  },
-
-  // MAIN CORE TANK
-  {
-    id: 'core-mini',
-    slot: 'core',
-    name: 'Tangki Sub-Orbital S1',
-    tierLabel: 'TANK-1',
-    unlockLevel: 1,
-    cost: 0,
-    massTon: 3.5,
-    thrustKn: 0,
-    maxAltitudeKm: 3,
-    fuelCapacity: 45,
-    payloadKind: 'none',
-    accentColor: '#64F7B8',
-    bodyColor: '#F8FAFC',
-    description: 'Tangki bahan bakar kecil; hanya cukup untuk mencapai ketinggian awan.',
-  },
-  {
-    id: 'core-strato',
-    slot: 'core',
-    name: 'Tangki Kerosene RP-1',
-    tierLabel: 'TANK-2',
-    unlockLevel: 2,
-    cost: 650,
-    massTon: 5.2,
-    thrustKn: 0,
-    maxAltitudeKm: 10,
-    fuelCapacity: 65,
-    payloadKind: 'none',
-    accentColor: '#38BDF8',
-    bodyColor: '#F1F5F9',
-    description: 'Kapasitas bahan bakar menengah untuk menembus lapisan awan tinggi.',
-  },
-  {
-    id: 'core-orbital',
-    slot: 'core',
-    name: 'Tangki Orbital LOX-M',
-    tierLabel: 'TANK-3',
-    unlockLevel: 4,
-    cost: 2200,
-    massTon: 8.5,
-    thrustKn: 0,
-    maxAltitudeKm: 160,
-    fuelCapacity: 90,
-    payloadKind: 'none',
-    accentColor: '#22D3EE',
-    bodyColor: '#E2E8F0',
-    description: 'Tangki oksigen cair bertekanan tinggi untuk misi orbit Bumi.',
-  },
-  {
-    id: 'core-heavy',
-    slot: 'core',
-    name: 'Tangki Cryo Heavy XL',
-    tierLabel: 'TANK-4',
-    unlockLevel: 7,
-    cost: 9500,
-    massTon: 13.0,
-    thrustKn: 0,
-    maxAltitudeKm: 9500,
-    fuelCapacity: 120,
-    payloadKind: 'none',
-    accentColor: '#A78BFA',
-    bodyColor: '#F5F3FF',
-    description: 'Tangki super-berat untuk peluncuran satelit GEO dan misi Bulan.',
-  },
-  {
-    id: 'core-antimatter',
-    slot: 'core',
-    name: 'Reaktor Tangki Antarplanet',
-    tierLabel: 'TANK-MAX',
-    unlockLevel: 9,
-    cost: 28000,
-    massTon: 16.5,
-    thrustKn: 0,
-    maxAltitudeKm: 12000000,
-    fuelCapacity: 160,
-    payloadKind: 'none',
-    accentColor: '#F43F5E',
-    bodyColor: '#FFE4E6',
-    description: 'Tangki magnetik kepadatan tinggi untuk perjalanan jutaan kilometer.',
-  },
-
-  // PRIMARY ENGINE
-  {
-    id: 'engine-solid1',
-    slot: 'engine',
-    name: 'Mesin Solid Merapi-1',
-    tierLabel: 'ENG-1',
-    unlockLevel: 1,
-    cost: 0,
-    massTon: 1.5,
-    thrustKn: 110,
-    maxAltitudeKm: 2,
-    fuelCapacity: 0,
-    payloadKind: 'none',
-    accentColor: '#FB923C',
-    bodyColor: '#475569',
-    description: 'Mesin roket padat pemula. Cukup untuk meluncur hingga awan rendah.',
-  },
-  {
-    id: 'engine-liquid1',
-    slot: 'engine',
-    name: 'Mesin Liquid Bromo-2',
-    tierLabel: 'ENG-2',
-    unlockLevel: 3,
-    cost: 1400,
-    massTon: 2.2,
-    thrustKn: 240,
-    maxAltitudeKm: 65,
-    fuelCapacity: 0,
-    payloadKind: 'none',
-    accentColor: '#38BDF8',
-    bodyColor: '#334155',
-    description: 'Mesin bahan bakar cair dengan kontrol throttle stabil hingga ruang angkasa.',
-  },
-  {
-    id: 'engine-raptor',
-    slot: 'engine',
-    name: 'Cluster 3x Mesin Nusantara-V',
-    tierLabel: 'ENG-3',
-    unlockLevel: 5,
-    cost: 4800,
-    massTon: 3.8,
-    thrustKn: 520,
-    maxAltitudeKm: 1800,
-    fuelCapacity: 0,
-    payloadKind: 'none',
-    accentColor: '#64F7B8',
-    bodyColor: '#1E293B',
-    description: 'Tiga nosel pembakaran bertahap dengan rasio dorong tinggi.',
-  },
-  {
-    id: 'engine-ion',
-    slot: 'engine',
-    name: 'Mesin Ion & Plasma Surya',
-    tierLabel: 'ENG-MAX',
-    unlockLevel: 9,
-    cost: 26000,
-    massTon: 4.5,
-    thrustKn: 1450,
-    maxAltitudeKm: 18000000,
-    fuelCapacity: 0,
-    payloadKind: 'none',
-    accentColor: '#C084FC',
-    bodyColor: '#1E1B4B',
-    description: 'Propulsi ion berkecepatan hiper untuk menembus orbit Mars & Titan.',
-  },
-
-  // SIDE BOOSTERS & RECOVERY
-  {
-    id: 'booster-chute',
-    slot: 'booster',
-    name: 'Sirip & Parasut Dasar',
-    tierLabel: 'REC-1',
-    unlockLevel: 1,
-    cost: 0,
-    massTon: 0.6,
-    thrustKn: 15,
-    maxAltitudeKm: 1,
-    fuelCapacity: 0,
-    payloadKind: 'none',
-    hasRecovery: true,
-    accentColor: '#64F7B8',
-    bodyColor: '#334155',
-    description: 'Sirip penstabil dengan parasut untuk pendaratan kapsul yang aman.',
-  },
-  {
-    id: 'booster-twin',
-    slot: 'booster',
-    name: 'Twin Strap-On Boosters',
-    tierLabel: 'BST-2',
-    unlockLevel: 5,
-    cost: 3900,
-    massTon: 4.0,
-    thrustKn: 320,
-    maxAltitudeKm: 950,
-    fuelCapacity: 25,
-    payloadKind: 'none',
-    hasRecovery: true,
-    accentColor: '#38BDF8',
-    bodyColor: '#E2E8F0',
-    description: 'Dua roket pendorong samping yang melipatgandakan daya angkat awal.',
-  },
-  {
-    id: 'booster-heavy-reusable',
-    slot: 'booster',
-    name: 'Heavy Reusable Side Cores',
-    tierLabel: 'BST-3',
-    unlockLevel: 8,
-    cost: 15500,
-    massTon: 6.5,
-    thrustKn: 860,
-    maxAltitudeKm: 280000,
-    fuelCapacity: 45,
-    payloadKind: 'none',
-    hasRecovery: true,
-    accentColor: '#FBBF24',
-    bodyColor: '#FEF3C7',
-    description: 'Booster berat dengan kaki pendarat otomatis di Offshore Landing Pad.',
-  },
+type PartSeed = [
+  string, RocketPartCategory, string, string, number, number, number, number, number, number,
+  number, number, PayloadKind, string, string, string,
 ];
+
+// id, kategori, nama, tier, level, harga, massa kering, BBM, dorong kN, Isp, tinggi, diameter, muatan, aksen, badan, deskripsi
+const PART_SEEDS: PartSeed[] = [
+  ['nose-basic', 'nose', 'Nose Cone Aluminium', 'MK-1', 1, 0, 0.3, 0, 0, 0, 1.4, 1.0, 'none', '#94A3B8', '#E2E8F0', 'Kerucut hidung standar untuk uji terbang.'],
+  ['nose-aero', 'nose', 'Aero Tip Komposit', 'MK-2', 2, 450, 0.15, 0, 0, 0, 1.7, 1.0, 'none', '#38BDF8', '#F8FAFC', 'Lebih ringan, sehingga Δv sedikit naik.'],
+  ['nose-sat-light', 'nose', 'Fairing Satelit Cuaca', 'SAT-1', 3, 1200, 0.6, 0, 0, 0, 2.0, 1.15, 'satellite', '#64F7B8', '#CBD5E1', 'Membawa satelit mikro ke atas Garis Kármán.'],
+  ['nose-crew-mk1', 'nose', 'Kapsul Astronot Garuda-1', 'CREW-1', 4, 2800, 1.4, 0, 0, 0, 1.3, 1.1, 'crew', '#FBBF24', '#F1F5F9', 'Kapsul bertekanan dengan heat shield.'],
+  ['nose-sat-nav', 'nose', 'Fairing Satelit NAV/GEO', 'SAT-2', 6, 7500, 0.9, 0, 0, 0, 2.3, 1.35, 'satellite', '#22D3EE', '#E2E8F0', 'Muatan satelit navigasi orbit tinggi.'],
+  ['nose-lander-interplanetary', 'nose', 'Modul Kru Antarplanet', 'MAX-X', 9, 32000, 2.6, 0, 0, 0, 1.8, 1.5, 'lander', '#FB7185', '#FFF1F2', 'Kapsul jelajah Bulan dan Mars.'],
+
+  ['core-mini', 'tank', 'Tangki Sub-Orbital S1', 'TANK-1', 1, 0, 0.6, 1.6, 0, 0, 1.4, 0.9, 'none', '#64F7B8', '#F8FAFC', 'Tangki kecil untuk menembus awan.'],
+  ['core-strato', 'tank', 'Tangki Kerosene RP-1', 'TANK-2', 2, 650, 0.8, 4, 0, 0, 2.0, 1.0, 'none', '#38BDF8', '#F1F5F9', 'Kapasitas menengah.'],
+  ['tank-vac-s', 'tank', 'Tangki Vakum Ringkas', 'TANK-V', 3, 500, 0.5, 3, 0, 0, 1.2, 0.9, 'none', '#A3E635', '#F7FEE7', 'Tangki pendek untuk stage atas.'],
+  ['core-orbital', 'tank', 'Tangki Orbital LOX-M', 'TANK-3', 4, 2200, 1.4, 12, 0, 0, 2.6, 1.2, 'none', '#22D3EE', '#E2E8F0', 'Oksigen cair untuk misi orbit.'],
+  ['core-heavy', 'tank', 'Tangki Cryo Heavy XL', 'TANK-4', 7, 9500, 2.6, 30, 0, 0, 3.2, 1.45, 'none', '#A78BFA', '#F5F3FF', 'Tangki super-berat untuk GEO dan Bulan.'],
+  ['core-antimatter', 'tank', 'Reaktor Tangki Antarplanet', 'TANK-MAX', 9, 28000, 3.5, 55, 0, 0, 3.6, 1.6, 'none', '#F43F5E', '#FFE4E6', 'Tangki magnetik kepadatan tinggi.'],
+
+  ['engine-solid1', 'engine', 'Mesin Solid Merapi-1', 'ENG-1', 1, 0, 0.8, 0, 110, 190, 0.7, 0.9, 'none', '#FB923C', '#475569', 'Mesin pemula, Isp rendah.'],
+  ['engine-liquid1', 'engine', 'Mesin Liquid Bromo-2', 'ENG-2', 3, 1400, 1.0, 0, 240, 300, 0.8, 1.0, 'none', '#38BDF8', '#334155', 'Mesin cair serbaguna untuk Stage-1.'],
+  ['engine-vac', 'engine', 'Mesin Vakum Kestrel', 'VAC-1', 3, 900, 0.5, 0, 90, 345, 0.9, 0.9, 'none', '#FBBF24', '#64748B', 'Efisien di stage atas, dorong kecil.'],
+  ['engine-raptor', 'engine', 'Cluster 3x Nusantara-V', 'ENG-3', 5, 4800, 2.2, 0, 600, 330, 0.9, 1.3, 'none', '#64F7B8', '#1E293B', 'Tiga nosel dengan dorong tinggi.'],
+  ['engine-cryo', 'engine', 'Mesin Cryo Centaur', 'CRYO', 7, 8000, 1.6, 0, 320, 450, 1.1, 1.2, 'none', '#34D399', '#14532D', 'Hidrogen cair, sangat efisien.'],
+  ['engine-ion', 'engine', 'Mesin Fusi Plasma', 'ENG-MAX', 9, 26000, 2.5, 0, 1800, 900, 1.1, 1.5, 'none', '#C084FC', '#1E1B4B', 'Propulsi antarplanet.'],
+
+  ['decoupler-tr18', 'decoupler', 'Stack Decoupler TR-18', 'DEC-1', 2, 250, 0.15, 0, 0, 0, 0.25, 1.05, 'none', '#FACC15', '#1F2937', 'Memisahkan stack menjadi dua stage.'],
+  ['decoupler-heavy', 'decoupler', 'Heavy Interstage Decoupler', 'DEC-2', 6, 2200, 0.4, 0, 0, 0, 0.45, 1.45, 'none', '#FB923C', '#111827', 'Interstage untuk roket berdiameter besar.'],
+
+  ['booster-twin', 'booster', 'Strap-On Booster', 'BST-2', 5, 3900, 0.7, 4, 160, 240, 3.0, 0.6, 'none', '#38BDF8', '#E2E8F0', 'Pendorong samping, pasang 2 atau 4.'],
+  ['booster-heavy-reusable', 'booster', 'Heavy Side Core', 'BST-3', 8, 15500, 2.0, 14, 450, 290, 4.6, 0.9, 'none', '#FBBF24', '#FEF3C7', 'Booster berat, pasang 2 atau 4.'],
+];
+
+export const ROCKET_PARTS: RocketPart[] = PART_SEEDS.map(
+  ([id, category, name, tierLabel, unlockLevel, cost, dryMassTon, fuelMassTon, thrustKn, ispSec,
+    height, diameter, payloadKind, accentColor, bodyColor, description]) => ({
+    id, category, name, tierLabel, unlockLevel, cost, dryMassTon, fuelMassTon, thrustKn, ispSec,
+    height, diameter, payloadKind, accentColor, bodyColor, description,
+    hasHeatShield: payloadKind === 'crew' || payloadKind === 'lander',
+  })
+);
 
 export const RESEARCH_NODES: ResearchNodeDef[] = [
   {
     id: 'res-aero',
     branch: 'rocket',
     name: 'Aerodinamika Nose Cone',
-    effectLabel: '+8% Jarak Jangkau Maksimal',
+    effectLabel: '+1,2% Δv per level',
     maxLevel: 15,
     baseCost: 220,
     costMultiplier: 1.48,
@@ -421,7 +99,7 @@ export const RESEARCH_NODES: ResearchNodeDef[] = [
     id: 'res-thrust',
     branch: 'rocket',
     name: 'Efisiensi Propulsi Mesin',
-    effectLabel: '+10% Daya Dorong & Jangkauan',
+    effectLabel: '+10% Dorong & +1,2% Δv',
     maxLevel: 15,
     baseCost: 280,
     costMultiplier: 1.52,
@@ -431,7 +109,7 @@ export const RESEARCH_NODES: ResearchNodeDef[] = [
     id: 'res-alloy',
     branch: 'rocket',
     name: 'Material Paduan Ringan',
-    effectLabel: '-4% Massa Total Roket',
+    effectLabel: '-4% Massa Kering Roket',
     maxLevel: 12,
     baseCost: 340,
     costMultiplier: 1.55,
@@ -497,7 +175,7 @@ export const STAR_MILESTONES: StarMilestone[] = [
     altitudeKm: 5,
     unlockLevel: 1,
     rewardCash: 350,
-    rewardXp: 70,
+    rewardXp: 80,
     rewardPortalCoins: 5,
     planetTheme: 'earth',
     description: 'Menembus lapisan awan pertama di atas situs peluncuran.',
@@ -509,7 +187,7 @@ export const STAR_MILESTONES: StarMilestone[] = [
     altitudeKm: 35,
     unlockLevel: 2,
     rewardCash: 900,
-    rewardXp: 140,
+    rewardXp: 200,
     rewardPortalCoins: 8,
     planetTheme: 'earth',
     description: 'Mencapai batas langit biru gelap di mana lengkungan Bumi mulai terlihat.',
@@ -521,7 +199,7 @@ export const STAR_MILESTONES: StarMilestone[] = [
     altitudeKm: 100,
     unlockLevel: 3,
     rewardCash: 2200,
-    rewardXp: 260,
+    rewardXp: 450,
     rewardPortalCoins: 12,
     planetTheme: 'orbit',
     description: 'Batas resmi luar angkasa! Siap untuk mengorbitkan satelit pertama.',
@@ -533,7 +211,7 @@ export const STAR_MILESTONES: StarMilestone[] = [
     altitudeKm: 400,
     unlockLevel: 4,
     rewardCash: 5200,
-    rewardXp: 450,
+    rewardXp: 900,
     rewardPortalCoins: 18,
     planetTheme: 'orbit',
     description: 'Ketinggian stasiun luar angkasa internasional dan laboratorium astronot.',
@@ -545,7 +223,7 @@ export const STAR_MILESTONES: StarMilestone[] = [
     altitudeKm: 20200,
     unlockLevel: 6,
     rewardCash: 14500,
-    rewardXp: 850,
+    rewardXp: 2000,
     rewardPortalCoins: 25,
     planetTheme: 'orbit',
     description: 'Zona satelit navigasi global berpresisi tinggi.',
@@ -557,7 +235,7 @@ export const STAR_MILESTONES: StarMilestone[] = [
     altitudeKm: 35786,
     unlockLevel: 7,
     rewardCash: 28000,
-    rewardXp: 1300,
+    rewardXp: 3800,
     rewardPortalCoins: 35,
     planetTheme: 'orbit',
     description: 'Satelit bergerak sinkron dengan rotasi Bumi untuk komunikasi penuh.',
@@ -569,7 +247,7 @@ export const STAR_MILESTONES: StarMilestone[] = [
     altitudeKm: 384400,
     unlockLevel: 8,
     rewardCash: 65000,
-    rewardXp: 2100,
+    rewardXp: 8000,
     rewardPortalCoins: 50,
     planetTheme: 'moon',
     description: 'Mendaratkan wahana & astronot di permukaan Bulan untuk pertama kalinya.',
@@ -581,210 +259,296 @@ export const STAR_MILESTONES: StarMilestone[] = [
     altitudeKm: 55000000,
     unlockLevel: 10,
     rewardCash: 180000,
-    rewardXp: 3500,
+    rewardXp: 18000,
     rewardPortalCoins: 85,
     planetTheme: 'mars',
     description: 'Pencapaian puncak agensi: ekspedisi antarplanet menuju Planet Merah!',
   },
 ];
 
+export function findPart(id: string): RocketPart | undefined {
+  return ROCKET_PARTS.find((p) => p.id === id);
+}
+
 export function getPartById(id: string): RocketPart {
-  return ROCKET_PARTS.find((p) => p.id === id) || ROCKET_PARTS[0];
+  return findPart(id) || ROCKET_PARTS[0];
 }
 
 export function computeLevelFromXp(xp: number): number {
   let lvl = 1;
   for (const tier of AGENCY_LEVELS) {
-    if (xp >= tier.xpRequired) {
-      lvl = tier.level;
-    }
+    if (xp >= tier.xpRequired) lvl = tier.level;
   }
   return lvl;
 }
 
+/** Kalibrasi gim: total Δv (m/s) -> jangkauan (KM), diinterpolasi secara logaritmik. */
+const DV_RANGE_TABLE: Array<[number, number]> = [
+  [0, 0], [600, 2], [1000, 6], [1500, 15], [2200, 40], [3200, 100], [4500, 400],
+  [6000, 2500], [7400, 12500], [8500, 36000], [10400, 400000], [12500, 2000000],
+  [14000, 20000000], [15000, 56000000], [18000, 90000000],
+];
+
+export function rangeFromDeltaV(deltaV: number): number {
+  for (let i = 1; i < DV_RANGE_TABLE.length; i += 1) {
+    const [d1, k1] = DV_RANGE_TABLE[i];
+    if (deltaV <= d1) {
+      const [d0, k0] = DV_RANGE_TABLE[i - 1];
+      const t = (deltaV - d0) / (d1 - d0);
+      const a = Math.log10(k0 + 1);
+      return Math.round(Math.pow(10, a + (Math.log10(k1 + 1) - a) * t) - 1);
+    }
+  }
+  return DV_RANGE_TABLE[DV_RANGE_TABLE.length - 1][1];
+}
+
+export function deltaVForRange(km: number): number {
+  let low = 0;
+  let high = 18000;
+  for (let i = 0; i < 30; i += 1) {
+    const mid = (low + high) / 2;
+    if (rangeFromDeltaV(mid) < km) low = mid;
+    else high = mid;
+  }
+  return Math.ceil(high);
+}
+
+/** Pecah stack (puncak -> bawah) menjadi stage (indeks 0 = paling bawah, urutan bawah -> atas). */
+export function splitStages(stack: string[]): string[][] {
+  const stages: string[][] = [[]];
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    const part = findPart(stack[i]);
+    if (!part) continue;
+    stages[stages.length - 1].push(part.id);
+    if (part.category === 'decoupler' && stages[stages.length - 1].length > 1) stages.push([]);
+  }
+  return stages.filter((s) => s.length > 0);
+}
+
 export function computeRocketSpecs(
-  loadout: RocketLoadout,
+  stack: string[],
+  radial: RadialBooster,
   researchLevels: Record<string, number>
 ): ComputedRocketSpecs {
-  const nose = getPartById(loadout.nose);
-  const upper = getPartById(loadout.upper);
-  const core = getPartById(loadout.core);
-  const engine = getPartById(loadout.engine);
-  const booster = getPartById(loadout.booster);
-
-  const parts = [nose, upper, core, engine, booster];
-
-  const alloyLv = researchLevels['res-alloy'] || 0;
+  const dryFactor = Math.max(0.55, 1 - (researchLevels['res-alloy'] || 0) * 0.04);
   const thrustLv = researchLevels['res-thrust'] || 0;
-  const aeroLv = researchLevels['res-aero'] || 0;
+  const thrustFactor = 1 + thrustLv * 0.1;
+  const dvFactor = (1 + (researchLevels['res-aero'] || 0) * 0.012) * (1 + thrustLv * 0.012);
 
-  const massReduction = Math.max(0.45, 1 - alloyLv * 0.04);
-  const rawMass = parts.reduce((sum, p) => sum + p.massTon, 0);
-  const totalMassTon = Number((rawMass * massReduction).toFixed(1));
+  const booster = radial.count > 0 ? findPart(radial.partId) : undefined;
+  const groups = splitStages(stack).map((ids) => ids.map((id) => getPartById(id)));
 
-  const thrustBonus = 1 + thrustLv * 0.1;
-  const rawThrust = parts.reduce((sum, p) => sum + p.thrustKn, 0);
-  const totalThrustKn = Math.round(rawThrust * thrustBonus);
+  const sums = groups.map((parts, index) => {
+    const extra = index === 0 && booster ? radial.count : 0;
+    const dry = (parts.reduce((s, p) => s + p.dryMassTon, 0) + extra * (booster?.dryMassTon || 0)) * dryFactor;
+    const fuel = parts.reduce((s, p) => s + p.fuelMassTon, 0) + extra * (booster?.fuelMassTon || 0);
+    // parts sudah berurutan dari bawah: hanya mesin paling bawah yang bisa menyala
+    const engines = parts.filter((p) => p.category === 'engine');
+    const firing: Array<{ thrust: number; isp: number }> = [];
+    if (engines[0]) firing.push({ thrust: engines[0].thrustKn * thrustFactor, isp: engines[0].ispSec });
+    if (extra && booster) firing.push({ thrust: booster.thrustKn * thrustFactor * extra, isp: booster.ispSec });
+    const thrust = firing.reduce((s, e) => s + e.thrust, 0);
+    const flow = firing.reduce((s, e) => s + e.thrust / e.isp, 0);
+    return { dry, fuel, thrust, isp: flow > 0 ? thrust / flow : 0, covered: Math.max(0, engines.length - 1) };
+  });
 
-  // Gravity g ~ 9.81 m/s^2 -> weight in kN = massTon * 9.81
-  const weightKn = Math.max(1, totalMassTon * 9.81);
-  const twr = Number((totalThrustKn / weightKn).toFixed(2));
-  const canLiftOff = twr >= 1.05;
+  let cumulative = 0;
+  const stages: StageReport[] = sums.map((st, index) => {
+    const wet = sums.slice(index).reduce((s, x) => s + x.dry + x.fuel, 0);
+    const burnout = wet - st.fuel * (1 - LANDING_RESERVE);
+    const deltaV =
+      st.thrust > 0 && st.fuel > 0 && burnout > 0
+        ? Math.round(st.isp * G0 * Math.log(wet / burnout) * dvFactor)
+        : 0;
+    cumulative += deltaV;
+    return {
+      stage: index + 1,
+      massTon: Number(wet.toFixed(2)),
+      dryMassTon: st.dry,
+      fuelMassTon: st.fuel,
+      thrustKn: Math.round(st.thrust),
+      ispSec: Math.round(st.isp),
+      twr: wet > 0 ? Number((st.thrust / (wet * G0)).toFixed(2)) : 0,
+      deltaV,
+      rangeKm: rangeFromDeltaV(cumulative),
+      coveredEngines: st.covered,
+    };
+  });
 
-  const baseMaxKm = parts.reduce((sum, p) => sum + p.maxAltitudeKm, 0);
-  const rangeMultiplier = (1 + aeroLv * 0.08) * (1 + thrustLv * 0.1) * Math.min(1.4, Math.max(0.6, twr / 1.4));
-  const effectiveMaxKm = canLiftOff ? Math.max(2, Math.round(baseMaxKm * rangeMultiplier)) : 0;
-
-  const fuelCapacity = parts.reduce((sum, p) => sum + p.fuelCapacity, 0);
-  // Roket kecil eksperimen atmosfer (<= 25 KM & single stage) memakai parasut;
-  // roket orbital & berat (> 25 KM atau 2-stage / reusable booster) memakai SpaceX propulsive landing!
-  const usesParachuteOnly =
-    effectiveMaxKm <= 25 &&
-    !upper.hasStage2 &&
-    booster.id === 'booster-chute' &&
-    nose.payloadKind === 'none';
-  const buildCost = Math.round(parts.reduce((sum, p) => sum + p.cost, 0) * 0.12);
+  const nose = stack.map(findPart).find((p) => p?.category === 'nose');
+  const twr = stages[0]?.twr || 0;
+  const canLiftOff = twr >= 1.05 && (stages[0]?.deltaV || 0) > 0;
+  const partCost =
+    stack.reduce((s, id) => s + (findPart(id)?.cost || 0), 0) + (booster ? booster.cost * (radial.count / 2) : 0);
 
   return {
-    totalMassTon,
-    totalThrustKn,
+    totalMassTon: stages[0]?.massTon || 0,
+    totalThrustKn: stages[0]?.thrustKn || 0,
     twr,
     canLiftOff,
-    effectiveMaxKm,
-    fuelCapacity,
-    payloadKind: nose.payloadKind,
-    hasStage2: Boolean(upper.hasStage2),
-    hasHeatShield: Boolean(nose.hasHeatShield),
-    hasRecovery: Boolean(booster.hasRecovery),
-    usesParachuteOnly,
-    buildCost,
+    totalDeltaV: cumulative,
+    effectiveMaxKm: canLiftOff ? rangeFromDeltaV(cumulative) : 0,
+    stages,
+    payloadKind: nose?.payloadKind || 'none',
+    hasHeatShield: Boolean(nose?.hasHeatShield),
+    buildCost: Math.round(partCost * 0.12),
   };
 }
 
-export function generateContractsForLevel(level: number): AgencyContract[] {
-  const pool: AgencyContract[] = [
-    {
-      id: 'ctr-cloud-1',
-      type: 'cargo',
-      client: 'BMKG Nusantara',
-      title: 'Sensor Cuaca Lapisan Awan',
-      description: 'Terbangkan roket hingga minimal 6 KM untuk mengukur kelembapan awan.',
-      targetAltitudeKm: 6,
-      requiresSafeReturn: false,
-      rewardCash: 420,
-      rewardXp: 75,
-      rewardPortalCoins: 4,
-      minAgencyLevel: 1,
-    },
-    {
-      id: 'ctr-strato-2',
-      type: 'cargo',
-      client: 'LAPAN Atmosfer',
-      title: 'Eksperimen Stratosfer 15 KM',
-      description: 'Capai ketinggian 15 KM dengan roket yang sudah di-upgrade.',
-      targetAltitudeKm: 15,
-      requiresSafeReturn: false,
-      rewardCash: 850,
-      rewardXp: 120,
-      rewardPortalCoins: 6,
-      minAgencyLevel: 2,
-    },
-    {
-      id: 'ctr-sat-karman',
-      type: 'satellite',
-      client: 'TelkomSat Orbit',
-      title: 'Orbitkan Satelit Cuaca (100 KM)',
-      description: 'Pasang Fairing Satelit, capai 100 KM, lalu tekan DEPLOY SATELIT.',
-      targetAltitudeKm: 100,
-      requiresSafeReturn: false,
-      rewardCash: 2400,
-      rewardXp: 240,
-      rewardPortalCoins: 10,
-      minAgencyLevel: 3,
-    },
-    {
-      id: 'ctr-astro-leo',
-      type: 'astronaut',
-      client: 'Korps Astronot Garuda',
-      title: 'Misi Orbit Astronot LEO (350 KM)',
-      description: 'Pasang Kapsul Astronot (Heat Shield), capai 350 KM, dan mendarat selamat!',
-      targetAltitudeKm: 350,
-      requiresSafeReturn: true,
-      rewardCash: 5600,
-      rewardXp: 420,
-      rewardPortalCoins: 15,
-      minAgencyLevel: 4,
-    },
-    {
-      id: 'ctr-sat-nav',
-      type: 'satellite',
-      client: 'Nusantara GPS Corp',
-      title: 'Satelit Navigasi MEO (12.000 KM)',
-      description: 'Gunakan roket 2-Stage + Fairing Satelit NAV dan deploy di 12.000 KM.',
-      targetAltitudeKm: 12000,
-      requiresSafeReturn: false,
-      rewardCash: 15000,
-      rewardXp: 780,
-      rewardPortalCoins: 22,
-      minAgencyLevel: 6,
-    },
-    {
-      id: 'ctr-sat-geo',
-      type: 'satellite',
-      client: 'AsiaBroadcast GEO',
-      title: 'Satelit Siaran Geostasioner (35.786 KM)',
-      description: 'Luncurkan dan deploy satelit komunikasi di orbit GEO 35.786 KM.',
-      targetAltitudeKm: 35786,
-      requiresSafeReturn: false,
-      rewardCash: 32000,
-      rewardXp: 1250,
-      rewardPortalCoins: 30,
-      minAgencyLevel: 7,
-    },
-    {
-      id: 'ctr-astro-moon',
-      type: 'astronaut',
-      client: 'Konsorsium Lunar Selene',
-      title: 'Ekspedisi Astronot ke Bulan (384.400 KM)',
-      description: 'Terbangkan Kapsul Kru / Lander ke Bulan dan kembalikan astronot selamat.',
-      targetAltitudeKm: 384400,
-      requiresSafeReturn: true,
-      rewardCash: 78000,
-      rewardXp: 2200,
-      rewardPortalCoins: 45,
-      minAgencyLevel: 8,
-    },
-    {
-      id: 'ctr-mars-colony',
-      type: 'astronaut',
-      client: 'United Mars Initiative',
-      title: 'Misi Perintis Planet Mars (55.000.000 KM)',
-      description: 'Misi antarplanet tertinggi! Capai 55 Juta KM dengan Modul Koloni Antarplanet.',
-      targetAltitudeKm: 55000000,
-      requiresSafeReturn: true,
-      rewardCash: 220000,
-      rewardXp: 3800,
-      rewardPortalCoins: 80,
-      minAgencyLevel: 10,
-    },
-  ];
-
-  const eligible = pool.filter((c) => c.minAgencyLevel <= Math.max(1, level));
-  return eligible.slice(-4);
+export interface AscentSample {
+  velocityKmS: number;
+  heightM: number;
 }
 
-export const INITIAL_LOADOUT: RocketLoadout = {
-  nose: 'nose-basic',
-  upper: 'upper-none',
-  core: 'core-mini',
-  engine: 'engine-solid1',
-  booster: 'booster-chute',
-};
+/**
+ * Integrasi numerik pendakian: massa turun seiring BBM terbakar, gravitasi g(h) mengecil,
+ * hambatan udara meluruh eksponensial (nol di atas 100 km). Hasilnya satu profil per stage.
+ */
+export function buildAscentProfile(specs: ComputedRocketSpecs): AscentSample[][] {
+  const EARTH_RADIUS = 6371000;
+  let h = 0;
+  let v = 0;
+  return specs.stages.map((stage) => {
+    const samples: AscentSample[] = [{ velocityKmS: v / 1000, heightM: h }];
+    const burnFuel = stage.fuelMassTon * (1 - LANDING_RESERVE) * 1000;
+    if (stage.thrustKn <= 0 || burnFuel <= 0) return samples;
+    const thrust = stage.thrustKn * 1000;
+    const burnTime = burnFuel / (thrust / (stage.ispSec * G0));
+    const steps = 120;
+    const dt = burnTime / steps;
+    for (let i = 1; i <= steps; i += 1) {
+      const mass = stage.massTon * 1000 - burnFuel * ((i - 0.5) / steps);
+      const gravity = G0 * Math.pow(EARTH_RADIUS / (EARTH_RADIUS + h), 2);
+      const drag = h > 100000 ? 0 : 0.5 * 1.225 * Math.exp(-h / 8500) * v * v * 0.5 * 4;
+      // Gravity turn: makin tinggi, makin sedikit gravitasi yang melawan arah terbang
+      const vertical = Math.max(0.25, 1 - h / 90000);
+      v = Math.max(5, v + ((thrust - drag) / mass - gravity * vertical) * dt);
+      h += v * dt;
+      samples.push({ velocityKmS: v / 1000, heightM: h });
+    }
+    return samples;
+  });
+}
+
+export const CONTRACT_POOL: AgencyContract[] = [
+  {
+    id: 'ctr-cloud-1',
+    type: 'cargo',
+    client: 'BMKG Nusantara',
+    title: 'Sensor Cuaca Lapisan Awan',
+    description: 'Terbangkan roket hingga minimal 6 KM untuk mengukur kelembapan awan.',
+    targetAltitudeKm: 6,
+    requiresSafeReturn: false,
+    rewardCash: 420,
+    rewardXp: 60,
+    rewardPortalCoins: 4,
+    minAgencyLevel: 1,
+  },
+  {
+    id: 'ctr-strato-2',
+    type: 'cargo',
+    client: 'LAPAN Atmosfer',
+    title: 'Eksperimen Stratosfer 15 KM',
+    description: 'Capai ketinggian 15 KM dengan roket yang sudah di-upgrade.',
+    targetAltitudeKm: 15,
+    requiresSafeReturn: false,
+    rewardCash: 850,
+    rewardXp: 130,
+    rewardPortalCoins: 6,
+    minAgencyLevel: 2,
+  },
+  {
+    id: 'ctr-sat-karman',
+    type: 'satellite',
+    client: 'TelkomSat Orbit',
+    title: 'Orbitkan Satelit Cuaca (100 KM)',
+    description: 'Pasang Fairing Satelit, capai 100 KM, lalu tekan DEPLOY SATELIT.',
+    targetAltitudeKm: 100,
+    requiresSafeReturn: false,
+    rewardCash: 2400,
+    rewardXp: 300,
+    rewardPortalCoins: 10,
+    minAgencyLevel: 3,
+  },
+  {
+    id: 'ctr-astro-leo',
+    type: 'astronaut',
+    client: 'Korps Astronot Garuda',
+    title: 'Misi Orbit Astronot LEO (350 KM)',
+    description: 'Pasang Kapsul Astronot, capai 350 KM, dan mendarat selamat!',
+    targetAltitudeKm: 350,
+    requiresSafeReturn: true,
+    rewardCash: 5600,
+    rewardXp: 700,
+    rewardPortalCoins: 15,
+    minAgencyLevel: 4,
+  },
+  {
+    id: 'ctr-sat-nav',
+    type: 'satellite',
+    client: 'Nusantara GPS Corp',
+    title: 'Satelit Navigasi MEO (12.000 KM)',
+    description: 'Gunakan roket 2-Stage + Fairing Satelit NAV dan deploy di 12.000 KM.',
+    targetAltitudeKm: 12000,
+    requiresSafeReturn: false,
+    rewardCash: 15000,
+    rewardXp: 1600,
+    rewardPortalCoins: 22,
+    minAgencyLevel: 6,
+  },
+  {
+    id: 'ctr-sat-geo',
+    type: 'satellite',
+    client: 'AsiaBroadcast GEO',
+    title: 'Satelit Siaran Geostasioner (35.786 KM)',
+    description: 'Luncurkan dan deploy satelit komunikasi di orbit GEO 35.786 KM.',
+    targetAltitudeKm: 35786,
+    requiresSafeReturn: false,
+    rewardCash: 32000,
+    rewardXp: 3000,
+    rewardPortalCoins: 30,
+    minAgencyLevel: 7,
+  },
+  {
+    id: 'ctr-astro-moon',
+    type: 'astronaut',
+    client: 'Konsorsium Lunar Selene',
+    title: 'Ekspedisi Astronot ke Bulan (384.400 KM)',
+    description: 'Terbangkan Kapsul Kru / Lander ke Bulan dan kembalikan astronot selamat.',
+    targetAltitudeKm: 384400,
+    requiresSafeReturn: true,
+    rewardCash: 78000,
+    rewardXp: 6000,
+    rewardPortalCoins: 45,
+    minAgencyLevel: 8,
+  },
+  {
+    id: 'ctr-mars-colony',
+    type: 'astronaut',
+    client: 'United Mars Initiative',
+    title: 'Misi Perintis Planet Mars (55.000.000 KM)',
+    description: 'Misi antarplanet tertinggi! Capai 55 Juta KM dengan Modul Koloni Antarplanet.',
+    targetAltitudeKm: 55000000,
+    requiresSafeReturn: true,
+    rewardCash: 220000,
+    rewardXp: 12000,
+    rewardPortalCoins: 80,
+    minAgencyLevel: 10,
+  },
+];
+
+export function generateContractsForLevel(level: number): AgencyContract[] {
+  return CONTRACT_POOL.filter((c) => c.minAgencyLevel <= Math.max(1, level)).slice(-4);
+}
+
+export const STARTER_STACK = ['nose-basic', 'core-mini', 'engine-solid1'];
+export const STARTER_PARTS = [...STARTER_STACK];
 
 export function createInitialSpaceSave(agencyName = 'NalarSpace Agency'): NalarSpaceSaveState {
   const initialContracts = generateContractsForLevel(1);
   return {
     agencyName,
+    hasNamedAgency: false,
     cash: 650,
     xp: 0,
     level: 1,
@@ -792,20 +556,18 @@ export function createInitialSpaceSave(agencyName = 'NalarSpace Agency'): NalarS
     totalLaunches: 0,
     satellitesInOrbit: 0,
     astronautsReturned: 0,
-    unlockedParts: [
-      'nose-basic',
-      'upper-none',
-      'core-mini',
-      'engine-solid1',
-      'booster-chute',
-    ],
-    loadout: { ...INITIAL_LOADOUT },
+    unlockedParts: [...STARTER_PARTS],
+    rocketStack: [...STARTER_STACK],
+    radialBooster: { partId: 'booster-twin', count: 0 },
     activeContractId: initialContracts[0]?.id || null,
     availableContracts: initialContracts,
     completedContractIds: [],
     researchLevels: {},
     researchSlotsUnlocked: 2,
     activeResearch: [],
+    activeConstructions: [],
+    simSpeed: 1,
+    lastTickMs: Date.now(),
     claimedMilestones: [],
     selectedDestinationId: 'ms-cloud',
     facilityLevels: createDefaultFacilityLevels(),
@@ -842,8 +604,8 @@ export function formatAgencyCash(amount: number): string {
 
 export function analyzeContractFit(
   specs: ComputedRocketSpecs,
-  contract: _ContractType | null
-): _FitType {
+  contract: AgencyContract | null
+): ContractFitAnalysis {
   if (!contract) {
     return {
       status: 'optimal',
@@ -874,7 +636,7 @@ export function analyzeContractFit(
       status: 'invalid',
       ratio,
       label: 'TWR KURANG',
-      detail: 'Daya dorong mesin kurang kuat untuk mengangkat beban roket.',
+      detail: 'TWR Stage-1 di bawah 1,05 atau stage tidak punya mesin dan BBM.',
       payloadOk,
       altitudeOk,
       twrOk,
@@ -890,7 +652,7 @@ export function analyzeContractFit(
       status: 'invalid',
       ratio,
       label: 'MUATAN SALAH',
-      detail: `Kontrak ini mewajibkan ${reqName} pada bagian Nose.`,
+      detail: `Kontrak ini mewajibkan ${reqName} di puncak stack.`,
       payloadOk,
       altitudeOk,
       twrOk,
@@ -933,101 +695,94 @@ export function analyzeContractFit(
   };
 }
 
-export function buildOptimalLoadoutForContract(
-  contract: _ContractType | null,
+export interface AutoBuildResult {
+  stack: string[] | null;
+  radial: RadialBooster;
+  partsToBuy: RocketPart[];
+  totalBuyCost: number;
+}
+
+/** Cari stack 1-3 stage yang cukup untuk kontrak, semurah dan sepas mungkin. */
+export function buildOptimalStackForContract(
+  contract: AgencyContract | null,
   unlockedParts: string[],
   level: number,
   cash: number,
   researchLevels: Record<string, number>,
   partDiscount = 0
-): {
-  loadout: RocketLoadout | null;
-  partsToBuy: RocketPart[];
-  totalBuyCost: number;
-} {
-  const targetKm = contract?.targetAltitudeKm ?? 15;
-  const reqType = contract?.type ?? 'cargo';
-  const needsCrew = Boolean(contract?.requiresSafeReturn || reqType === 'astronaut');
-  const needsSat = reqType === 'satellite';
+): AutoBuildResult {
+  const targetKm = contract?.targetAltitudeKm ?? 6;
+  const needsCrew = Boolean(contract?.requiresSafeReturn || contract?.type === 'astronaut');
+  const needsSat = contract?.type === 'satellite';
+  const needDv = deltaVForRange(targetKm);
 
-  const bySlot = {
-    nose: ROCKET_PARTS.filter((p) => p.slot === 'nose' && p.unlockLevel <= level),
-    upper: ROCKET_PARTS.filter((p) => p.slot === 'upper' && p.unlockLevel <= level),
-    core: ROCKET_PARTS.filter((p) => p.slot === 'core' && p.unlockLevel <= level),
-    engine: ROCKET_PARTS.filter((p) => p.slot === 'engine' && p.unlockLevel <= level),
-    booster: ROCKET_PARTS.filter((p) => p.slot === 'booster' && p.unlockLevel <= level),
+  const usable = (p: RocketPart) => unlockedParts.includes(p.id) || p.unlockLevel <= level;
+  const of = (category: RocketPartCategory) => ROCKET_PARTS.filter((p) => p.category === category && usable(p));
+  const noses = of('nose').filter((p) =>
+    needsSat ? p.payloadKind === 'satellite' : needsCrew ? p.payloadKind === 'crew' || p.payloadKind === 'lander' : true
+  );
+  const tanks = of('tank');
+  const engines = of('engine');
+  const decouplers = of('decoupler');
+  const radials: RadialBooster[] = [{ partId: 'booster-twin', count: 0 }];
+  for (const b of of('booster')) radials.push({ partId: b.id, count: 2 }, { partId: b.id, count: 4 });
+
+  const stageOptions = (engineList: RocketPart[], maxTanks: number) => {
+    const list: string[][] = [];
+    for (const tank of tanks) {
+      for (const engine of engineList) {
+        for (let n = 1; n <= maxTanks; n += 1) list.push([...Array<string>(n).fill(tank.id), engine.id]);
+      }
+    }
+    return list;
   };
 
-  interface Candidate {
-    loadout: RocketLoadout;
-    partsToBuy: RocketPart[];
-    totalBuyCost: number;
-    fuelCost: number;
-    overkillScore: number;
+  let best: AutoBuildResult & { score: number } = {
+    stack: null, radial: radials[0], partsToBuy: [], totalBuyCost: 0, score: Infinity,
+  };
+
+  const consider = (stack: string[], radial: RadialBooster) => {
+    const specs = computeRocketSpecs(stack, radial, researchLevels);
+    if (!specs.canLiftOff || specs.effectiveMaxKm < targetKm) return;
+    if (specs.stages.some((s) => s.twr < 0.5)) return;
+    const ids = Array.from(new Set(radial.count ? [...stack, radial.partId] : stack));
+    const partsToBuy = ids.filter((id) => !unlockedParts.includes(id)).map(getPartById);
+    const totalBuyCost = partsToBuy.reduce((s, p) => s + getDiscountedCost(p.cost, partDiscount), 0);
+    if (totalBuyCost > cash) return;
+    const excess = (specs.totalDeltaV - needDv) / Math.max(1000, needDv);
+    const score = totalBuyCost + specs.buildCost * 4 + excess * 1500 + stack.length * 10;
+    if (score < best.score) best = { stack, radial, partsToBuy, totalBuyCost, score };
+  };
+
+  const lower = stageOptions(engines, 2);
+  for (const nose of noses) {
+    for (const radial of radials) {
+      for (const first of lower) {
+        consider([nose.id, ...first], radial);
+        for (const dec of decouplers) {
+          for (const second of lower) consider([nose.id, ...second, dec.id, ...first], radial);
+        }
+      }
+    }
   }
 
-  const valid: Candidate[] = [];
-
-  for (const nose of bySlot.nose) {
-    if (needsSat && nose.payloadKind !== 'satellite') continue;
-    if (needsCrew && nose.payloadKind !== 'crew' && nose.payloadKind !== 'lander') continue;
-
-    for (const upper of bySlot.upper) {
-      for (const core of bySlot.core) {
-        for (const engine of bySlot.engine) {
-          for (const booster of bySlot.booster) {
-            const candidateLoadout: RocketLoadout = {
-              nose: nose.id,
-              upper: upper.id,
-              core: core.id,
-              engine: engine.id,
-              booster: booster.id,
-            };
-            const sp = computeRocketSpecs(candidateLoadout, researchLevels);
-            if (!sp.canLiftOff) continue;
-            if (sp.effectiveMaxKm < targetKm) continue;
-
-            const chosen = [nose, upper, core, engine, booster];
-            const toBuy = chosen.filter((p) => !unlockedParts.includes(p.id));
-            const buyCost = toBuy.reduce((acc, p) => acc + getDiscountedCost(p.cost, partDiscount), 0);
-            if (buyCost > cash) continue;
-
-            const ratio = sp.effectiveMaxKm / Math.max(1, targetKm);
-            // Ideal target ratio is ~1.18x (enough margin without overkill)
-            const overkillScore = Math.abs(ratio - 1.18);
-
-            valid.push({
-              loadout: candidateLoadout,
-              partsToBuy: toBuy,
-              totalBuyCost: buyCost,
-              fuelCost: sp.buildCost,
-              overkillScore,
-            });
+  // Tiga stage hanya dicoba bila satu dan dua stage tidak cukup
+  if (!best.stack && decouplers.length) {
+    const single = stageOptions(engines, 1);
+    const upper = stageOptions(engines.filter((e) => e.ispSec >= 340), 1);
+    const dec = decouplers[decouplers.length - 1].id;
+    for (const nose of noses) {
+      for (const radial of radials) {
+        for (const first of single) {
+          for (const second of upper) {
+            for (const third of upper) consider([nose.id, ...third, dec, ...second, dec, ...first], radial);
           }
         }
       }
     }
   }
 
-  if (valid.length === 0) {
-    return { loadout: null, partsToBuy: [], totalBuyCost: 0 };
-  }
-
-  valid.sort((a, b) => {
-    // Prefer builds that use already-owned parts or cheapest purchase first, then least overkill
-    if (a.totalBuyCost !== b.totalBuyCost) return a.totalBuyCost - b.totalBuyCost;
-    if (Math.abs(a.overkillScore - b.overkillScore) > 0.15) {
-      return a.overkillScore - b.overkillScore;
-    }
-    return a.fuelCost - b.fuelCost;
-  });
-
-  const best = valid[0];
-  return {
-    loadout: best.loadout,
-    partsToBuy: best.partsToBuy,
-    totalBuyCost: best.totalBuyCost,
-  };
+  return { stack: best.stack, radial: best.radial, partsToBuy: best.partsToBuy, totalBuyCost: best.totalBuyCost };
 }
 
 export const SPACEPORT_FACILITIES: SpaceportFacilityDef[] = [
@@ -1041,6 +796,7 @@ export const SPACEPORT_FACILITIES: SpaceportFacilityDef[] = [
     baseCost: 900,
     costMultiplier: 2.1,
     unlockLevel: 1,
+    buildDurationSec: [60, 900, 3600, 10800],
   },
   {
     id: 'pad_beta',
@@ -1052,6 +808,7 @@ export const SPACEPORT_FACILITIES: SpaceportFacilityDef[] = [
     baseCost: 3500,
     costMultiplier: 2.3,
     unlockLevel: 3,
+    buildDurationSec: [3600, 5400, 7200, 10800],
   },
   {
     id: 'hangar_vab',
@@ -1063,6 +820,7 @@ export const SPACEPORT_FACILITIES: SpaceportFacilityDef[] = [
     baseCost: 800,
     costMultiplier: 2.0,
     unlockLevel: 1,
+    buildDurationSec: [60, 600, 1800, 5400],
   },
   {
     id: 'fuel_depot',
@@ -1074,6 +832,7 @@ export const SPACEPORT_FACILITIES: SpaceportFacilityDef[] = [
     baseCost: 600,
     costMultiplier: 1.9,
     unlockLevel: 1,
+    buildDurationSec: [60, 600, 1500, 3600],
   },
   {
     id: 'mission_control',
@@ -1085,6 +844,7 @@ export const SPACEPORT_FACILITIES: SpaceportFacilityDef[] = [
     baseCost: 750,
     costMultiplier: 2.0,
     unlockLevel: 2,
+    buildDurationSec: [90, 900, 2700, 7200],
   },
   {
     id: 'drone_ship',
@@ -1096,8 +856,41 @@ export const SPACEPORT_FACILITIES: SpaceportFacilityDef[] = [
     baseCost: 700,
     costMultiplier: 1.95,
     unlockLevel: 2,
+    buildDurationSec: [120, 1200, 2700, 3600],
+  },
+  {
+    id: 'landing_zone',
+    name: 'Recovery Landing Pad',
+    description: 'Pad darat untuk mendaratkan kapsul dan stage atas.',
+    effectLabel: 'Dana penerbangan +3%, XP +2%',
+    startLevel: 1,
+    maxLevel: 5,
+    baseCost: 750,
+    costMultiplier: 1.95,
+    unlockLevel: 1,
+    buildDurationSec: [90, 900, 2400, 3600],
   },
 ];
+
+export function getConstructionDurationSec(def: SpaceportFacilityDef, currentLevel: number): number {
+  return def.buildDurationSec[currentLevel - def.startLevel] ?? def.buildDurationSec[def.buildDurationSec.length - 1];
+}
+
+export function getConstructionXp(durationSec: number): number {
+  return Math.round(Math.pow(durationSec, 0.75));
+}
+
+export function getSpeedUpCoins(remainingSec: number): number {
+  return Math.max(2, Math.ceil(remainingSec / 180));
+}
+
+export function formatDuration(totalSec: number): string {
+  const s = Math.max(0, Math.ceil(totalSec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return `${h}j ${String(m).padStart(2, '0')}m`;
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
 
 export const BASE_WIND_LIMIT_KNOTS = 22;
 
@@ -1128,8 +921,9 @@ export function getFacilityEffects(levels: Record<FacilityId, number>): Facility
     windLimitKnots: BASE_WIND_LIMIT_KNOTS + bonus('pad_alpha') * 3 + bonus('mission_control') * 2,
     padIncomePerSec: beta * 6,
     satelliteIncomeMult: 1 + bonus('mission_control') * 0.15,
-    flightCashMult: 1 + bonus('pad_alpha') * 0.05 + beta * 0.1,
-    xpMult: 1 + bonus('mission_control') * 0.06 + bonus('drone_ship') * 0.03,
+    flightCashMult: 1 + bonus('pad_alpha') * 0.05 + beta * 0.1 + bonus('landing_zone') * 0.03,
+    xpMult:
+      1 + bonus('mission_control') * 0.06 + bonus('drone_ship') * 0.03 + bonus('landing_zone') * 0.02,
     landingRefundPct: bonus('drone_ship') * 0.1,
   };
 }
