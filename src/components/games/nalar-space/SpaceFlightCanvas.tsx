@@ -1,3 +1,4 @@
+
 'use client';
 
 import React, { useEffect, useRef } from 'react';
@@ -11,28 +12,115 @@ interface SpaceFlightCanvasProps {
   satellitesInOrbit: number;
 }
 
+type ParticleKind = 'smoke' | 'vapor' | 'fire' | 'ion' | 'plasma' | 'rcs' | 'spark';
+
 interface Particle {
   x: number;
   y: number;
   vx: number;
   vy: number;
   size: number;
-  alpha: number;
-  color: string;
-  kind: 'smoke' | 'flame' | 'reentry' | 'spark';
+  grow: number;
+  life: number;
+  maxLife: number;
+  kind: ParticleKind;
 }
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * Math.max(0, Math.min(1, t));
-}
+const TAU = Math.PI * 2;
+const MAX_PARTICLES = 320;
+
+const clamp = (v: number, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * clamp(t);
+const smooth = (edge0: number, edge1: number, v: number) => {
+  const t = clamp((v - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+};
+const rand = (min: number, max: number) => min + Math.random() * (max - min);
 
 function mixHex(hex1: string, hex2: string, t: number): string {
-  const c1 = parseInt(hex1.replace('#', ''), 16);
-  const c2 = parseInt(hex2.replace('#', ''), 16);
-  const r = Math.round(lerp((c1 >> 16) & 255, (c2 >> 16) & 255, t));
-  const g = Math.round(lerp((c1 >> 8) & 255, (c2 >> 8) & 255, t));
-  const b = Math.round(lerp(c1 & 255, c2 & 255, t));
-  return `rgb(${r},${g},${b})`;
+  const a = parseInt(hex1.slice(1), 16);
+  const b = parseInt(hex2.slice(1), 16);
+  const r = Math.round(lerp((a >> 16) & 255, (b >> 16) & 255, t));
+  const g = Math.round(lerp((a >> 8) & 255, (b >> 8) & 255, t));
+  const bl = Math.round(lerp(a & 255, b & 255, t));
+  return `rgb(${r},${g},${bl})`;
+}
+
+/** Sama seperti mixHex, tetapi mengembalikan hex agar bisa dicampur lagi. */
+function mixHexToHex(hex1: string, hex2: string, t: number): string {
+  const rgb = mixHex(hex1, hex2, t).match(/\d+/g) ?? ['0', '0', '0'];
+  return `#${rgb.map((v) => Number(v).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function roundedPath(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+function circle(c: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string | CanvasGradient) {
+  c.fillStyle = fill;
+  c.beginPath();
+  c.arc(x, y, Math.max(0, r), 0, TAU);
+  c.fill();
+}
+
+function poly(c: CanvasRenderingContext2D, pts: number[], fill: string | CanvasGradient) {
+  c.fillStyle = fill;
+  c.beginPath();
+  c.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]);
+  c.closePath();
+  c.fill();
+}
+
+function line(c: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, color: string, width = 1) {
+  c.strokeStyle = color;
+  c.lineWidth = width;
+  c.beginPath();
+  c.moveTo(x1, y1);
+  c.lineTo(x2, y2);
+  c.stroke();
+}
+
+function glow(c: CanvasRenderingContext2D, x: number, y: number, r: number, rgb: string, alpha: number) {
+  if (r <= 0 || alpha <= 0) return;
+  const g = c.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${rgb},${alpha})`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  circle(c, x, y, r, g);
+}
+
+/** Gradien metalik horizontal agar bidang datar terlihat seperti silinder. */
+function metal(c: CanvasRenderingContext2D, x: number, width: number, base: string): CanvasGradient {
+  const g = c.createLinearGradient(x, 0, x + width, 0);
+  g.addColorStop(0, mixHex(base, '#020617', 0.62));
+  g.addColorStop(0.22, mixHex(base, '#020617', 0.18));
+  g.addColorStop(0.36, mixHex(base, '#FFFFFF', 0.75));
+  g.addColorStop(0.55, base);
+  g.addColorStop(1, mixHex(base, '#020617', 0.7));
+  return g;
+}
+
+/** Sprite partikel lembut dibuat sekali agar tetap ringan di 60 FPS. */
+function makeSprite(inner: string, outer: string): HTMLCanvasElement {
+  const s = document.createElement('canvas');
+  s.width = 64;
+  s.height = 64;
+  const c = s.getContext('2d');
+  if (c) {
+    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, `rgba(${inner},1)`);
+    g.addColorStop(0.45, `rgba(${outer},0.65)`);
+    g.addColorStop(1, `rgba(${outer},0)`);
+    c.fillStyle = g;
+    c.fillRect(0, 0, 64, 64);
+  }
+  return s;
 }
 
 export default function SpaceFlightCanvas({
@@ -45,6 +133,7 @@ export default function SpaceFlightCanvas({
   const telemetryRef = useRef<FlightTelemetry>(telemetry);
   const loadoutRef = useRef<RocketLoadout>(loadout);
   const satCountRef = useRef<number>(satellitesInOrbit);
+  const destinationRef = useRef<string>(destinationName);
 
   useEffect(() => {
     telemetryRef.current = telemetry;
@@ -59,6 +148,10 @@ export default function SpaceFlightCanvas({
   }, [satellitesInOrbit]);
 
   useEffect(() => {
+    destinationRef.current = destinationName;
+  }, [destinationName]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -67,862 +160,953 @@ export default function SpaceFlightCanvas({
     let rafId = 0;
     let lastTime = performance.now();
     const particles: Particle[] = [];
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
-    let smoothAlt = 0;
-    let smoothPitch = 0;
-    let satOrbitAngle = -0.25;
-    let satSolarUnfold = 0;
+    let smoothAlt = telemetryRef.current.altitudeKm;
+    let smoothPitch = telemetryRef.current.pitchDeg;
+    let satAngle = -0.08;
+    let satUnfold = 0;
     let wasDeployed = false;
-    let stageFlashTimer = 0;
-    let prevStageSeparated = false;
+    let stageFlash = 0;
+    let wasSeparated = false;
+    let armOpen = 0;
+    let starDrift = 0;
+    let lastGroundDrop = 0;
 
-    const stars = Array.from({ length: 80 }, (_, i) => ({
-      x: ((i * 73) % 100) / 100,
-      y: ((i * 137) % 100) / 100,
-      r: i % 3 === 0 ? 1.8 : 1.1,
-      phase: i * 0.7,
-    }));
+    const sprites: Record<ParticleKind, HTMLCanvasElement> = {
+      smoke: makeSprite('226,232,240', '148,163,184'),
+      vapor: makeSprite('255,255,255', '186,230,253'),
+      fire: makeSprite('255,241,180', '249,115,22'),
+      ion: makeSprite('224,242,254', '56,189,248'),
+      plasma: makeSprite('254,215,170', '234,88,12'),
+      rcs: makeSprite('255,255,255', '203,213,225'),
+      spark: makeSprite('255,255,255', '251,191,36'),
+    };
+
+    // Tiga lapis bintang untuk efek parallax
+    const stars = Array.from({ length: 130 }, (_, i) => {
+      const depth = i % 10 === 0 ? 2 : i % 3 === 0 ? 1 : 0;
+      return {
+        x: ((i * 73.13) % 101) / 101,
+        y: ((i * 137.77) % 97) / 97,
+        r: [0.55, 0.95, 1.5][depth],
+        speed: [0.25, 0.6, 1.3][depth],
+        phase: i * 0.83,
+      };
+    });
 
     const clouds = [
-      { x: 0.12, y: 0.34, w: 76, speed: 0.008 },
-      { x: 0.54, y: 0.22, w: 98, speed: 0.005 },
-      { x: 0.81, y: 0.38, w: 70, speed: 0.011 },
-      { x: 0.31, y: 0.48, w: 84, speed: 0.007 },
+      { x: 0.1, y: 0.4, s: 1, speed: 0.008 },
+      { x: 0.52, y: 0.3, s: 1.3, speed: 0.005 },
+      { x: 0.83, y: 0.46, s: 0.85, speed: 0.011 },
+      { x: 0.33, y: 0.57, s: 1.1, speed: 0.007 },
     ];
 
+    const emit = (
+      kind: ParticleKind,
+      x: number,
+      y: number,
+      vx: number,
+      vy: number,
+      size: number,
+      life: number,
+      grow = 0
+    ) => {
+      if (particles.length >= MAX_PARTICLES) particles.shift();
+      particles.push({ kind, x, y, vx, vy, size, life, maxLife: life, grow });
+    };
+
+    const drawSatellite = (x: number, y: number, angle: number, unfold: number, scale: number, now: number) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.scale(scale, scale);
+      const wing = lerp(1, 16, unfold);
+      for (const side of [-1, 1]) {
+        const x0 = side < 0 ? -5 - wing : 5;
+        line(ctx, side * 3, 0, side * 5, 0, '#CBD5E1', 1.2);
+        const g = ctx.createLinearGradient(x0, -3.5, x0 + wing, 3.5);
+        g.addColorStop(0, '#1E3A8A');
+        g.addColorStop(0.5, '#38BDF8');
+        g.addColorStop(1, '#1D4ED8');
+        ctx.fillStyle = g;
+        ctx.fillRect(x0, -3.5, wing, 7);
+        for (let k = 1; k < 4; k++) line(ctx, x0 + (wing * k) / 4, -3.5, x0 + (wing * k) / 4, 3.5, '#0F172A', 0.6);
+      }
+      ctx.fillStyle = metal(ctx, -4, 8, '#FBBF24');
+      ctx.fillRect(-4, -4.5, 8, 9);
+      line(ctx, 0, -4.5, 0, -9, '#E2E8F0', 0.8);
+      circle(ctx, 0, -9, 1.3, now % 900 < 450 ? '#34D399' : '#065F46');
+      ctx.restore();
+    };
+
+    /** Sinyal laser satelit menuju stasiun di permukaan Bumi. */
+    const drawLaser = (x: number, y: number, tx: number, ty: number, now: number, strength: number) => {
+      if (strength <= 0) return;
+      line(ctx, x, y, tx, ty, `rgba(52,211,153,${0.18 * strength})`, 4);
+      ctx.setLineDash([6, 7]);
+      ctx.lineDashOffset = -now * 0.05;
+      line(ctx, x, y, tx, ty, `rgba(167,243,208,${0.85 * strength})`, 1.1);
+      ctx.setLineDash([]);
+      const p = (now * 0.0012) % 1;
+      ctx.strokeStyle = `rgba(52,211,153,${(1 - p) * strength})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(tx, ty, 3 + p * 15, 1 + p * 5, 0, 0, TAU);
+      ctx.stroke();
+    };
+
+    /** Semburan berlapis dengan shock diamonds, digambar ke arah +Y lokal. */
+    const drawPlume = (y: number, width: number, length: number, vacuum: boolean, now: number, power: number) => {
+      const flicker = 1 + Math.sin(now * 0.047) * 0.07 + Math.sin(now * 0.113) * 0.05;
+      const len = length * flicker * power;
+      if (len < 2) return;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      glow(ctx, 0, y + 6, width * 4.2, vacuum ? '56,189,248' : '251,146,60', 0.5 * power);
+      const layers = vacuum
+        ? [
+            { w: 2.1, l: 1.15, c: '37,99,235', a: 0.45 },
+            { w: 1.25, l: 0.85, c: '103,232,249', a: 0.7 },
+            { w: 0.55, l: 0.55, c: '255,255,255', a: 0.95 },
+          ]
+        : [
+            { w: 1.55, l: 1.1, c: '234,88,12', a: 0.6 },
+            { w: 1.05, l: 0.8, c: '251,191,36', a: 0.8 },
+            { w: 0.55, l: 0.5, c: '255,251,235', a: 0.98 },
+          ];
+      for (const layer of layers) {
+        const hw = width * layer.w;
+        const ll = len * layer.l;
+        const g = ctx.createLinearGradient(0, y, 0, y + ll);
+        g.addColorStop(0, `rgba(${layer.c},${layer.a})`);
+        g.addColorStop(1, `rgba(${layer.c},0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(-width * 0.75, y);
+        ctx.quadraticCurveTo(-hw, y + ll * 0.35, 0, y + ll);
+        ctx.quadraticCurveTo(hw, y + ll * 0.35, width * 0.75, y);
+        ctx.closePath();
+        ctx.fill();
+      }
+      for (let i = 0; i < (vacuum ? 5 : 4); i++) {
+        const dy = y + 6 + i * len * 0.13;
+        const s = width * (0.72 - i * 0.11);
+        const a = (0.95 - i * 0.18) * power;
+        poly(ctx, [0, dy - s * 0.95, s * 0.75, dy, 0, dy + s * 0.95, -s * 0.75, dy],
+          vacuum ? `rgba(224,242,254,${a})` : `rgba(255,247,214,${a})`);
+      }
+      ctx.restore();
+    };
+
     const render = (now: number) => {
-      const dt = Math.min(0.033, (now - lastTime) / 1000);
+      const dt = clamp((now - lastTime) / 1000, 0, 0.033);
       lastTime = now;
 
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const rect = canvas.getBoundingClientRect();
       const w = Math.max(280, Math.floor(rect.width));
       const h = Math.max(240, Math.floor(rect.height));
-
       if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
         canvas.width = Math.floor(w * dpr);
         canvas.height = Math.floor(h * dpr);
       }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const tel = telemetryRef.current;
-      const curLoadout = loadoutRef.current;
+      const cur = loadoutRef.current;
+      const phase = tel.phase;
+      const inOrbit = phase === 'orbiting' || phase === 'deploying';
 
       smoothAlt += (tel.altitudeKm - smoothAlt) * Math.min(1, dt * 10);
       smoothPitch += (tel.pitchDeg - smoothPitch) * Math.min(1, dt * 8);
+      const alt = smoothAlt;
 
-      if (tel.stageSeparated && !prevStageSeparated) {
-        prevStageSeparated = true;
-        stageFlashTimer = 0.75;
+      if (tel.stageSeparated && !wasSeparated) {
+        // Kilatan hanya saat momen pemisahan, bukan saat kanvas baru dipasang
+        if (tel.stageSepAnimProgress < 0.5) stageFlash = 0.8;
+        wasSeparated = true;
       } else if (!tel.stageSeparated) {
-        prevStageSeparated = false;
+        wasSeparated = false;
       }
-      if (stageFlashTimer > 0) {
-        stageFlashTimer = Math.max(0, stageFlashTimer - dt);
-      }
+      stageFlash = Math.max(0, stageFlash - dt);
 
       if (tel.satelliteDeployed && !wasDeployed) {
         wasDeployed = true;
-        satOrbitAngle = -0.08;
-        satSolarUnfold = 0;
-      } else if (!tel.satelliteDeployed && tel.phase === 'idle') {
+        satAngle = -0.08;
+        satUnfold = 0;
+      } else if (!tel.satelliteDeployed) {
         wasDeployed = false;
-        satSolarUnfold = 0;
+        satUnfold = 0;
       }
-
       if (tel.satelliteDeployed) {
-        satOrbitAngle += dt * 0.36;
-        satSolarUnfold = Math.min(1, satSolarUnfold + dt * 1.25);
+        satAngle += dt * 0.09;
+        satUnfold = Math.min(1, satUnfold + dt * 0.9);
       }
 
-      ctx.save();
-      ctx.scale(dpr, dpr);
+      const nosePart = getPartById(cur.nose);
+      const upperPart = getPartById(cur.upper);
+      const corePart = getPartById(cur.core);
+      const enginePart = getPartById(cur.engine);
+      const boosterPart = getPartById(cur.booster);
+      const hasSideBoosters = cur.booster === 'booster-twin' || cur.booster === 'booster-heavy-reusable';
 
-      const nosePart = getPartById(curLoadout.nose);
-      const upperPart = getPartById(curLoadout.upper);
-      const corePart = getPartById(curLoadout.core);
-      const enginePart = getPartById(curLoadout.engine);
-      const boosterPart = getPartById(curLoadout.booster);
+      // ---------------- LANGIT & ATMOSFER ----------------
+      const spaceF = alt <= 12 ? (alt / 12) * 0.32 : 0.32 + smooth(12, 95, alt) * 0.68;
+      const dawn = 1 - smooth(2, 22, alt);
 
-      // Sky gradient transition
-      const alt = smoothAlt;
-      const spaceFactor =
-        alt <= 12
-          ? (alt / 12) * 0.3
-          : alt <= 90
-            ? 0.3 + ((alt - 12) / 78) * 0.7
-            : 1;
-
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
-      skyGrad.addColorStop(0, mixHex('#0D3B66', '#030812', spaceFactor));
-      skyGrad.addColorStop(0.58, mixHex('#2B7BBA', '#061324', spaceFactor));
-      skyGrad.addColorStop(1, mixHex('#7CC6FE', '#081D31', spaceFactor));
-      ctx.fillStyle = skyGrad;
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, mixHex('#0B2A5B', '#02040B', spaceF));
+      sky.addColorStop(0.5, mixHex('#2563A8', '#040916', spaceF));
+      sky.addColorStop(0.78, mixHex(mixHexToHex('#6DB7E8', '#B98CA8', dawn * 0.6), '#07132A', spaceF));
+      sky.addColorStop(1, mixHex(mixHexToHex('#9BD8FF', '#FFB877', dawn), '#0A1E3A', spaceF));
+      ctx.fillStyle = sky;
       ctx.fillRect(0, 0, w, h);
 
-      // Blueprint grid
-      ctx.strokeStyle = `rgba(100, 247, 184, ${lerp(0.04, 0.08, spaceFactor)})`;
-      ctx.lineWidth = 1;
-      for (let gx = 0; gx < w; gx += 32) {
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, h);
-        ctx.stroke();
-      }
-      for (let gy = 0; gy < h; gy += 32) {
-        ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(w, gy);
-        ctx.stroke();
+      if (dawn > 0) glow(ctx, w * 0.9, h * 0.82, w * 0.55, '255,186,116', 0.55 * dawn);
+
+      const deepSpace = smooth(45, 180, alt);
+      if (deepSpace > 0) {
+        glow(ctx, w * 0.18, h * 0.3, w * 0.45, '76,29,149', 0.24 * deepSpace);
+        glow(ctx, w * 0.78, h * 0.55, w * 0.4, '14,116,144', 0.2 * deepSpace);
+        glow(ctx, w * 0.56, h * 0.12, w * 0.3, '157,23,77', 0.11 * deepSpace);
       }
 
-      // Twinkling Stars (scroll gently during orbital cruise!)
-      const starAlpha = Math.max(0.06, spaceFactor);
-      const starScrollX =
-        tel.phase === 'orbiting' || tel.phase === 'deploying'
-          ? (tel.orbitProgress * 120) % w
-          : 0;
+      // Bintang: hanyut ke bawah saat mendaki, ke samping saat mengorbit
+      if (phase === 'ascent' || phase === 'stage_sep') starDrift += dt * 0.035;
+      if (phase === 'reentry' || phase === 'landing_burn') starDrift -= dt * 0.03;
+      const orbitScroll = inOrbit ? tel.orbitProgress * 90 : 0;
       for (const st of stars) {
-        const twinkle = 0.55 + 0.45 * Math.sin(now * 0.003 + st.phase);
-        const sx = ((st.x * w - starScrollX) % w + w) % w;
-        ctx.fillStyle = `rgba(226, 248, 255, ${starAlpha * twinkle})`;
-        ctx.beginPath();
-        ctx.arc(sx, st.y * h * 0.85, st.r, 0, Math.PI * 2);
-        ctx.fill();
+        const sx = (((st.x * w - orbitScroll * st.speed) % w) + w) % w;
+        const sy = ((((st.y + starDrift * st.speed) % 1) + 1) % 1) * h * 0.9;
+        const tw = 0.6 + 0.4 * Math.sin(now * 0.0028 + st.phase);
+        const a = Math.max(0.05, smooth(0.35, 0.95, spaceF)) * tw;
+        circle(ctx, sx, sy, st.r, `rgba(226,244,255,${a})`);
+        if (st.r > 1.2 && a > 0.55) {
+          line(ctx, sx - 3.5, sy, sx + 3.5, sy, `rgba(165,243,252,${a * 0.35})`, 0.6);
+          line(ctx, sx, sy - 3.5, sx, sy + 3.5, `rgba(165,243,252,${a * 0.35})`, 0.6);
+        }
       }
 
-      // Moon & Mars
-      if (alt >= 75) {
-        const moonProgress = Math.min(1, (alt - 75) / 380000);
-        const moonR = lerp(16, 42, moonProgress);
-        const moonX = w * 0.82;
-        const moonY = lerp(h * 0.2, h * 0.26, moonProgress);
-        const moonGrad = ctx.createRadialGradient(
-          moonX - moonR * 0.3,
-          moonY - moonR * 0.3,
-          2,
-          moonX,
-          moonY,
-          moonR
-        );
-        moonGrad.addColorStop(0, '#F8FAFC');
-        moonGrad.addColorStop(0.7, '#94A3B8');
-        moonGrad.addColorStop(1, '#475569');
-        ctx.fillStyle = moonGrad;
-        ctx.beginPath();
-        ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
-        ctx.fill();
+      // Aurora tipis di termosfer
+      const aurora = smooth(65, 130, alt) * (1 - smooth(900, 6000, alt));
+      if (aurora > 0.01) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let band = 0; band < 2; band++) {
+          for (let x = 0; x < w; x += 7) {
+            const top = h * (0.4 + band * 0.08) + Math.sin(x * 0.022 + now * 0.0007 + band * 2) * 15;
+            const tall = 30 + Math.sin(x * 0.061 - now * 0.0011 + band) * 14;
+            const a = aurora * (0.07 + 0.05 * Math.sin(x * 0.047 + now * 0.0013));
+            const g = ctx.createLinearGradient(0, top, 0, top + tall);
+            g.addColorStop(0, 'rgba(167,139,250,0)');
+            g.addColorStop(0.55, `rgba(${band ? '34,211,238' : '52,211,153'},${a})`);
+            g.addColorStop(1, 'rgba(52,211,153,0)');
+            ctx.fillStyle = g;
+            ctx.fillRect(x, top, 7, tall);
+          }
+        }
+        ctx.restore();
       }
 
-      if (alt >= 500000) {
-        const marsProgress = Math.min(1, (alt - 500000) / 54000000);
-        const marsR = lerp(12, 48, marsProgress);
-        const marsX = w * 0.2;
-        const marsY = lerp(h * 0.18, h * 0.28, marsProgress);
-        const marsGrad = ctx.createRadialGradient(
-          marsX - marsR * 0.25,
-          marsY - marsR * 0.25,
-          2,
-          marsX,
-          marsY,
-          marsR
-        );
-        marsGrad.addColorStop(0, '#FDBA74');
-        marsGrad.addColorStop(0.55, '#EA580C');
-        marsGrad.addColorStop(1, '#7C2D12');
-        ctx.fillStyle = marsGrad;
-        ctx.beginPath();
-        ctx.arc(marsX, marsY, marsR, 0, Math.PI * 2);
-        ctx.fill();
+      // ---------------- BULAN & MARS ----------------
+      const moonA = smooth(75, 110, alt);
+      if (moonA > 0) {
+        const grow = smooth(100, 384000, alt);
+        const r = lerp(14, 34, grow);
+        const mx = w * 0.84;
+        const my = lerp(88, 104, grow);
+        ctx.save();
+        ctx.globalAlpha = moonA;
+        glow(ctx, mx, my, r * 2.2, '203,213,225', 0.2);
+        const g = ctx.createRadialGradient(mx - r * 0.35, my - r * 0.35, 1, mx, my, r);
+        g.addColorStop(0, '#F8FAFC');
+        g.addColorStop(0.65, '#A8B4C4');
+        g.addColorStop(1, '#3F4A5C');
+        circle(ctx, mx, my, r, g);
+        const craters = [[-0.3, -0.1, 0.2], [0.28, 0.3, 0.16], [0.12, -0.42, 0.11], [-0.12, 0.45, 0.13], [0.48, -0.08, 0.09]];
+        for (const [cx, cy, cr] of craters) {
+          circle(ctx, mx + cx * r, my + cy * r, cr * r, 'rgba(51,65,85,0.45)');
+          ctx.strokeStyle = 'rgba(248,250,252,0.4)';
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          ctx.arc(mx + cx * r, my + cy * r, cr * r, 0.1, Math.PI * 0.9);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
-      // Ground drop calculation
-      const visualGroundDrop =
+      const interplanetary = tel.targetAltitudeKm >= 1_000_000 || alt >= 500000;
+      if (interplanetary && spaceF > 0.8) {
+        const grow = smooth(500000, 55000000, alt);
+        const r = lerp(9, 40, grow);
+        const mx = w * 0.14;
+        const my = lerp(104, 122, grow);
+        glow(ctx, mx, my, r * 2, '251,113,60', 0.28);
+        const g = ctx.createRadialGradient(mx - r * 0.35, my - r * 0.35, 1, mx, my, r);
+        g.addColorStop(0, '#FDBA74');
+        g.addColorStop(0.55, '#D9480F');
+        g.addColorStop(1, '#4A1305');
+        circle(ctx, mx, my, r, g);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(mx, my, r, 0, TAU);
+        ctx.clip();
+        circle(ctx, mx - r * 0.2, my + r * 0.2, r * 0.38, 'rgba(124,45,18,0.5)');
+        circle(ctx, mx + r * 0.42, my - r * 0.15, r * 0.24, 'rgba(124,45,18,0.45)');
+        circle(ctx, mx, my - r * 0.95, r * 0.32, 'rgba(255,237,213,0.85)');
+        ctx.restore();
+      }
+
+      // ---------------- PERMUKAAN: posisi ----------------
+      const groundDrop =
         alt <= 3
           ? (alt / 3) * 115
           : alt <= 25
             ? 115 + ((alt - 3) / 22) * (h * 0.85)
             : 115 + h * 0.85 + Math.log10(alt - 24) * 90;
+      const groundY = h - 42 + groundDrop;
+      const groundShift = groundDrop - lastGroundDrop;
+      lastGroundDrop = groundDrop;
 
-      const groundY = h - 42 + visualGroundDrop;
+      // ---------------- LENGKUNG BUMI ----------------
+      const earthR = w * 1.48;
+      const earthCY = h + earthR - lerp(84, 40, (alt - 30) / 5000);
+      const orbitR = earthR + 62;
+      const earthA = smooth(28, 55, alt);
+      const earthX = w * 0.5;
 
-      // Clouds (0..28 km)
-      if (alt < 28) {
-        const cloudOpacity = Math.max(0, 1 - alt / 28) * 0.86;
-        for (const cl of clouds) {
-          cl.x = (cl.x + cl.speed * dt) % 1.25;
-          const cx = (cl.x - 0.12) * w;
-          const cy = cl.y * h + visualGroundDrop * 0.42;
-          ctx.fillStyle = `rgba(241, 248, 255, ${cloudOpacity})`;
+      if (earthA > 0) {
+        ctx.save();
+        ctx.globalAlpha = earthA;
+        const halo = ctx.createRadialGradient(earthX, earthCY, earthR - 6, earthX, earthCY, earthR + 30);
+        halo.addColorStop(0, 'rgba(125,211,252,0.95)');
+        halo.addColorStop(0.3, 'rgba(56,189,248,0.45)');
+        halo.addColorStop(1, 'rgba(37,99,235,0)');
+        circle(ctx, earthX, earthCY, earthR + 30, halo);
+
+        const body = ctx.createLinearGradient(0, earthCY - earthR, 0, h);
+        body.addColorStop(0, '#1274B8');
+        body.addColorStop(0.5, '#0B3A66');
+        body.addColorStop(1, '#03101F');
+        circle(ctx, earthX, earthCY, earthR, body);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(earthX, earthCY, earthR, 0, TAU);
+        ctx.clip();
+        const spin = (now * 0.004 + orbitScroll * 1.5) % (w * 1.6);
+        for (let i = 0; i < 9; i++) {
+          const lx = (((i * w * 0.23 - spin) % (w * 1.6)) + w * 1.6) % (w * 1.6) - w * 0.3;
+          const ly = earthCY - earthR + 20 + ((i * 29) % 56);
+          ctx.fillStyle = i % 3 === 0 ? 'rgba(236,254,255,0.2)' : 'rgba(34,139,110,0.34)';
           ctx.beginPath();
-          ctx.arc(cx, cy, cl.w * 0.22, 0, Math.PI * 2);
-          ctx.arc(cx + cl.w * 0.2, cy - 6, cl.w * 0.26, 0, Math.PI * 2);
-          ctx.arc(cx + cl.w * 0.42, cy, cl.w * 0.2, 0, Math.PI * 2);
+          ctx.ellipse(lx, ly, 26 + ((i * 17) % 30), 5 + (i % 4) * 2, (i % 5) * 0.08 - 0.16, 0, TAU);
           ctx.fill();
         }
-      }
+        ctx.restore();
 
-      // Curved Earth Horizon & Orbital Ring in Space (> 30 km)
-      const earthRadius = w * 1.48;
-      const earthCenterY =
-        h + earthRadius - lerp(88, 36, Math.min(1, Math.max(0, (alt - 30) / 5000)));
-      const orbitRadius = earthRadius + 68;
-
-      if (alt >= 30) {
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
-        ctx.lineWidth = 8;
+        ctx.strokeStyle = 'rgba(186,230,253,0.9)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(w * 0.5, earthCenterY, earthRadius + 2, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.arc(earthX, earthCY, earthR, Math.PI * 1.15, Math.PI * 1.85);
         ctx.stroke();
 
-        const earthGrad = ctx.createRadialGradient(
-          w * 0.5,
-          earthCenterY - earthRadius * 0.8,
-          20,
-          w * 0.5,
-          earthCenterY,
-          earthRadius
-        );
-        earthGrad.addColorStop(0, '#0284C7');
-        earthGrad.addColorStop(0.5, '#0F3D5E');
-        earthGrad.addColorStop(1, '#041421');
-        ctx.fillStyle = earthGrad;
+        ctx.strokeStyle = inOrbit ? 'rgba(52,211,153,0.6)' : 'rgba(34,211,238,0.22)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 6]);
+        ctx.lineDashOffset = -now * 0.012;
         ctx.beginPath();
-        ctx.arc(w * 0.5, earthCenterY, earthRadius, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Dashed orbital ring around curved Earth
-        ctx.strokeStyle =
-          tel.phase === 'orbiting' || tel.phase === 'deploying'
-            ? 'rgba(100, 247, 184, 0.52)'
-            : 'rgba(100, 247, 184, 0.22)';
-        ctx.lineWidth = tel.phase === 'orbiting' || tel.phase === 'deploying' ? 1.5 : 1;
-        ctx.setLineDash([5, 5]);
-        ctx.beginPath();
-        ctx.arc(w * 0.5, earthCenterY, orbitRadius, Math.PI * 1.2, Math.PI * 1.8);
+        ctx.arc(earthX, earthCY, orbitR, Math.PI * 1.2, Math.PI * 1.8);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Independent Orbiting Satellites along curved Earth orbit
-        const totalVisibleSats = Math.min(
-          4,
-          satCountRef.current + (tel.satelliteDeployed ? 1 : 0)
-        );
-        for (let sIdx = 0; sIdx < totalVisibleSats; sIdx++) {
-          const isJustDeployed = tel.satelliteDeployed && sIdx === 0;
-          const basePhase = isJustDeployed
-            ? satOrbitAngle
-            : now * 0.00032 + sIdx * 0.42 - 0.5;
-          const wrappedArc = ((((basePhase + 0.5) % 1) + 1) % 1) - 0.5;
-          const theta = -Math.PI * 0.5 + wrappedArc * 0.92;
-          const rOrb = orbitRadius + sIdx * 10;
-          const sx = w * 0.5 + Math.cos(theta) * rOrb;
-          const sy = earthCenterY + Math.sin(theta) * rOrb;
-
-          if (sy > 12 && sy < h - 10) {
-            ctx.save();
-            ctx.translate(sx, sy);
-            ctx.rotate(theta + Math.PI * 0.5);
-
-            const wingSpan = isJustDeployed ? lerp(2, 13, satSolarUnfold) : 13;
-            ctx.fillStyle = '#0284C7';
-            ctx.strokeStyle = '#38BDF8';
-            ctx.lineWidth = 0.8;
-            ctx.fillRect(-4 - wingSpan, -2.5, wingSpan, 5);
-            ctx.strokeRect(-4 - wingSpan, -2.5, wingSpan, 5);
-            ctx.fillRect(4, -2.5, wingSpan, 5);
-            ctx.strokeRect(4, -2.5, wingSpan, 5);
-
-            ctx.fillStyle = '#FBBF24';
-            ctx.fillRect(-3.5, -3.5, 7, 7);
-
-            const pulse = (now * 0.003 + sIdx) % 1;
-            ctx.strokeStyle = `rgba(100, 247, 184, ${(1 - pulse) * 0.65})`;
-            ctx.lineWidth = 1.2;
-            ctx.beginPath();
-            ctx.arc(0, 5, 4 + pulse * 10, 0.25 * Math.PI, 0.75 * Math.PI);
-            ctx.stroke();
-
-            ctx.restore();
+        const total = Math.min(4, satCountRef.current + (tel.satelliteDeployed ? 1 : 0));
+        for (let i = 0; i < total; i++) {
+          const fresh = tel.satelliteDeployed && i === 0;
+          const base = fresh ? satAngle : now * 0.00003 + i * 0.27 - 0.4;
+          const arc = ((((base + 0.5) % 1) + 1) % 1) - 0.5;
+          const theta = -Math.PI / 2 + arc * 0.8;
+          const r = orbitR + (fresh ? 14 : (i % 2) * 14);
+          const sx = earthX + Math.cos(theta) * r;
+          const sy = earthCY + Math.sin(theta) * r;
+          if (sy < 12 || sy > h) continue;
+          if (fresh) {
+            const gx = earthX + Math.cos(theta) * (earthR - 14);
+            const gy = earthCY + Math.sin(theta) * (earthR - 14);
+            drawLaser(sx, sy, gx, gy, now, satUnfold);
           }
+          drawSatellite(sx, sy, theta + Math.PI / 2, fresh ? satUnfold : 1, fresh ? 1 : 0.65, now);
+        }
+        ctx.restore();
+      }
+
+      // ---------------- AWAN ----------------
+      if (alt < 30) {
+        const a = 1 - smooth(14, 30, alt);
+        for (const cl of clouds) {
+          cl.x = (cl.x + cl.speed * dt) % 1.3;
+          const cx = (cl.x - 0.15) * w;
+          const cy = cl.y * h + groundDrop * 0.42;
+          if (cy > h + 30) continue;
+          glow(ctx, cx, cy, 24 * cl.s, '255,237,225', 0.75 * a);
+          glow(ctx, cx + 20 * cl.s, cy - 6, 29 * cl.s, '255,255,255', 0.8 * a);
+          glow(ctx, cx + 42 * cl.s, cy + 1, 22 * cl.s, '224,242,254', 0.7 * a);
         }
       }
 
-      // Ground Facilities (VAB, Launch Tower, Offshore Drone Ship)
-      if (groundY < h + 130) {
-        ctx.fillStyle = 'rgba(13, 47, 66, 0.65)';
-        ctx.beginPath();
-        ctx.moveTo(0, groundY);
-        ctx.lineTo(w * 0.16, groundY - 34);
-        ctx.lineTo(w * 0.34, groundY - 12);
-        ctx.lineTo(w * 0.52, groundY - 28);
-        ctx.lineTo(w * 0.66, groundY);
-        ctx.closePath();
-        ctx.fill();
+      // ---------------- KOMPLEKS PELUNCURAN & DRONE SHIP ----------------
+      const padX = w * 0.44;
+      const bargeX = w * 0.72;
+      const bargeW = 68;
+      const deckX = bargeX + bargeW / 2;
+      const bob = Math.sin(now * 0.0016) * 1.2;
+      const armTarget = phase === 'idle' || (phase === 'countdown' && tel.countdownSec > 1.6) ? 0 : 1;
+      armOpen += (armTarget - armOpen) * Math.min(1, dt * 3.5);
+      const towerX = padX - 34;
 
-        ctx.fillStyle = '#0A2830';
-        ctx.fillRect(0, groundY, w * 0.64, h - groundY + 80);
-        ctx.fillStyle = '#06374A';
-        ctx.fillRect(w * 0.64, groundY + 4, w * 0.36, h - groundY + 80);
+      if (groundY < h + 140) {
+        // Perbukitan jauh
+        poly(ctx, [0, groundY, w * 0.13, groundY - 30, w * 0.3, groundY - 10, w * 0.5, groundY - 24, w * 0.66, groundY],
+          'rgba(15,45,74,0.6)');
 
-        // VAB Building
-        const vabX = 16;
-        const vabW = 46;
-        const vabH = 80;
-        const vabY = groundY - vabH;
-        ctx.fillStyle = '#0B252C';
-        ctx.strokeStyle = '#F59E0B';
-        ctx.lineWidth = 1.4;
-        ctx.fillRect(vabX, vabY, vabW, vabH);
-        ctx.strokeRect(vabX, vabY, vabW, vabH);
-        ctx.fillStyle = '#FBBF24';
-        for (let row = 0; row < 4; row++) {
-          ctx.fillRect(vabX + 8, vabY + 12 + row * 16, 11, 6);
-          ctx.fillRect(vabX + 25, vabY + 12 + row * 16, 11, 6);
+        const land = ctx.createLinearGradient(0, groundY, 0, groundY + 42);
+        land.addColorStop(0, '#123244');
+        land.addColorStop(1, '#050E17');
+        ctx.fillStyle = land;
+        ctx.fillRect(0, groundY, w * 0.62, h);
+        line(ctx, 0, groundY, w * 0.62, groundY, 'rgba(34,211,238,0.55)', 1);
+
+        // Gedung VAB modern
+        const vx = 12;
+        const vy = groundY - 76;
+        ctx.fillStyle = metal(ctx, vx, 48, '#475569');
+        ctx.fillRect(vx, vy, 48, 76);
+        ctx.fillStyle = metal(ctx, vx + 48, 16, '#334155');
+        ctx.fillRect(vx + 48, vy + 30, 16, 46);
+        ctx.fillStyle = '#0B1220';
+        ctx.fillRect(vx + 16, vy + 16, 16, 60);
+        for (let row = 0; row < 7; row++) {
+          line(ctx, vx + 17, vy + 22 + row * 8, vx + 31, vy + 22 + row * 8, 'rgba(34,211,238,0.6)', 1);
+          ctx.fillStyle = 'rgba(253,230,138,0.85)';
+          ctx.fillRect(vx + 5, vy + 14 + row * 8, 6, 2);
+          ctx.fillRect(vx + 37, vy + 14 + row * 8, 6, 2);
+        }
+        circle(ctx, vx + 24, vy - 3, 1.8, now % 1400 < 700 ? '#FB7185' : '#7F1D1D');
+
+        // Landasan & saluran api
+        poly(ctx, [padX - 34, groundY + 2, padX - 24, groundY - 6, padX + 24, groundY - 6, padX + 34, groundY + 2], '#334155');
+        ctx.fillStyle = '#020617';
+        ctx.fillRect(padX - 8, groundY - 4, 16, 6);
+
+        // Lampu sorot menara
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (const [sx, tx] of [[padX - 58, padX + 12], [padX + 56, padX - 10]]) {
+          const g = ctx.createLinearGradient(sx, groundY, tx, groundY - 110);
+          g.addColorStop(0, 'rgba(186,230,253,0.34)');
+          g.addColorStop(1, 'rgba(186,230,253,0)');
+          poly(ctx, [sx, groundY - 3, tx - 17, groundY - 112, tx + 17, groundY - 112], g);
+          circle(ctx, sx, groundY - 3, 2.4, '#E0F2FE');
+        }
+        ctx.restore();
+
+        // Menara peluncuran
+        const towerTop = groundY - 120;
+        ctx.fillStyle = 'rgba(15,23,42,0.85)';
+        ctx.fillRect(towerX, towerTop, 14, 120);
+        line(ctx, towerX, towerTop, towerX, groundY, '#94A3B8', 1.6);
+        line(ctx, towerX + 14, towerTop, towerX + 14, groundY, '#64748B', 1.6);
+        for (let y = towerTop; y < groundY - 6; y += 12) {
+          line(ctx, towerX, y, towerX + 14, y + 12, '#475569', 1);
+          line(ctx, towerX + 14, y, towerX, y + 12, '#475569', 1);
+          line(ctx, towerX, y, towerX + 14, y, '#64748B', 1);
+        }
+        line(ctx, towerX + 7, towerTop, towerX + 7, towerTop - 14, '#CBD5E1', 1);
+        circle(ctx, towerX + 7, towerTop - 15, 2, now % 1000 < 500 ? '#F43F5E' : '#881337');
+
+        // Lengan umbilikal terlipat ke menara menjelang liftoff
+        const armLen = lerp(padX - 8 - (towerX + 14), 4, armOpen);
+        for (const ay of [groundY - 38, groundY - 76]) {
+          const ex = towerX + 14 + armLen;
+          const ey = ay - armOpen * 9;
+          line(ctx, towerX + 14, ay, ex, ey, '#FBBF24', 2.4);
+          line(ctx, towerX + 14, ay + 9, ex - 3, ey + 1, '#92400E', 1.2);
+          ctx.fillStyle = '#E2E8F0';
+          ctx.fillRect(ex - 2, ey - 3, 4, 6);
         }
 
-        // Launch Pad & Tower
-        const padCenterX = w * 0.44;
-        ctx.fillStyle = '#1E293B';
-        ctx.fillRect(padCenterX - 24, groundY - 5, 48, 7);
-
-        const towerX = padCenterX - 28;
-        const towerH = 104;
-        const towerY = groundY - towerH;
-        ctx.strokeStyle = '#38BDF8';
-        ctx.lineWidth = 1.3;
-        ctx.strokeRect(towerX, towerY, 14, towerH);
-        for (let ty = towerY + 12; ty < groundY; ty += 12) {
+        // Laut berombak
+        const sea = ctx.createLinearGradient(0, groundY, 0, groundY + 42);
+        sea.addColorStop(0, '#0C4A6E');
+        sea.addColorStop(1, '#031525');
+        ctx.fillStyle = sea;
+        ctx.fillRect(w * 0.62, groundY + 2, w * 0.38, h);
+        const wave = (offset: number, amp: number, color: string) => {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(towerX, ty);
-          ctx.lineTo(towerX + 14, ty - 8);
-          ctx.stroke();
-        }
-        const armOpen = tel.phase === 'idle' || tel.phase === 'countdown' ? 0 : 12;
-        ctx.strokeStyle = '#FBBF24';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(towerX + 14, towerY + 28);
-        ctx.lineTo(towerX + 25 - armOpen, towerY + 28 - armOpen * 0.55);
-        ctx.moveTo(towerX + 14, towerY + 56);
-        ctx.lineTo(towerX + 25 - armOpen, towerY + 56 - armOpen * 0.55);
-        ctx.stroke();
-
-        // Offshore Drone Ship
-        const bargeX = w * 0.72;
-        const bargeW = 68;
-        ctx.fillStyle = '#0F172A';
-        ctx.strokeStyle = '#64F7B8';
-        ctx.lineWidth = 1.5;
-        ctx.fillRect(bargeX, groundY - 3, bargeW, 11);
-        ctx.strokeRect(bargeX, groundY - 3, bargeW, 11);
-        ctx.strokeStyle = '#FBBF24';
-        ctx.lineWidth = 1.5;
-        const deckMid = bargeX + bargeW * 0.5;
-        ctx.beginPath();
-        ctx.moveTo(deckMid - 10, groundY - 3);
-        ctx.lineTo(deckMid + 10, groundY - 3);
-        ctx.stroke();
-      }
-
-      // ======================================================================
-      // FIXED ROCKET SCREEN POSITION:
-      // Never dragged off bottom of screen! Stays visible in center viewport
-      // during ascent, stage_sep, orbiting, deploying, and reentry!
-      // ======================================================================
-      const padRocketBottomY = groundY - 5;
-      const droneShipDeckY = groundY - 3;
-      const cruiseY = h * 0.54 + Math.sin(now * 0.005) * 2;
-
-      let rocketX = w * 0.46;
-      let rocketBottomY = cruiseY;
-      let visualPitchDeg = smoothPitch;
-
-      if (tel.phase === 'idle' || tel.phase === 'countdown') {
-        rocketX = w * 0.44;
-        rocketBottomY = padRocketBottomY;
-        visualPitchDeg = 0;
-      } else if (tel.phase === 'ascent' || tel.phase === 'stage_sep') {
-        rocketX = w * 0.46;
-        // As ground drops down, padRocketBottomY increases (> cruiseY);
-        // Math.min(cruiseY, padRocketBottomY) keeps rocket pinned at cruiseY once off the pad!
-        rocketBottomY = Math.min(cruiseY, padRocketBottomY);
-        visualPitchDeg = smoothPitch;
-      } else if (tel.phase === 'orbiting' || tel.phase === 'deploying') {
-        // Rocket travels tangentially along the curved orbital trajectory around Earth!
-        const orbArc = ((tel.orbitProgress % 1) - 0.5) * 0.72; // sweeps left -> center -> right along orbit
-        const theta = -Math.PI * 0.5 + orbArc;
-        const rCraft = alt >= 30 ? orbitRadius : earthRadius + 68;
-        rocketX = w * 0.5 + Math.cos(theta) * rCraft;
-        rocketBottomY = Math.max(54, Math.min(h * 0.58, earthCenterY + Math.sin(theta) * rCraft));
-        visualPitchDeg = ((theta + Math.PI * 0.5) * 180) / Math.PI + 88;
-      } else if (tel.phase === 'reentry' || tel.phase === 'landing_burn') {
-        const targetX = tel.usesParachuteOnly ? w * 0.56 : w * 0.72 + 34;
-        const descendProgress =
-          tel.targetAltitudeKm > 0
-            ? Math.max(0, Math.min(1, 1 - smoothAlt / Math.min(35, tel.targetAltitudeKm)))
-            : 1;
-        rocketX = lerp(w * 0.48, targetX, descendProgress);
-        const deckTarget = tel.usesParachuteOnly ? padRocketBottomY : droneShipDeckY;
-        // Smoothly descends onto deck only when ground comes back into view
-        rocketBottomY = deckTarget < cruiseY ? cruiseY : Math.min(deckTarget, lerp(cruiseY, deckTarget, descendProgress));
-        visualPitchDeg = 0;
-      } else if (tel.phase === 'landed') {
-        rocketX = tel.usesParachuteOnly ? w * 0.56 : w * 0.72 + 34;
-        rocketBottomY = tel.usesParachuteOnly ? padRocketBottomY : droneShipDeckY;
-        visualPitchDeg = 0;
-      }
-
-      const shakeX =
-        tel.phase === 'countdown' && tel.countdownSec <= 1.2
-          ? (Math.random() - 0.5) * 2.4
-          : tel.phase === 'ascent' || tel.phase === 'landing_burn'
-            ? (Math.random() - 0.5) * 1.5
-            : 0;
-
-      // Exhaust Flames & Smoke
-      const ignitingOnPad = tel.phase === 'countdown' && tel.countdownSec <= 1.0;
-      const thrusting =
-        ignitingOnPad ||
-        tel.phase === 'ascent' ||
-        tel.phase === 'stage_sep' ||
-        tel.phase === 'landing_burn' ||
-        (tel.phase === 'orbiting' && tel.orbitProgress < 0.25);
-
-      if (thrusting) {
-        const rad = (visualPitchDeg * Math.PI) / 180;
-        const exhaustDirX = -Math.sin(rad);
-        const exhaustDirY = Math.cos(rad);
-        const flameCount = tel.phase === 'landing_burn' ? 4 : 3;
-
-        for (let i = 0; i < flameCount; i++) {
-          const speed = 55 + Math.random() * 55;
-          particles.push({
-            x: rocketX + shakeX + exhaustDirX * 4 + (Math.random() - 0.5) * 5,
-            y: rocketBottomY + exhaustDirY * 4 + (Math.random() - 0.5) * 5,
-            vx: exhaustDirX * speed + (Math.random() - 0.5) * 14,
-            vy: exhaustDirY * speed + (Math.random() - 0.5) * 14,
-            size: 3.8 + Math.random() * 4.2,
-            alpha: 0.92,
-            color:
-              tel.stageSeparated && tel.phase !== 'landing_burn'
-                ? i === 0
-                  ? '#E0F2FE'
-                  : '#38BDF8'
-                : i === 0
-                  ? '#FEF08A'
-                  : i === 1
-                    ? '#FB923C'
-                    : '#38BDF8',
-            kind: 'flame',
-          });
-        }
-
-        if (groundY < h + 45 && (tel.phase === 'countdown' || tel.phase === 'ascent' || tel.phase === 'landing_burn')) {
-          for (let s = 0; s < 2; s++) {
-            const dir = s === 0 ? -1 : 1;
-            particles.push({
-              x: rocketX + dir * (6 + Math.random() * 14),
-              y: rocketBottomY,
-              vx: dir * (35 + Math.random() * 45),
-              vy: -6 - Math.random() * 14,
-              size: 10 + Math.random() * 11,
-              alpha: 0.65,
-              color: '#E2E8F0',
-              kind: 'smoke',
-            });
+          for (let x = w * 0.62; x <= w + 4; x += 4) {
+            const y = groundY + offset + Math.sin(x * 0.12 + now * 0.002 + offset) * amp;
+            if (x === w * 0.62) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
           }
+          ctx.stroke();
+        };
+        wave(3, 1.3, 'rgba(125,211,252,0.7)');
+
+        // Drone ship
+        const dy = groundY - 3 + bob;
+        poly(ctx, [bargeX - 4, dy, bargeX + bargeW + 4, dy, bargeX + bargeW - 6, dy + 12, bargeX + 6, dy + 12], '#1E293B');
+        line(ctx, bargeX - 4, dy, bargeX + bargeW + 4, dy, '#94A3B8', 2);
+        line(ctx, bargeX + 4, dy + 6, bargeX + bargeW - 4, dy + 6, 'rgba(34,211,238,0.65)', 1);
+        line(ctx, deckX - 13, dy - 1, deckX + 13, dy - 1, '#FBBF24', 2);
+        for (let i = 0; i < 6; i++) {
+          const lx = bargeX + 2 + i * ((bargeW - 4) / 5);
+          const on = Math.floor(now / 260) % 2 === i % 2;
+          if (on) glow(ctx, lx, dy - 2, 7, '52,211,153', 0.8);
+          circle(ctx, lx, dy - 2, 1.4, on ? '#A7F3D0' : '#065F46');
+        }
+        wave(11, 2, 'rgba(56,189,248,0.55)');
+        wave(21, 2.4, 'rgba(56,189,248,0.3)');
+        wave(32, 2.8, 'rgba(56,189,248,0.18)');
+      }
+
+      // ---------------- POSISI ROKET ----------------
+      const cruiseY = h * 0.54 + Math.sin(now * 0.004) * 2;
+      const padBottomY = groundY - 6;
+      const deckY = groundY - 6 + bob;
+      let rocketX = w * 0.46;
+      let rocketY = cruiseY;
+      let pitch = smoothPitch;
+
+      if (phase === 'idle' || phase === 'countdown') {
+        rocketX = padX;
+        rocketY = padBottomY;
+        pitch = 0;
+      } else if (phase === 'ascent' || phase === 'stage_sep') {
+        rocketX = lerp(padX, w * 0.46, alt / 3);
+        rocketY = Math.min(cruiseY, padBottomY);
+      } else if (inOrbit) {
+        const theta = -Math.PI / 2 + ((tel.orbitProgress % 1) - 0.5) * 0.72;
+        const r = alt >= 30 ? orbitR : earthR + 68;
+        rocketX = earthX + Math.cos(theta) * r;
+        rocketY = clamp(earthCY + Math.sin(theta) * r, 72, h * 0.58);
+        pitch = ((theta + Math.PI / 2) * 180) / Math.PI + 88;
+      } else {
+        const targetX = tel.usesParachuteOnly ? w * 0.56 : deckX;
+        const surface = tel.usesParachuteOnly ? padBottomY : deckY;
+        const p = phase === 'landed' || tel.targetAltitudeKm <= 0 ? 1 : clamp(1 - alt / Math.min(35, tel.targetAltitudeKm));
+        rocketX = lerp(w * 0.48, targetX, p);
+        // Roket tetap terlihat di layar walau permukaan belum masuk bingkai
+        rocketY = Math.min(surface, lerp(cruiseY, Math.min(surface, h - 40), p));
+        pitch = 0;
+      }
+
+      const shaking =
+        (phase === 'countdown' && tel.countdownSec <= 1.2) || phase === 'ascent' || phase === 'landing_burn';
+      const shakeX = shaking && !reducedMotion ? rand(-0.9, 0.9) : 0;
+      rocketX += shakeX;
+
+      const recovery =
+        !tel.usesParachuteOnly && (phase === 'reentry' || phase === 'landing_burn' || phase === 'landed');
+      const staged = tel.stageSeparated && !recovery;
+      const showCore = !staged || !upperPart.hasStage2;
+      const sideAttached = hasSideBoosters && !tel.stageSeparated && !recovery;
+      const coreH = cur.core === 'core-mini' ? 34 : cur.core === 'core-strato' ? 42 : 52;
+      const vacuum = staged && Boolean(upperPart.hasStage2);
+
+      const ignition = phase === 'countdown' && tel.countdownSec <= 1;
+      const thrusting =
+        ignition ||
+        phase === 'ascent' ||
+        phase === 'stage_sep' ||
+        phase === 'landing_burn' ||
+        (phase === 'orbiting' && tel.orbitProgress < 0.25);
+
+      const rad = (pitch * Math.PI) / 180;
+      const dirX = -Math.sin(rad);
+      const dirY = Math.cos(rad);
+
+      // ---------------- EMISI PARTIKEL ----------------
+      const onPad = phase === 'idle' || phase === 'countdown';
+      if (onPad && groundY < h + 20) {
+        if (Math.random() < (phase === 'countdown' ? 0.7 : 0.22)) {
+          const side = Math.random() < 0.5 ? -1 : 1;
+          emit('vapor', padX + side * 8, rocketY - rand(20, 70), side * rand(6, 18), rand(6, 20), rand(2.5, 4.5), rand(0.9, 1.6), 7);
+        }
+      }
+      if (thrusting && !inOrbit) {
+        const kind: ParticleKind = vacuum ? 'ion' : 'fire';
+        const speed = rand(80, 140);
+        emit(kind, rocketX + dirX * 16 + rand(-3, 3), rocketY + dirY * 16, dirX * speed + rand(-12, 12), dirY * speed, rand(3, 6), rand(0.18, 0.4), -4);
+        if (!vacuum && alt < 14 && Math.random() < 0.6) {
+          emit('smoke', rocketX + dirX * 30, rocketY + dirY * 30, rand(-14, 14), rand(18, 45), rand(5, 9), rand(0.8, 1.5), 15);
+        }
+      }
+      const nearSurface = groundY - rocketY < 34;
+      if (thrusting && nearSurface && groundY < h + 45) {
+        for (let i = 0; i < 3; i++) {
+          const side = Math.random() < 0.5 ? -1 : 1;
+          emit('smoke', rocketX + side * rand(4, 18), groundY - 2, side * rand(30, 95), rand(-22, -3), rand(7, 13), rand(0.8, 1.7), 17);
         }
       }
 
-      // Reentry plasma particles
-      if (tel.phase === 'reentry' && !tel.usesParachuteOnly && smoothAlt > 12) {
-        particles.push({
-          x: rocketX + (Math.random() - 0.5) * 14,
-          y: rocketBottomY + 4,
-          vx: (Math.random() - 0.5) * 18,
-          vy: -30 - Math.random() * 25,
-          size: 5 + Math.random() * 5,
-          alpha: 0.6,
-          color: '#F97316',
-          kind: 'reentry',
-        });
+      const plasmaPower = phase === 'reentry' && !tel.usesParachuteOnly ? smooth(12, 30, alt) : 0;
+      if (plasmaPower > 0 && Math.random() < 0.9) {
+        emit('plasma', rocketX + rand(-13, 13), rocketY + rand(-4, 6), rand(-14, 14), rand(-150, -80), rand(3, 7), rand(0.25, 0.55), -5);
       }
 
-      // Update & Draw Particles
+      // Partikel digambar di belakang roket
       for (let i = particles.length - 1; i >= 0; i--) {
-        const pt = particles[i];
-        pt.x += pt.vx * dt;
-        pt.y += pt.vy * dt;
-        pt.alpha -= dt * (pt.kind === 'flame' ? 2.8 : 1.1);
-        pt.size += dt * (pt.kind === 'smoke' ? 16 : -2.5);
-        if (pt.alpha <= 0 || pt.size <= 0.5) {
+        const p = particles[i];
+        p.life -= dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        if (p.kind === 'smoke' || p.kind === 'vapor') {
+          p.y += groundShift;
+          p.vx *= 1 - dt * 1.4;
+        }
+        p.size += p.grow * dt;
+        if (p.life <= 0 || p.size <= 0.3 || p.y > h + 80) {
           particles.splice(i, 1);
           continue;
         }
-        ctx.fillStyle = pt.color;
-        ctx.globalAlpha = Math.max(0, pt.alpha);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-        ctx.fill();
+        const k = p.life / p.maxLife;
+        const additive = p.kind === 'fire' || p.kind === 'ion' || p.kind === 'plasma' || p.kind === 'spark';
+        ctx.globalCompositeOperation = additive ? 'lighter' : 'source-over';
+        ctx.globalAlpha = clamp(k * (p.kind === 'smoke' ? 0.75 : p.kind === 'vapor' ? 0.55 : 0.95));
+        ctx.drawImage(sprites[p.kind], p.x - p.size, p.y - p.size, p.size * 2, p.size * 2);
       }
       ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
 
-      // ======================================================================
-      // DETACHED STAGE 1 & SIDE BOOSTERS FALLING AWAY (STAGING ANIMATION!)
-      // ======================================================================
-      const coreH =
-        curLoadout.core === 'core-mini'
-          ? 34
-          : curLoadout.core === 'core-strato'
-            ? 42
-            : 52;
+      // Speed lines saat supersonik
+      if ((phase === 'ascent' || phase === 'stage_sep' || phase === 'reentry') && tel.velocityKmS > 0.34 && !reducedMotion) {
+        const a = smooth(0.34, 2.5, tel.velocityKmS) * 0.42;
+        const flow = phase === 'reentry' ? -1 : 1;
+        for (let i = 0; i < 18; i++) {
+          const x = (i * 61.7) % w;
+          const len = 14 + ((i * 13) % 26);
+          const travel = (now * (0.35 + (i % 5) * 0.07) + i * 97) % (h + 60);
+          const y = flow > 0 ? travel - 30 : h + 30 - travel;
+          if (Math.abs(x - rocketX) < 24) continue;
+          line(ctx, x, y, x + dirX * len, y + dirY * len, `rgba(186,230,253,${a})`, 1);
+        }
+      }
 
-      if (
-        tel.stageSeparated &&
-        tel.stageSepAnimProgress > 0 &&
-        tel.stageSepAnimProgress < 1 &&
-        (tel.phase === 'ascent' || tel.phase === 'stage_sep')
-      ) {
-        const sepP = tel.stageSepAnimProgress;
+      // ---------------- BOOSTER & STAGE YANG TERLEPAS ----------------
+      const sep = tel.stageSepAnimProgress;
+      if (tel.stageSeparated && sep > 0 && sep < 1 && (phase === 'ascent' || phase === 'stage_sep')) {
         ctx.save();
-        ctx.translate(rocketX, rocketBottomY);
-        ctx.rotate((visualPitchDeg * Math.PI) / 180);
+        ctx.translate(rocketX, rocketY);
+        ctx.rotate(rad);
 
-        // Pyrotechnic separation flash ring
-        if (stageFlashTimer > 0) {
-          ctx.strokeStyle = `rgba(253, 224, 71, ${stageFlashTimer})`;
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.arc(0, 4, (1 - stageFlashTimer) * 28, 0, Math.PI * 2);
-          ctx.stroke();
+        const rcsJet = (x: number, y: number, side: number) => {
+          if (Math.sin(now * 0.03 + side * 2) < -0.2) return;
+          poly(ctx, [x, y, x + side * 14, y - 4, x + side * 14, y + 4], 'rgba(226,232,240,0.6)');
+          glow(ctx, x + side * 13, y, 7, '255,255,255', 0.6);
+        };
+
+        if (upperPart.hasStage2) {
+          ctx.save();
+          ctx.translate(-sep * 16, 8 + sep * 150);
+          ctx.rotate(-sep * 0.5);
+          ctx.fillStyle = metal(ctx, -8, 16, corePart.bodyColor);
+          ctx.fillRect(-8, 0, 16, coreH);
+          ctx.fillStyle = corePart.accentColor;
+          ctx.fillRect(-8, 6, 16, 4);
+          ctx.fillStyle = '#0F172A';
+          ctx.fillRect(-8, 0, 16, 3);
+          rcsJet(-8, 7, -1);
+          rcsJet(8, coreH - 7, 1);
+          ctx.restore();
         }
 
-        // Detached Stage 1 Booster drifting backward & tilting away
-        const dropDist = 14 + sepP * 145;
-        ctx.save();
-        ctx.translate(-sepP * 14, dropDist);
-        ctx.rotate(-sepP * 0.45);
-        ctx.fillStyle = corePart.bodyColor;
-        ctx.fillRect(-8, 0, 16, coreH);
-        ctx.fillStyle = corePart.accentColor;
-        ctx.fillRect(-8, 6, 16, 4);
-        // RCS cold gas puffs on detached booster
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
-        ctx.beginPath();
-        ctx.arc(-11, 4, 3.5, 0, Math.PI * 2);
-        ctx.arc(11, 4, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        // Detached Twin Side Boosters peeling left & right!
-        if (
-          curLoadout.booster === 'booster-twin' ||
-          curLoadout.booster === 'booster-heavy-reusable'
-        ) {
-          const bstH = coreH * 0.78;
+        if (hasSideBoosters) {
+          const bh = coreH * 0.8;
           for (const side of [-1, 1]) {
             ctx.save();
-            ctx.translate(side * (14 + sepP * 48), 10 + sepP * 125);
-            ctx.rotate(side * sepP * 0.65);
-            ctx.fillStyle = boosterPart.bodyColor;
-            ctx.fillRect(-3.5, 0, 7, bstH);
-            ctx.fillStyle = boosterPart.accentColor;
-            ctx.fillRect(-3.5, 0, 7, 5);
+            ctx.translate(side * (13 + sep * 58), -bh + sep * 115);
+            ctx.rotate(side * sep * 0.8);
+            ctx.fillStyle = metal(ctx, -4, 8, boosterPart.bodyColor);
+            ctx.fillRect(-4, 0, 8, bh);
+            poly(ctx, [-4, 0, 0, -10, 4, 0], metal(ctx, -4, 8, boosterPart.accentColor));
+            rcsJet(-side * 4, 8, -side);
             ctx.restore();
           }
         }
-
         ctx.restore();
       }
 
-      // ======================================================================
-      // MAIN ROCKET VEHICLE DRAWING
-      // ======================================================================
-      ctx.save();
-      ctx.translate(rocketX + shakeX, rocketBottomY);
-      ctx.rotate((visualPitchDeg * Math.PI) / 180);
-
-      const isSpaceXRecoveryPhase =
-        !tel.usesParachuteOnly &&
-        (tel.phase === 'reentry' || tel.phase === 'landing_burn' || tel.phase === 'landed');
-
-      const showMainBoosterBody = !tel.stageSeparated || isSpaceXRecoveryPhase;
-
-      const hasAttachedSideBoosters =
-        !tel.stageSeparated &&
-        !isSpaceXRecoveryPhase &&
-        (curLoadout.booster === 'booster-twin' ||
-          curLoadout.booster === 'booster-heavy-reusable');
-
-      let cursorY = 0;
-
-      // Engine Nozzle
-      ctx.fillStyle = enginePart.bodyColor;
-      ctx.beginPath();
-      ctx.moveTo(-6, cursorY);
-      ctx.lineTo(6, cursorY);
-      ctx.lineTo(4, cursorY - 9);
-      ctx.lineTo(-4, cursorY - 9);
-      ctx.closePath();
-      ctx.fill();
-      cursorY -= 9;
-
-      // Stage 1 Core Tank (visible before staging OR during SpaceX Booster Recovery)
-      if (showMainBoosterBody) {
-        ctx.fillStyle = corePart.bodyColor;
-        ctx.fillRect(-8, cursorY - coreH, 16, coreH);
-        ctx.fillStyle = corePart.accentColor;
-        ctx.fillRect(-8, cursorY - coreH + 6, 16, 4);
-        ctx.fillRect(-8, cursorY - 10, 16, 4);
-
-        if (isSpaceXRecoveryPhase) {
-          // Titanium Grid Fins
-          ctx.fillStyle = '#94A3B8';
-          ctx.fillRect(-13, cursorY - coreH + 4, 5, 4);
-          ctx.fillRect(8, cursorY - coreH + 4, 5, 4);
-        } else {
-          ctx.fillStyle = boosterPart.accentColor;
-          ctx.beginPath();
-          ctx.moveTo(-8, cursorY);
-          ctx.lineTo(-15, cursorY + 3);
-          ctx.lineTo(-8, cursorY - 14);
-          ctx.closePath();
-          ctx.fill();
-          ctx.beginPath();
-          ctx.moveTo(8, cursorY);
-          ctx.lineTo(15, cursorY + 3);
-          ctx.lineTo(8, cursorY - 14);
-          ctx.closePath();
-          ctx.fill();
+      // Kilatan piroteknik pemisahan
+      if (stageFlash > 0) {
+        const k = stageFlash / 0.8;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, rocketX, rocketY, 30 + (1 - k) * 60, '254,240,138', k);
+        ctx.strokeStyle = `rgba(254,249,195,${k})`;
+        ctx.lineWidth = 2.5 * k;
+        ctx.beginPath();
+        ctx.arc(rocketX, rocketY, (1 - k) * 56, 0, TAU);
+        ctx.stroke();
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * TAU;
+          const r0 = 8 + (1 - k) * 34;
+          line(ctx, rocketX + Math.cos(a) * r0, rocketY + Math.sin(a) * r0,
+            rocketX + Math.cos(a) * (r0 + 12 * k), rocketY + Math.sin(a) * (r0 + 12 * k), `rgba(251,191,36,${k})`, 1.4);
         }
+        ctx.restore();
+      }
 
-        if (hasAttachedSideBoosters) {
-          const bstH = coreH * 0.78;
+      // ---------------- ROKET UTAMA ----------------
+      ctx.save();
+      ctx.translate(rocketX, rocketY);
+      ctx.rotate(rad);
+
+      if (thrusting) {
+        const power = ignition ? clamp(1.2 - tel.countdownSec) : phase === 'orbiting' ? 1 - tel.orbitProgress * 3.4 : 1;
+        const length = vacuum ? 58 : phase === 'landing_burn' ? 40 : nearSurface ? 26 : 66;
+        drawPlume(0, 5.5, length, vacuum, now, power);
+        if (sideAttached) {
           for (const side of [-13, 13]) {
-            ctx.fillStyle = boosterPart.bodyColor;
-            ctx.fillRect(side - 3.5, cursorY - bstH, 7, bstH);
-            ctx.fillStyle = boosterPart.accentColor;
-            ctx.beginPath();
-            ctx.moveTo(side - 3.5, cursorY - bstH);
-            ctx.lineTo(side, cursorY - bstH - 8);
-            ctx.lineTo(side + 3.5, cursorY - bstH);
-            ctx.closePath();
-            ctx.fill();
+            ctx.save();
+            ctx.translate(side, 0);
+            drawPlume(-2, 3, length * 0.68, false, now + side * 9, power);
+            ctx.restore();
+          }
+        }
+      }
+
+      // Nosel mesin (bel lebih panjang untuk mesin vakum)
+      const bell = vacuum ? 7.5 : 6.5;
+      poly(ctx, [-bell, 1, bell, 1, 3.5, -9, -3.5, -9], metal(ctx, -bell, bell * 2, enginePart.bodyColor));
+      line(ctx, -bell, 1, bell, 1, thrusting ? '#FDE68A' : enginePart.accentColor, 1.4);
+      let y = -9;
+
+      if (showCore) {
+        if (sideAttached) {
+          const bh = coreH * 0.8;
+          for (const side of [-13, 13]) {
+            ctx.fillStyle = metal(ctx, side - 4, 8, boosterPart.bodyColor);
+            ctx.fillRect(side - 4, y - bh, 8, bh);
+            poly(ctx, [side - 4, y - bh, side, y - bh - 10, side + 4, y - bh], metal(ctx, side - 4, 8, boosterPart.accentColor));
+            poly(ctx, [side - 2.5, y, side + 2.5, y, side + 4, y + 7, side - 4, y + 7], '#334155');
+            line(ctx, side < 0 ? side + 4 : 8, y - bh * 0.7, side < 0 ? -8 : side - 4, y - bh * 0.7, '#64748B', 1.5);
           }
         }
 
-        cursorY -= coreH;
+        ctx.fillStyle = metal(ctx, -8, 16, corePart.bodyColor);
+        ctx.fillRect(-8, y - coreH, 16, coreH);
+        ctx.fillStyle = metal(ctx, -8, 16, corePart.accentColor);
+        ctx.fillRect(-8, y - coreH + 6, 16, 4);
+        ctx.fillRect(-8, y - 10, 16, 4);
+        line(ctx, -8, y - coreH * 0.5, 8, y - coreH * 0.5, 'rgba(15,23,42,0.35)', 0.7);
+
+        if (recovery) {
+          // Grid fin titanium
+          for (const side of [-1, 1]) {
+            const x0 = side < 0 ? -15 : 8;
+            ctx.fillStyle = metal(ctx, x0, 7, '#94A3B8');
+            ctx.fillRect(x0, y - coreH + 3, 7, 6);
+            line(ctx, x0 + 2.3, y - coreH + 3, x0 + 2.3, y - coreH + 9, '#1E293B', 0.7);
+            line(ctx, x0 + 4.6, y - coreH + 3, x0 + 4.6, y - coreH + 9, '#1E293B', 0.7);
+            line(ctx, x0, y - coreH + 6, x0 + 7, y - coreH + 6, '#1E293B', 0.7);
+          }
+        } else if (!sideAttached) {
+          for (const side of [-1, 1]) {
+            poly(ctx, [side * 8, y, side * 15, y + 4, side * 8, y - 15], mixHex(boosterPart.accentColor, '#020617', side > 0 ? 0.4 : 0.1));
+          }
+        }
+        y -= coreH;
       }
 
-      // Stage 2 Upper Stage
-      if (upperPart.hasStage2 && !isSpaceXRecoveryPhase) {
-        const upH = 26;
-        ctx.fillStyle = upperPart.bodyColor;
-        ctx.fillRect(-7, cursorY - upH, 14, upH);
-        ctx.fillStyle = upperPart.accentColor;
-        ctx.fillRect(-7, cursorY - upH + 4, 14, 3);
-        cursorY -= upH;
-      }
-
-      // Nose Cone / Payload Fairing Opening & Satellite Ejection Animation!
-      if (isSpaceXRecoveryPhase && nosePart.payloadKind === 'satellite') {
+      if (upperPart.hasStage2 && !recovery) {
         ctx.fillStyle = '#0F172A';
-        ctx.fillRect(-8, cursorY - 10, 16, 10);
-        ctx.fillStyle = '#64F7B8';
-        ctx.fillRect(-8, cursorY - 10, 16, 2);
+        ctx.fillRect(-8, y - 2, 16, 2);
+        ctx.fillStyle = metal(ctx, -7, 14, upperPart.bodyColor);
+        ctx.fillRect(-7, y - 26, 14, 24);
+        ctx.fillStyle = metal(ctx, -7, 14, upperPart.accentColor);
+        ctx.fillRect(-7, y - 22, 14, 3);
+        y -= 26;
+      }
+
+      const carriesSat = nosePart.payloadKind === 'satellite' || nosePart.payloadKind === 'lander';
+
+      if (recovery && nosePart.payloadKind === 'satellite') {
+        ctx.fillStyle = metal(ctx, -8, 16, '#334155');
+        ctx.fillRect(-8, y - 9, 16, 9);
+        ctx.fillStyle = '#34D399';
+        ctx.fillRect(-8, y - 9, 16, 1.5);
       } else {
         const noseH = nosePart.payloadKind === 'none' ? 20 : 24;
-        const fairingOpen =
-          tel.phase === 'deploying' || tel.satelliteDeployed
-            ? Math.min(1, tel.deployAnimProgress * 2.2)
+        const open =
+          carriesSat && (phase === 'deploying' || (tel.satelliteDeployed && !recovery))
+            ? smooth(0, 0.45, tel.deployAnimProgress)
             : 0;
 
-        // Draw emerging satellite inside/ejecting from fairing during 'deploying'!
-        if (
-          nosePart.payloadKind === 'satellite' &&
-          tel.phase === 'deploying' &&
-          tel.deployAnimProgress > 0.15
-        ) {
-          const ejectP = Math.min(1, (tel.deployAnimProgress - 0.15) / 0.85);
-          const satY = cursorY - 10 - ejectP * 28;
-          const wingW = lerp(1, 11, ejectP);
-          ctx.fillStyle = '#0284C7';
-          ctx.fillRect(-3 - wingW, satY - 2, wingW, 4);
-          ctx.fillRect(3, satY - 2, wingW, 4);
-          ctx.fillStyle = '#FBBF24';
-          ctx.fillRect(-3, satY - 3, 6, 6);
+        if (open > 0) {
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(-4, y - 4, 8, 4);
         }
 
-        // Left & Right Clamshell Fairing Halves
         for (const half of [-1, 1]) {
           ctx.save();
-          ctx.translate(half * 8, cursorY);
-          ctx.rotate(half * fairingOpen * 0.65);
-          ctx.fillStyle = nosePart.bodyColor;
+          ctx.translate(half * (7.5 + open * 7), y - open * 3);
+          ctx.rotate(half * open * 0.95);
+          ctx.fillStyle = metal(ctx, half < 0 ? 0 : -7.5, 7.5, nosePart.bodyColor);
           ctx.beginPath();
           ctx.moveTo(0, 0);
-          ctx.lineTo(-half * 8, 0);
-          ctx.lineTo(-half * 8, -noseH);
-          ctx.quadraticCurveTo(-half * 1, -noseH * 0.65, 0, 0);
+          ctx.lineTo(0, -noseH * 0.4);
+          ctx.quadraticCurveTo(-half * 1.5, -noseH * 0.85, -half * 7.5, -noseH);
+          ctx.lineTo(-half * 7.5, 0);
           ctx.closePath();
           ctx.fill();
           ctx.restore();
         }
 
-        if (fairingOpen < 0.2) {
-          ctx.fillStyle = nosePart.accentColor;
+        if (open < 0.05) {
           if (nosePart.payloadKind === 'crew' || nosePart.payloadKind === 'lander') {
-            ctx.beginPath();
-            ctx.arc(0, cursorY - noseH * 0.45, 3, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            ctx.fillRect(-6, cursorY - 7, 12, 3);
+            circle(ctx, 0, y - noseH * 0.42, 3.4, '#0F172A');
+            circle(ctx, -0.8, y - noseH * 0.42 - 0.8, 1.8, '#67E8F9');
           }
+          ctx.fillStyle = nosePart.accentColor;
+          ctx.fillRect(-7.5, y - 4, 15, 2.5);
         }
-        cursorY -= noseH;
+        y -= noseH;
+
+        // Satelit keluar dari fairing, panel surya terbentang
+        if (carriesSat && phase === 'deploying' && tel.deployAnimProgress > 0.2) {
+          const eject = smooth(0.2, 1, tel.deployAnimProgress);
+          drawSatellite(0, y + 16 - eject * 40, 0, smooth(0.45, 0.95, tel.deployAnimProgress), 1, now);
+        }
       }
 
-      // Parachute ONLY for small cloud-experiment rockets
+      // Parasut untuk roket eksperimen kecil
       if (tel.usesParachuteOnly && tel.parachuteDeployed) {
-        ctx.strokeStyle = '#E2E8F0';
-        ctx.lineWidth = 1;
+        const sway = Math.sin(now * 0.003) * 3;
+        for (const x of [-20, -7, 7, 20]) line(ctx, 0, y, x + sway, y - 24, '#CBD5E1', 0.7);
+        ctx.fillStyle = metal(ctx, -22 + sway, 44, '#FB7185');
         ctx.beginPath();
-        ctx.moveTo(-4, cursorY);
-        ctx.lineTo(-18, cursorY - 22);
-        ctx.moveTo(4, cursorY);
-        ctx.lineTo(18, cursorY - 22);
-        ctx.stroke();
-
-        ctx.fillStyle = '#FB7185';
-        ctx.beginPath();
-        ctx.arc(0, cursorY - 22, 18, Math.PI, 0);
+        ctx.ellipse(sway, y - 24, 22, 17, 0, Math.PI, 0);
+        ctx.closePath();
         ctx.fill();
+        line(ctx, sway - 8, y - 39, sway - 11, y - 24, '#FFF1F2', 1.2);
+        line(ctx, sway + 8, y - 39, sway + 11, y - 24, '#FFF1F2', 1.2);
       }
 
-      // SpaceX Telescopic Landing Legs
+      // Kaki pendarat teleskopik
       if (!tel.usesParachuteOnly && tel.landingLegsProgress > 0.01) {
-        const legP = Math.max(0, Math.min(1, tel.landingLegsProgress));
-        const footX = lerp(8, 18, legP);
-        const footY = lerp(-24, 3, legP);
-        const strutX = lerp(8, 12, legP);
-        const strutY = lerp(-14, -7, legP);
-
-        ctx.strokeStyle = '#E2E8F0';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.moveTo(-8, -6);
-        ctx.lineTo(-footX, footY);
-        ctx.moveTo(8, -6);
-        ctx.lineTo(footX, footY);
-        ctx.stroke();
-
-        ctx.strokeStyle = '#64F7B8';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(-8, -18);
-        ctx.lineTo(-strutX, strutY);
-        ctx.moveTo(8, -18);
-        ctx.lineTo(strutX, strutY);
-        ctx.stroke();
+        const k = smooth(0, 1, tel.landingLegsProgress);
+        for (const side of [-1, 1]) {
+          const hx = side * 8;
+          const fx = side * lerp(9, 21, k);
+          const fy = lerp(-30, 4, k);
+          const mx = lerp(hx, fx, 0.55);
+          const my = lerp(-16, fy, 0.55);
+          line(ctx, hx, -16, mx, my, '#475569', 3.6);
+          line(ctx, mx, my, fx, fy, '#E2E8F0', 2);
+          line(ctx, side * 7, -6, mx, my, '#34D399', 1.2);
+          line(ctx, fx - 3, fy, fx + 3, fy, '#F8FAFC', 2);
+        }
       }
 
+      // Selubung plasma reentry di bagian bawah roket
+      if (plasmaPower > 0) {
+        ctx.globalCompositeOperation = 'lighter';
+        const pulse = 1 + Math.sin(now * 0.03) * 0.08;
+        glow(ctx, 0, 2, 34 * pulse, '249,115,22', 0.75 * plasmaPower);
+        for (const [r, color, width] of [[21, '253,186,116', 3], [27, '234,88,12', 2]] as Array<[number, string, number]>) {
+          ctx.strokeStyle = `rgba(${color},${0.85 * plasmaPower})`;
+          ctx.lineWidth = width;
+          ctx.beginPath();
+          ctx.arc(0, -13, r * pulse, 0.12 * Math.PI, 0.88 * Math.PI);
+          ctx.stroke();
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      }
       ctx.restore();
 
-      // Staging Event Banner Overlay on Canvas
-      if (stageFlashTimer > 0) {
-        ctx.fillStyle = 'rgba(5, 20, 23, 0.88)';
-        ctx.strokeStyle = '#FBBF24';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.roundRect(w * 0.5 - 86, 12, 172, 24, 8);
+      if (phase === 'deploying' && tel.deployAnimProgress > 0.7) {
+        const sx = rocketX - y * Math.sin(rad) * 0.9;
+        const sy = rocketY + y * Math.cos(rad) * 0.9;
+        drawLaser(sx, sy, w * 0.5, h - 30, now, smooth(0.7, 1, tel.deployAnimProgress));
+      }
+
+      // ---------------- HUD ----------------
+      const card = (x: number, cy: number, cw: number, ch: number) => {
+        roundedPath(ctx, x, cy, cw, ch, 10);
+        ctx.fillStyle = 'rgba(6,13,26,0.82)';
         ctx.fill();
+        ctx.strokeStyle = 'rgba(34,211,238,0.35)';
+        ctx.lineWidth = 1;
         ctx.stroke();
+        line(ctx, x + 10, cy, x + 30, cy, '#22D3EE', 1.5);
+      };
+      const fit = (text: string, max: number) => {
+        if (ctx.measureText(text).width <= max) return text;
+        let out = text;
+        while (out.length > 1 && ctx.measureText(`${out}…`).width > max) out = out.slice(0, -1);
+        return `${out}…`;
+      };
+      const label: Record<FlightTelemetry['phase'], string> = {
+        idle: 'PAD READY',
+        countdown: `T-${Math.ceil(tel.countdownSec)}S`,
+        ascent: 'ASCENT',
+        stage_sep: 'STAGE SEP',
+        orbiting: 'ORBIT PASS',
+        deploying: 'DEPLOYING',
+        reentry: 'REENTRY',
+        landing_burn: 'LANDING BURN',
+        landed: 'LANDED',
+      };
+      const dot = phase === 'idle' || phase === 'landed' ? '#34D399' : inOrbit ? '#22D3EE' : '#FBBF24';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+
+      card(10, 10, 122, 70);
+      glow(ctx, 21, 22, 8, phase === 'idle' || phase === 'landed' ? '52,211,153' : '251,191,36', 0.6);
+      circle(ctx, 21, 22, 2.8, dot);
+      ctx.fillStyle = '#E2E8F0';
+      ctx.font = 'bold 9px monospace';
+      ctx.fillText(label[phase], 29, 25);
+      ctx.fillStyle = '#67E8F9';
+      ctx.font = 'bold 14px monospace';
+      ctx.fillText(fit(formatAltitude(alt), 102), 20, 43);
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '9px monospace';
+      ctx.fillText(`VEL ${tel.velocityKmS.toFixed(1)} km/s`, 20, 57);
+      ctx.fillText('FUEL', 20, 71);
+      const fuel = clamp(tel.fuelPct / 100);
+      for (let i = 0; i < 12; i++) {
+        ctx.fillStyle = i < Math.ceil(fuel * 12) ? (fuel > 0.25 ? '#34D399' : '#FBBF24') : 'rgba(51,65,85,0.8)';
+        ctx.fillRect(48 + i * 6.2, 65, 4.6, 6);
+      }
+
+      const bw = 122;
+      const bx = w - bw - 10;
+      card(bx, 10, bw, 48);
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = 'bold 8px monospace';
+      ctx.fillText('TARGET KONTRAK', bx + 9, 23);
+      ctx.fillStyle = '#22D3EE';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(formatAltitude(tel.targetAltitudeKm), bx + 9, 37);
+      ctx.fillStyle = '#FBBF24';
+      ctx.font = '8px monospace';
+      ctx.fillText(fit(destinationRef.current, bw - 18), bx + 9, 50);
+
+      // Banner pemisahan stage diletakkan di bawah agar tidak menutupi kartu HUD
+      if (stageFlash > 0) {
+        const text = upperPart.hasStage2 ? 'STAGE 1 SEP • STAGE 2 IGNITION' : 'BOOSTER SEPARATION';
+        card(w / 2 - 92, h - 34, 184, 24);
         ctx.fillStyle = '#FBBF24';
         ctx.font = 'bold 9px monospace';
         ctx.textAlign = 'center';
-        ctx.fillText('STAGE 1 SEP • STAGE 2 IGNITION', w * 0.5, 27);
+        ctx.fillText(text, w / 2, h - 19);
         ctx.textAlign = 'left';
       }
 
-      // Live Telemetry PIP Card (Top-Left)
-      const pipX = 10;
-      const pipY = 10;
-      const pipW = 118;
-      const pipH = 66;
-      ctx.fillStyle = 'rgba(5, 20, 23, 0.85)';
-      ctx.strokeStyle = 'rgba(100, 247, 184, 0.35)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(pipX, pipY, pipW, pipH, 10);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle =
-        tel.phase === 'idle'
-          ? '#94A3B8'
-          : tel.phase === 'orbiting' || tel.phase === 'deploying'
-            ? '#38BDF8'
-            : '#F43F5E';
-      ctx.beginPath();
-      ctx.arc(pipX + 10, pipY + 12, 3, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#E2E8F0';
-      ctx.font = 'bold 9px monospace';
-      ctx.fillText(
-        tel.phase === 'idle'
-          ? 'PAD READY'
-          : tel.phase === 'countdown'
-            ? `T-${Math.ceil(tel.countdownSec)}S`
-            : tel.phase === 'stage_sep'
-              ? 'STAGE SEP'
-              : tel.phase === 'orbiting'
-                ? 'ORBIT PASS'
-                : tel.phase === 'deploying'
-                  ? 'DEPLOYING'
-                  : tel.phase === 'landing_burn'
-                    ? 'LANDING BURN'
-                    : tel.phase === 'reentry'
-                      ? 'REENTRY'
-                      : 'ASCENT',
-        pipX + 18,
-        pipY + 15
-      );
-
-      ctx.fillStyle = '#64F7B8';
-      ctx.font = 'bold 11px monospace';
-      ctx.fillText(formatAltitude(smoothAlt), pipX + 10, pipY + 32);
-
-      ctx.fillStyle = '#94A3B8';
-      ctx.font = '9px monospace';
-      ctx.fillText(`VEL ${tel.velocityKmS.toFixed(1)} km/s`, pipX + 10, pipY + 45);
-
-      ctx.fillStyle = '#0F2E34';
-      ctx.fillRect(pipX + 10, pipY + 52, pipW - 20, 6);
-      ctx.fillStyle = tel.fuelPct > 25 ? '#38BDF8' : '#FB923C';
-      ctx.fillRect(pipX + 10, pipY + 52, ((pipW - 20) * Math.max(0, tel.fuelPct)) / 100, 6);
-
-      // Target Altitude Badge (Top-Right)
-      const badgeW = 118;
-      const badgeX = w - badgeW - 10;
-      ctx.fillStyle = 'rgba(5, 20, 23, 0.85)';
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
-      ctx.beginPath();
-      ctx.roundRect(badgeX, 10, badgeW, 44, 10);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#94A3B8';
-      ctx.font = 'bold 8px monospace';
-      ctx.fillText('TARGET KONTRAK', badgeX + 8, 23);
-      ctx.fillStyle = '#38BDF8';
-      ctx.font = 'bold 10px monospace';
-      ctx.fillText(formatAltitude(tel.targetAltitudeKm), badgeX + 8, 36);
-      ctx.fillStyle = '#FBBF24';
-      ctx.font = '8px monospace';
-      ctx.fillText(destinationName.slice(0, 18), badgeX + 8, 47);
-
-      ctx.restore();
       rafId = window.requestAnimationFrame(render);
     };
 
@@ -931,8 +1115,9 @@ export default function SpaceFlightCanvas({
   }, []);
 
   return (
-    <div className="relative h-64 w-full overflow-hidden rounded-2xl border border-[#1B525C] bg-[#041012] shadow-inner">
+    <div className="relative h-64 w-full overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#030712]">
       <canvas ref={canvasRef} className="block h-full w-full" />
     </div>
   );
 }
+
