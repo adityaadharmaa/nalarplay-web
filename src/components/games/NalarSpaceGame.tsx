@@ -1,55 +1,43 @@
-
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowLeft,
-  CheckCircle2,
-  Coins,
-  Diamond,
-  FileCheck2,
-  Flame,
-  FlaskConical,
-  Lock,
-  Orbit,
-  RefreshCw,
-  Rocket,
-  RotateCcw,
-  Satellite,
-  Shield,
-  Sparkles,
-  Trophy,
-  Users,
-  Volume2,
-  VolumeX,
-  Wrench,
-  Zap,
+  ArrowLeft, CheckCircle2, Coins, FileCheck2, FlaskConical, Hammer, Lock, Orbit,
+  Rocket, RotateCcw, Satellite, Sparkles, Trophy, Volume2, VolumeX, Warehouse, Wind, X, Zap,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
-import HangarAssemblyCanvas from './nalar-space/HangarAssemblyCanvas';
-import SpaceFlightCanvas from './nalar-space/SpaceFlightCanvas';
+import Spaceport3DCanvas from './nalar-space/Spaceport3DCanvas';
 import { spaceSound } from './nalar-space/soundEngine';
 import {
   AGENCY_LEVELS,
   RESEARCH_NODES,
   ROCKET_PARTS,
+  SIM_MINUTES_PER_SECOND,
+  SPACEPORT_FACILITIES,
   STAR_MILESTONES,
   analyzeContractFit,
   buildOptimalLoadoutForContract,
   computeLevelFromXp,
   computeRocketSpecs,
+  createDefaultFacilityLevels,
   createInitialSpaceSave,
   formatAgencyCash,
   formatAltitude,
+  formatSimClock,
   generateContractsForLevel,
+  getDiscountedCost,
+  getFacilityEffects,
+  getFacilityUpgradeCost,
   getPartById,
+  getWindKnots,
 } from './nalar-space/constants';
 import type {
   AgencyContract,
+  FacilityId,
   FlightTelemetry,
   NalarSpaceSaveState,
   RocketPartSlot,
+  SimSpeed,
 } from './nalar-space/types';
 
 interface NalarSpaceGameProps {
@@ -64,7 +52,25 @@ interface NalarSpaceGameProps {
 
 const LOCAL_BACKUP_KEY = 'nalarplay_nalarspace_local_backup';
 
-type SpaceTab = 'launchpad' | 'hangar' | 'contracts' | 'research' | 'starmap';
+type SpaceModal = 'hangar' | 'build' | 'contracts' | 'research' | 'starmap' | null;
+
+const CARD = 'border-2 border-slate-900 bg-white text-slate-900 shadow-[0_3px_0_#0f172a]';
+const BTN =
+  'border-2 border-slate-900 font-extrabold shadow-[0_3px_0_#0f172a] transition-transform active:translate-y-[2px] active:shadow-[0_1px_0_#0f172a] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600';
+
+function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(value ?? fallback);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+}
+
+function normalizeFacilities(raw: unknown): Record<FacilityId, number> {
+  const levels = createDefaultFacilityLevels();
+  const source = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  for (const f of SPACEPORT_FACILITIES) {
+    levels[f.id] = Math.round(clampNumber(source[f.id], f.startLevel, f.startLevel, f.maxLevel));
+  }
+  return levels;
+}
 
 function normalizeSave(raw?: Record<string, unknown> | null): NalarSpaceSaveState {
   const base = createInitialSpaceSave();
@@ -117,6 +123,10 @@ function normalizeSave(raw?: Record<string, unknown> | null): NalarSpaceSaveStat
       : [],
     selectedDestinationId:
       typeof raw.selectedDestinationId === 'string' ? raw.selectedDestinationId : 'ms-cloud',
+    facilityLevels: normalizeFacilities(raw.facilityLevels),
+    simDay: Math.floor(clampNumber(raw.simDay, 1, 1, 1_000_000)),
+    simMinutes: clampNumber(raw.simMinutes, 480, 0, 1439),
+    reputation: Math.round(clampNumber(raw.reputation, 50, 0, 100)),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
   };
 }
@@ -146,10 +156,11 @@ export default function NalarSpaceGame({
   });
 
   const [livePortalCoins, setLivePortalCoins] = useState(portalCoins);
-  const [activeTab, setActiveTab] = useState<SpaceTab>('launchpad');
+  const [modal, setModal] = useState<SpaceModal>(null);
+  const [focusFacility, setFocusFacility] = useState<FacilityId | null>(null);
+  const [simSpeed, setSimSpeed] = useState<SimSpeed>(1);
+  const fuelPaidRef = useRef(0);
   const [selectedSlot, setSelectedSlot] = useState<RocketPartSlot>('engine');
-  const [assemblyPulseId, setAssemblyPulseId] = useState(0);
-  const [lastAssembledSlot, setLastAssembledSlot] = useState<RocketPartSlot | null>(null);
   const [muted, setMuted] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -283,6 +294,16 @@ export default function NalarSpaceGame({
     [save.loadout, save.researchLevels]
   );
 
+  const effects = useMemo(() => getFacilityEffects(save.facilityLevels), [save.facilityLevels]);
+  const fuelCost = getDiscountedCost(specs.buildCost, effects.fuelDiscount);
+  const windKnots = getWindKnots(save.simDay, save.simMinutes);
+  const satTech = save.researchLevels['res-orbital-income'] || 0;
+  const passivePerSec = Math.round(
+    save.satellitesInOrbit * (8 + satTech * 18) * effects.satelliteIncomeMult +
+      effects.padIncomePerSec
+  );
+  const passivePerHour = passivePerSec * (60 / SIM_MINUTES_PER_SECOND);
+
   const activeContract = useMemo(
     () =>
       save.availableContracts.find((c) => c.id === save.activeContractId) ||
@@ -354,7 +375,7 @@ export default function NalarSpaceGame({
     });
   }, [activeContract, selectedMilestone, specs.effectiveMaxKm, specs.usesParachuteOnly]);
 
-  // Passive Satellite Income + Research Timer
+  // Jam simulasi, pendapatan pasif, dan timer riset
   useEffect(() => {
     const timer = window.setInterval(() => {
       const currentNow = Date.now();
@@ -362,38 +383,38 @@ export default function NalarSpaceGame({
 
       setSave((prev) => {
         let changed = false;
-        let nextCash = prev.cash;
-        const nextResearchLevels = { ...prev.researchLevels };
-        const remainingJobs: NalarSpaceSaveState['activeResearch'] = [];
+        let { cash, simDay, simMinutes, researchLevels, activeResearch } = prev;
 
-        const satTechLv = prev.researchLevels['res-orbital-income'] || 0;
-        if (prev.satellitesInOrbit > 0) {
-          const perSec = prev.satellitesInOrbit * (8 + satTechLv * 18);
-          nextCash += perSec;
+        if (simSpeed > 0) {
+          const fx = getFacilityEffects(prev.facilityLevels);
+          const satTechLv = prev.researchLevels['res-orbital-income'] || 0;
+          const perSec = Math.round(
+            prev.satellitesInOrbit * (8 + satTechLv * 18) * fx.satelliteIncomeMult +
+              fx.padIncomePerSec
+          );
+          cash += perSec * simSpeed;
+          const total = simMinutes + SIM_MINUTES_PER_SECOND * simSpeed;
+          simDay += Math.floor(total / 1440);
+          simMinutes = total % 1440;
           changed = true;
         }
 
-        for (const job of prev.activeResearch) {
-          if (currentNow >= job.endsAtMs) {
-            nextResearchLevels[job.nodeId] = job.targetLevel;
-            changed = true;
-          } else {
-            remainingJobs.push(job);
-          }
+        const done = prev.activeResearch.filter((j) => currentNow >= j.endsAtMs);
+        if (done.length > 0) {
+          researchLevels = { ...prev.researchLevels };
+          for (const job of done) researchLevels[job.nodeId] = job.targetLevel;
+          activeResearch = prev.activeResearch.filter((j) => currentNow < j.endsAtMs);
+          changed = true;
         }
 
-        if (!changed) return prev;
-        return {
-          ...prev,
-          cash: nextCash,
-          researchLevels: nextResearchLevels,
-          activeResearch: remainingJobs,
-        };
+        return changed
+          ? { ...prev, cash, simDay, simMinutes, researchLevels, activeResearch }
+          : prev;
       });
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, []);
+  }, [simSpeed]);
 
   // 60 FPS Smooth Flight Physics Loop:
   // Countdown -> Gradual Ascent -> Stage Separation -> Orbital Loop -> Payload Fairing Deploy -> Reentry -> SpaceX Landing Burn
@@ -505,7 +526,7 @@ export default function NalarSpaceGame({
             fuelPct: nextFuel,
             velocityKmS: nextVel,
             pitchDeg: nextPitch,
-            stageSeparated: hasStagingParts ? true : prev.stageSeparated,
+            stageSeparated: prev.stageSeparated || stageSepTriggered,
             stageSepAnimProgress: nextStageSepAnim,
             launchDurationSec: prev.launchDurationSec + dt,
           };
@@ -630,15 +651,25 @@ export default function NalarSpaceGame({
           const recoveryBonusMult = 1 + (save.researchLevels['res-recovery'] || 0) * 0.1;
 
           const baseFlightCash = Math.round(
-            (45 + Math.log10(Math.max(2, reachedKm)) * 95) * recoveryBonusMult
+            (45 + Math.log10(Math.max(2, reachedKm)) * 95) * recoveryBonusMult * effects.flightCashMult
           );
           const contractCash = contractSucceeded
-            ? Math.round((activeContract?.rewardCash || 0) * contractBonusMult)
+            ? Math.round(
+                (activeContract?.rewardCash || 0) *
+                  contractBonusMult *
+                  (1 + (save.reputation - 50) / 500)
+              )
             : 0;
-          const totalCashEarned = baseFlightCash + contractCash;
-          const totalXpEarned =
-            Math.round(25 + Math.log10(Math.max(2, reachedKm)) * 35) +
-            (contractSucceeded ? activeContract?.rewardXp || 0 : 0);
+          const landingRefund = prev.usesParachuteOnly
+            ? 0
+            : Math.round(fuelPaidRef.current * effects.landingRefundPct);
+          const totalCashEarned = baseFlightCash + contractCash + landingRefund;
+          const totalXpEarned = Math.round(
+            (Math.round(25 + Math.log10(Math.max(2, reachedKm)) * 35) +
+              (contractSucceeded ? activeContract?.rewardXp || 0 : 0)) *
+              effects.xpMult
+          );
+          const reputationDelta = contractSucceeded ? 4 : reachedTarget ? 1 : -3;
 
           const portalCoinsWon = contractSucceeded
             ? activeContract?.rewardPortalCoins || 5
@@ -674,6 +705,7 @@ export default function NalarSpaceGame({
                   : 0),
               activeContractId: nextActiveCtr,
               completedContractIds: nextCompleted,
+              reputation: Math.min(100, Math.max(0, s.reputation + reputationDelta)),
             };
           });
 
@@ -724,6 +756,8 @@ export default function NalarSpaceGame({
     activeContract,
     save.researchLevels,
     save.xp,
+    save.reputation,
+    effects,
     commitSave,
     awardPortalCoins,
   ]);
@@ -734,7 +768,8 @@ export default function NalarSpaceGame({
       save.unlockedParts,
       save.level,
       save.cash,
-      save.researchLevels
+      save.researchLevels,
+      effects.partDiscount
     );
     if (!res.loadout) {
       spaceSound.playUiClick(240);
@@ -743,8 +778,6 @@ export default function NalarSpaceGame({
     }
 
     spaceSound.playAssembleSound();
-    setLastAssembledSlot('nose');
-    setAssemblyPulseId((p) => p + 1);
 
     commitSave((prev) => ({
       ...prev,
@@ -765,8 +798,6 @@ export default function NalarSpaceGame({
   const handleResetToStarterBuild = () => {
     const base = createInitialSpaceSave().loadout;
     spaceSound.playAssembleSound();
-    setLastAssembledSlot('core');
-    setAssemblyPulseId((p) => p + 1);
     commitSave((prev) => ({
       ...prev,
       loadout: base,
@@ -781,17 +812,26 @@ export default function NalarSpaceGame({
       showNotice('TWR < 1.05! Roket terlalu berat. Pasang mesin lebih kuat di Hangar.');
       return;
     }
-    if (save.cash < specs.buildCost) {
+    if (windKnots > effects.windLimitKnots) {
       spaceSound.playUiClick(240);
-      showNotice(`Dana bahan bakar kurang (${formatAgencyCash(specs.buildCost)} dibutuhkan).`);
+      showNotice(
+        `Angin ${windKnots} kn melewati batas ${effects.windLimitKnots} kn. Tunggu reda atau upgrade Pad Alpha.`
+      );
+      return;
+    }
+    if (save.cash < fuelCost) {
+      spaceSound.playUiClick(240);
+      showNotice(`Dana bahan bakar kurang (${formatAgencyCash(fuelCost)} dibutuhkan).`);
       return;
     }
 
     spaceSound.playCountdownBeep(false);
     commitSave((prev) => ({
       ...prev,
-      cash: Math.max(0, prev.cash - specs.buildCost),
+      cash: Math.max(0, prev.cash - fuelCost),
     }));
+    fuelPaidRef.current = fuelCost;
+    setModal(null);
 
     const initialFlight: FlightTelemetry = {
       phase: 'countdown',
@@ -878,19 +918,18 @@ export default function NalarSpaceGame({
       return;
     }
 
+    const price = getDiscountedCost(part.cost, effects.partDiscount);
     const alreadyUnlocked = save.unlockedParts.includes(part.id);
     if (!alreadyUnlocked) {
-      if (save.cash < part.cost) {
+      if (save.cash < price) {
         spaceSound.playUiClick(240);
-        showNotice(`Dana tidak cukup. Butuh ${formatAgencyCash(part.cost)}.`);
+        showNotice(`Dana tidak cukup. Butuh ${formatAgencyCash(price)}.`);
         return;
       }
       spaceSound.playAssembleSound();
-      setLastAssembledSlot(part.slot);
-      setAssemblyPulseId((p) => p + 1);
       commitSave((prev) => ({
         ...prev,
-        cash: prev.cash - part.cost,
+        cash: prev.cash - price,
         unlockedParts: [...prev.unlockedParts, part.id],
         loadout: { ...prev.loadout, [part.slot]: part.id },
       }));
@@ -899,8 +938,6 @@ export default function NalarSpaceGame({
     }
 
     spaceSound.playAssembleSound();
-    setLastAssembledSlot(part.slot);
-    setAssemblyPulseId((p) => p + 1);
     commitSave((prev) => ({
       ...prev,
       loadout: { ...prev.loadout, [part.slot]: part.id },
@@ -1036,650 +1073,492 @@ export default function NalarSpaceGame({
     !telemetry.satelliteDeployed &&
     (specs.payloadKind === 'satellite' || specs.payloadKind === 'lander');
 
-  const PANEL = 'rounded-3xl border border-cyan-400/20 bg-slate-900/65 backdrop-blur-xl';
-  const TILE = 'rounded-2xl border border-white/5 bg-slate-950/60';
-  const LABEL = 'text-[9px] font-semibold uppercase tracking-widest text-slate-400';
-  const NUM = 'font-mono tabular-nums';
-  const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300';
-  const PRESS = `transition active:translate-y-px active:scale-[0.99] disabled:active:scale-100 ${FOCUS}`;
-  const BTN_PRIMARY = `${PRESS} inline-flex items-center justify-center gap-2 rounded-2xl bg-cyan-400 font-bold text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.25)]`;
-  const BTN_GHOST = `${PRESS} inline-flex items-center justify-center gap-2 rounded-2xl border border-cyan-400/25 bg-cyan-400/5 font-semibold text-cyan-200`;
 
-  const fitUi = {
-    optimal: { badge: 'IDEAL', chip: 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300', bar: 'bg-emerald-400' },
-    overkill: { badge: 'OVERKILL', chip: 'border-amber-400/40 bg-amber-400/10 text-amber-300', bar: 'bg-amber-400' },
-    invalid: { badge: 'KURANG', chip: 'border-rose-400/40 bg-rose-400/10 text-rose-300', bar: 'bg-rose-500' },
-  }[contractFit.status];
+  const flightBusy = !['idle', 'landed'].includes(telemetry.phase);
 
-  const fitChip = (
-    <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[9px] font-bold tracking-widest ${fitUi.chip}`}>
-      {fitUi.badge}
-    </span>
-  );
+  const openModal = (next: Exclude<SpaceModal, null>, facility: FacilityId | null = null) => {
+    if (flightBusy && (next === 'hangar' || next === 'build' || next === 'contracts')) {
+      showNotice('Tunggu roket mendarat sebelum mengubah bandar antariksa.');
+      return;
+    }
+    spaceSound.playUiClick(660);
+    setFocusFacility(facility);
+    setModal(next);
+  };
 
-  const payloadName = { satellite: 'Satelit', crew: 'Astronot', lander: 'Lander', none: 'Kosong' }[specs.payloadKind];
+  const handleSelectFacility = (id: FacilityId) => {
+    if (id === 'hangar_vab') openModal('hangar');
+    else openModal('build', id);
+  };
 
-  const flightStatus =
-    telemetry.phase === 'countdown'
-      ? `Hitung mundur peluncuran: T-${Math.ceil(telemetry.countdownSec)} detik`
-      : telemetry.phase === 'stage_sep'
-        ? 'Pemisahan Stage 1 & booster. Mesin vakum Stage 2 menyala.'
-        : telemetry.phase === 'orbiting'
-          ? `Mengorbit Bumi di ${formatAltitude(telemetry.altitudeKm)} (${Math.round(telemetry.orbitProgress * 100)}% putaran)`
-          : telemetry.phase === 'deploying'
-            ? 'Fairing terbuka. Satelit meluncur ke lintasan orbit.'
-            : telemetry.phase === 'landing_burn'
-              ? 'Landing burn aktif. Kaki pendarat membentang di atas drone ship.'
-              : telemetry.phase === 'reentry'
-                ? telemetry.usesParachuteOnly
-                  ? 'Parasut mengembang untuk pendaratan lembut.'
-                  : 'Booster memasuki atmosfer menuju drone ship.'
-                : `Mendaki menuju target ${formatAltitude(Math.min(telemetry.maxPossibleKm, telemetry.targetAltitudeKm))}`;
+  const handleUpgradeFacility = (id: FacilityId) => {
+    const def = SPACEPORT_FACILITIES.find((f) => f.id === id);
+    if (!def || flightBusy) return;
+    const current = save.facilityLevels[id];
+    if (current >= def.maxLevel) return;
+    if (save.level < def.unlockLevel) {
+      showNotice(`Terbuka pada Agensi Level ${def.unlockLevel}.`);
+      return;
+    }
+    const cost = getFacilityUpgradeCost(def, current);
+    if (save.cash < cost) {
+      spaceSound.playUiClick(240);
+      showNotice(`Dana tidak cukup. Butuh ${formatAgencyCash(cost)}.`);
+      return;
+    }
+    spaceSound.playAssembleSound();
+    commitSave((prev) => ({
+      ...prev,
+      cash: prev.cash - cost,
+      facilityLevels: { ...prev.facilityLevels, [id]: prev.facilityLevels[id] + 1 },
+    }));
+    showNotice(`${def.name} sekarang Lv.${current + 1}.`);
+  };
 
-  const corners = (children: React.ReactNode) => (
-    <div className="relative p-1.5">
-      {[
-        'left-0 top-0 rounded-tl-xl border-l-2 border-t-2',
-        'right-0 top-0 rounded-tr-xl border-r-2 border-t-2',
-        'bottom-0 left-0 rounded-bl-xl border-b-2 border-l-2',
-        'bottom-0 right-0 rounded-br-xl border-b-2 border-r-2',
-      ].map((pos) => (
-        <span key={pos} aria-hidden className={`pointer-events-none absolute h-5 w-5 border-cyan-400/70 ${pos}`} />
-      ))}
-      {children}
-    </div>
-  );
+  const handleTakeContract = (ctr: AgencyContract) => {
+    const auto = buildOptimalLoadoutForContract(
+      ctr,
+      save.unlockedParts,
+      save.level,
+      save.cash,
+      save.researchLevels,
+      effects.partDiscount
+    );
+    spaceSound.playAssembleSound();
+    commitSave((prev) => ({
+      ...prev,
+      activeContractId: ctr.id,
+      cash: auto.loadout ? Math.max(0, prev.cash - auto.totalBuyCost) : prev.cash,
+      unlockedParts: auto.loadout
+        ? Array.from(new Set([...prev.unlockedParts, ...auto.partsToBuy.map((p) => p.id)]))
+        : prev.unlockedParts,
+      loadout: auto.loadout ?? prev.loadout,
+    }));
+    setModal(null);
+    showNotice(
+      auto.loadout
+        ? `Kontrak "${ctr.title}" aktif dan roket sudah dirakit.`
+        : `Kontrak "${ctr.title}" aktif. Sesuaikan roket di Hangar.`
+    );
+  };
 
-  const bar = (pct: number, fill: string, height = 'h-1.5') => (
-    <div className={`${height} w-full overflow-hidden rounded-full bg-slate-800/80`}>
-      <div className={`h-full rounded-full transition-all duration-300 ${fill}`} style={{ width: `${pct}%` }} />
-    </div>
-  );
+  const handleUnlockThirdSlot = async () => {
+    if (busyReward) return;
+    setBusyReward(true);
+    try {
+      const nextCoins = await onSpendPortalCoins(25, 'Unlock Research Slot 3 NalarSpace', 'nalar-space');
+      spaceSound.playSuccessFanfare();
+      setLivePortalCoins(nextCoins);
+      onCoinsChanged?.(nextCoins);
+      commitSave((prev) => ({ ...prev, researchSlotsUnlocked: 3 }));
+      showNotice('Slot riset ke-3 terbuka.');
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Butuh 25 Koin NalarPlay.');
+    } finally {
+      setBusyReward(false);
+    }
+  };
 
-  const rewards = (cash: number, xp: number, coins: number) => (
-    <div className={`${TILE} grid grid-cols-3 divide-x divide-white/5 py-2 text-center`}>
-      <div>
-        <div className={LABEL}>Dana</div>
-        <div className={`${NUM} text-sm font-bold text-emerald-300`}>+{formatAgencyCash(cash)}</div>
-      </div>
-      <div>
-        <div className={LABEL}>XP</div>
-        <div className={`${NUM} text-sm font-bold text-cyan-300`}>+{xp}</div>
-      </div>
-      <div>
-        <div className={LABEL}>Koin</div>
-        <div className={`${NUM} text-sm font-bold text-amber-300`}>+{coins}</div>
-      </div>
-    </div>
-  );
+  const fitTone =
+    contractFit.status === 'optimal'
+      ? 'bg-emerald-200 text-emerald-900'
+      : contractFit.status === 'overkill'
+        ? 'bg-amber-200 text-amber-900'
+        : 'bg-rose-200 text-rose-900';
 
-  const sectionHead = (title: string, sub: string, aside?: React.ReactNode) => (
-    <div className="flex items-end justify-between gap-3 px-1">
-      <div>
-        <h2 className="text-lg font-bold tracking-tight text-white">{title}</h2>
-        <p className="text-[11px] leading-relaxed text-slate-400">{sub}</p>
-      </div>
-      {aside}
-    </div>
-  );
+  const flightMessage: Record<FlightTelemetry['phase'], string> = {
+    idle: '',
+    countdown: `Hitung mundur: T-${Math.ceil(telemetry.countdownSec)}`,
+    ascent: 'Roket mendaki menuju target',
+    stage_sep: 'Booster samping terpisah',
+    orbiting: `Mengorbit (${Math.round(telemetry.orbitProgress * 100)}% putaran)`,
+    deploying: 'Fairing terbuka, satelit dilepas',
+    reentry: telemetry.usesParachuteOnly ? 'Parasut menuju Drone Ship' : 'Masuk atmosfer',
+    landing_burn: 'Landing burn di atas Drone Ship',
+    landed: '',
+  };
+
+  const modalTitle: Record<Exclude<SpaceModal, null>, string> = {
+    hangar: 'VAB Hangar',
+    build: 'Bangun dan upgrade',
+    contracts: 'Papan kontrak',
+    research: 'Lab riset',
+    starmap: 'Star Map',
+  };
+
+  const rail = [
+    { id: 'hangar', label: 'Hangar', icon: Warehouse },
+    { id: 'build', label: 'Bangun', icon: Hammer },
+    { id: 'contracts', label: 'Kontrak', icon: FileCheck2 },
+    { id: 'research', label: 'Riset', icon: FlaskConical },
+    { id: 'starmap', label: 'Star Map', icon: Orbit },
+  ] as const;
+
+  const openContracts = save.availableContracts.filter(
+    (c) => !save.completedContractIds.includes(c.id)
+  ).length;
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-[#030712] bg-[radial-gradient(ellipse_at_top,#060D1A,#030712_70%)] text-slate-100">
-      {/* Top Command Bar */}
-      <header className="sticky top-0 z-30 border-b border-cyan-400/20 bg-[#060D1A]/85 pt-[env(safe-area-inset-top,0px)] backdrop-blur-xl">
-        <div className="space-y-2.5 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={handleExitGame} className={`${BTN_GHOST} h-9 px-3 text-xs`}>
-              <ArrowLeft className="h-4 w-4" />
-              Portal
-            </button>
-            <button type="button" onClick={toggleSound} aria-label={muted ? 'Nyalakan suara' : 'Matikan suara'} className={`${BTN_GHOST} h-9 w-9`}>
-              {muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4" />}
-            </button>
-            <div className="ml-auto flex items-center gap-1.5">
-              <div className={`${NUM} flex h-9 items-center rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 text-xs font-bold text-emerald-300`}>
-                {formatAgencyCash(save.cash)}
-              </div>
-              <div className={`${NUM} flex h-9 items-center gap-1.5 rounded-full border border-amber-400/25 bg-amber-400/10 px-3 text-xs font-bold text-amber-300`}>
-                <Coins className="h-3.5 w-3.5" />
-                {livePortalCoins.toLocaleString('id-ID')}
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <span className={`${NUM} shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-2 py-1 text-[11px] font-bold text-cyan-300`}>
-              LV.{save.level}{save.level >= 10 ? ' MAX' : ''}
+    <div className="relative mx-auto h-[100dvh] w-full max-w-[480px] select-none overflow-hidden bg-[#CBEFE5] text-slate-900 md:max-w-none">
+      <Spaceport3DCanvas
+        loadout={save.loadout}
+        telemetry={telemetry}
+        facilityLevels={save.facilityLevels}
+        satellitesInOrbit={save.satellitesInOrbit}
+        onSelectFacility={handleSelectFacility}
+      />
+
+      {/* HUD atas */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2 p-2.5 pt-[calc(env(safe-area-inset-top,0px)+10px)]">
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={handleExitGame} className={`${BTN} pointer-events-auto flex items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-xs`}>
+            <ArrowLeft className="h-3.5 w-3.5" /> Portal
+          </button>
+          <button type="button" onClick={toggleSound} aria-label={muted ? 'Nyalakan suara' : 'Matikan suara'} className={`${BTN} pointer-events-auto rounded-xl bg-white p-1.5`}>
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+          <div className={`${CARD} ml-auto flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-[11px] font-black`}>
+            <span>Lv.{save.level}</span>
+            <span className="h-2 w-16 overflow-hidden rounded-full border border-slate-900 bg-slate-100">
+              <span className="block h-full bg-sky-400" style={{ width: `${xpProgressPct}%` }} />
             </span>
-            <div className="min-w-0 flex-1">
-              <h1 className="truncate text-sm font-bold text-white">{save.agencyName}</h1>
-              <p className="truncate text-[10px] text-slate-400">
-                {currentLevelTier.zoneName} ({currentLevelTier.maxRangeHint})
-              </p>
-            </div>
-            <span className={`${NUM} shrink-0 text-[10px] text-slate-400`}>
-              {nextLevelTier ? `${save.xp}/${nextLevelTier.xpRequired} XP` : 'XP MAKS'}
-            </span>
+            <span>{nextLevelTier ? `${save.xp}/${nextLevelTier.xpRequired} XP` : 'MAX'}</span>
           </div>
         </div>
-        {bar(xpProgressPct, 'bg-gradient-to-r from-cyan-400 to-emerald-400', 'h-0.5')}
-      </header>
 
-      {toast && (
-        <div role="status" className="pointer-events-none fixed inset-x-0 bottom-[calc(6.5rem+env(safe-area-inset-bottom,0px))] z-40 mx-auto max-w-[480px] px-4">
-          <div className="rounded-2xl border border-cyan-400/40 bg-slate-900/95 px-4 py-3 text-xs font-semibold text-cyan-100 shadow-[0_0_24px_rgba(34,211,238,0.15)] backdrop-blur-xl">
+        <div className="flex items-start justify-between gap-2">
+          <div className={`${CARD} flex min-w-0 items-center gap-2 rounded-2xl px-2.5 py-2`}>
+            <Rocket className="h-6 w-6 shrink-0 text-orange-500" />
+            <div className="min-w-0">
+              <div className="truncate text-xs font-black">{save.agencyName}</div>
+              <div className="text-[11px] font-bold text-slate-500">
+                Hari {save.simDay} • {formatSimClock(save.simMinutes)}
+              </div>
+            </div>
+          </div>
+          <div className={`${CARD} shrink-0 rounded-2xl px-2.5 py-1.5 text-right`}>
+            <div className="text-base font-black leading-tight text-emerald-600">{formatAgencyCash(save.cash)}</div>
+            <div className="text-[10px] font-bold text-slate-500">+{formatAgencyCash(passivePerHour)}/jam</div>
+            <div className="mt-0.5 inline-flex items-center gap-1 rounded-full border border-slate-900 bg-yellow-300 px-1.5 text-[10px] font-black">
+              <Coins className="h-3 w-3" /> {livePortalCoins.toLocaleString('id-ID')}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className={`${CARD} pointer-events-auto flex rounded-xl p-0.5`}>
+            {([0, 1, 2, 4] as SimSpeed[]).map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={simSpeed === s}
+                aria-label={s === 0 ? 'Jeda simulasi' : `Kecepatan ${s}x`}
+                onClick={() => {
+                  spaceSound.playUiClick(600 + s * 60);
+                  setSimSpeed(s);
+                }}
+                className={`min-w-[30px] rounded-lg px-1.5 py-1 text-[11px] font-black ${simSpeed === s ? 'bg-slate-900 text-white' : ''}`}
+              >
+                {s === 0 ? '||' : `${s}x`}
+              </button>
+            ))}
+          </div>
+          <div className={`flex items-center gap-1 rounded-full border-2 border-slate-900 px-2 py-1 text-[11px] font-black ${windKnots > effects.windLimitKnots ? 'bg-rose-200' : 'bg-white'}`}>
+            <Wind className="h-3 w-3" /> Angin {windKnots} kn
+          </div>
+          <div className="rounded-full border-2 border-slate-900 bg-white px-2 py-1 text-[11px] font-black">
+            Kepercayaan {save.reputation}
+          </div>
+        </div>
+
+        {toast && (
+          <div role="status" className={`${CARD} mx-auto max-w-sm rounded-xl !bg-yellow-100 px-3 py-2 text-xs font-bold`}>
             {toast}
+          </div>
+        )}
+      </div>
+
+      {/* Rail menu kanan */}
+      <nav className="absolute right-2.5 top-[42%] z-20 flex -translate-y-1/2 flex-col gap-2">
+        {rail.map(({ id, label, icon: Icon }) => (
+          <button key={id} type="button" onClick={() => openModal(id)} className={`${BTN} relative flex h-[52px] w-[52px] flex-col items-center justify-center rounded-2xl bg-white text-[9px]`}>
+            <Icon className="mb-0.5 h-5 w-5" />
+            {label}
+            {id === 'contracts' && openContracts > 0 && (
+              <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-slate-900 bg-orange-400 text-[10px]">
+                {openContracts}
+              </span>
+            )}
+          </button>
+        ))}
+      </nav>
+
+      {/* Aksi bawah */}
+      <div className="absolute inset-x-0 bottom-0 z-20 mx-auto max-w-[480px] space-y-2 p-2.5 pb-[calc(env(safe-area-inset-bottom,0px)+10px)]">
+        {canDeploySatNow && (
+          <button type="button" onClick={handleDeploySatellite} className={`${BTN} flex w-full items-center justify-center gap-2 rounded-2xl bg-sky-300 py-3 text-sm`}>
+            <Satellite className="h-5 w-5" /> DEPLOY SATELIT
+          </button>
+        )}
+
+        {telemetry.phase === 'landed' && telemetry.outcomeTitle ? (
+          <div className={`${CARD} rounded-2xl p-3 ${telemetry.outcomeSuccess ? '!bg-emerald-50' : '!bg-amber-50'}`}>
+            <h3 className="text-sm font-black">{telemetry.outcomeTitle}</h3>
+            <p className="mt-1 text-xs font-semibold text-slate-600">{telemetry.outcomeSummary}</p>
+            <button type="button" onClick={handleResetPad} className={`${BTN} mt-2 w-full rounded-xl bg-emerald-300 py-2.5 text-xs`}>
+              Siapkan roket
+            </button>
+          </div>
+        ) : isFlying ? (
+          <div className={`${CARD} rounded-2xl p-3`}>
+            <div className="text-xs font-black">{flightMessage[telemetry.phase]}</div>
+            <div className="mt-1.5 grid grid-cols-3 text-[11px] font-bold text-slate-600">
+              <span>{formatAltitude(telemetry.altitudeKm)}</span>
+              <span className="text-center">{telemetry.velocityKmS.toFixed(2)} km/s</span>
+              <span className="text-right">BBM {Math.round(telemetry.fuelPct)}%</span>
+            </div>
+          </div>
+        ) : (
+          <>
+            {activeContract && (
+              <button type="button" onClick={() => openModal('contracts')} className={`${CARD} flex w-full items-center justify-between gap-2 rounded-2xl px-3 py-2 text-left`}>
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-black">{activeContract.title}</span>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    Target {formatAltitude(activeContract.targetAltitudeKm)} • <span className="text-emerald-600">+{formatAgencyCash(activeContract.rewardCash)}</span>
+                  </span>
+                </span>
+                <span className={`shrink-0 rounded-md border border-slate-900 px-1.5 py-0.5 text-[10px] font-black ${fitTone}`}>
+                  {contractFit.label}
+                </span>
+              </button>
+            )}
+            <button type="button" onClick={handleLaunchRocket} className={`${BTN} flex w-full items-center justify-center gap-2 rounded-2xl bg-orange-400 py-3.5 text-sm`}>
+              <Rocket className="h-5 w-5" /> LUNCURKAN ROKET
+              <span className="text-xs">({formatAgencyCash(fuelCost)})</span>
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Modal */}
+      {modal && (
+        <div className="absolute inset-0 z-40 flex items-end justify-center bg-slate-900/40 sm:items-center" onClick={() => setModal(null)}>
+          <div role="dialog" aria-modal="true" aria-label={modalTitle[modal]} onClick={(e) => e.stopPropagation()} className="flex max-h-[82dvh] w-full max-w-[460px] flex-col rounded-t-3xl border-2 border-slate-900 bg-[#F4FBF8] shadow-[0_3px_0_#0f172a] sm:rounded-3xl">
+            <div className="flex items-center justify-between border-b-2 border-slate-900 px-4 py-3">
+              <h2 className="text-base font-black">{modalTitle[modal]}</h2>
+              <button type="button" aria-label="Tutup" onClick={() => setModal(null)} className={`${BTN} rounded-xl bg-white p-1`}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 overflow-y-auto p-3 pb-6">
+              {toast && <div className="rounded-xl border-2 border-slate-900 bg-yellow-100 px-3 py-2 text-xs font-bold">{toast}</div>}
+
+              {modal === 'hangar' && (
+                <>
+                  <div className={`${CARD} rounded-2xl p-3`}>
+                    <span className={`rounded-md border border-slate-900 px-1.5 py-0.5 text-[10px] font-black ${fitTone}`}>{contractFit.label}</span>
+                    <p className="mt-1.5 text-[11px] font-semibold text-slate-600">{contractFit.detail}</p>
+                    {activeContract && (
+                      <>
+                        <div className="mt-2 flex justify-between text-[10px] font-bold">
+                          <span>Jangkauan {formatAltitude(specs.effectiveMaxKm)}</span>
+                          <span>Target {formatAltitude(activeContract.targetAltitudeKm)}</span>
+                        </div>
+                        <div className="mt-1 h-3 overflow-hidden rounded-full border-2 border-slate-900 bg-white">
+                          <div className="h-full bg-emerald-400" style={{ width: `${Math.min(100, Math.max(6, (specs.effectiveMaxKm / Math.max(1, activeContract.targetAltitudeKm * 1.5)) * 100))}%` }} />
+                        </div>
+                      </>
+                    )}
+                    <div className="mt-2 grid grid-cols-4 gap-1 text-center text-[10px] font-bold">
+                      <span>Massa<br /><b>{specs.totalMassTon} t</b></span>
+                      <span>Dorong<br /><b>{specs.totalThrustKn} kN</b></span>
+                      <span>TWR<br /><b className={specs.canLiftOff ? 'text-emerald-600' : 'text-rose-600'}>{specs.twr}x</b></span>
+                      <span>Bahan bakar<br /><b>{formatAgencyCash(fuelCost)}</b></span>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2">
+                      <button type="button" onClick={handleAutoBuildForContract} className={`${BTN} flex items-center justify-center gap-1 rounded-xl bg-emerald-300 py-2 text-xs`}>
+                        <Sparkles className="h-3.5 w-3.5" /> Auto-Build
+                      </button>
+                      <button type="button" onClick={handleResetToStarterBuild} className={`${BTN} flex items-center justify-center gap-1 rounded-xl bg-white py-2 text-xs`}>
+                        <RotateCcw className="h-3.5 w-3.5" /> Rakit dari awal
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-5 gap-1">
+                    {(
+                      [
+                        { id: 'nose', label: 'Nose' },
+                        { id: 'upper', label: 'Stage-2' },
+                        { id: 'core', label: 'Tangki' },
+                        { id: 'engine', label: 'Mesin' },
+                        { id: 'booster', label: 'Booster' },
+                      ] as Array<{ id: RocketPartSlot; label: string }>
+                    ).map((sl) => (
+                      <button key={sl.id} type="button" aria-pressed={selectedSlot === sl.id} onClick={() => { spaceSound.playUiClick(680); setSelectedSlot(sl.id); }} className={`rounded-xl border-2 border-slate-900 py-1.5 text-[11px] font-black ${selectedSlot === sl.id ? 'bg-slate-900 text-white' : 'bg-white'}`}>
+                        {sl.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {ROCKET_PARTS.filter((p) => p.slot === selectedSlot).map((part) => {
+                    const equipped = save.loadout[selectedSlot] === part.id;
+                    const owned = save.unlockedParts.includes(part.id);
+                    const locked = save.level < part.unlockLevel;
+                    const overkill = !!activeContract && part.maxAltitudeKm > activeContract.targetAltitudeKm * 2.5;
+                    return (
+                      <div key={part.id} className={`${CARD} flex items-start justify-between gap-2 rounded-2xl p-3 ${equipped ? '!bg-emerald-100' : ''}`}>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="h-3 w-3 rounded-full border border-slate-900" style={{ backgroundColor: part.accentColor }} />
+                            <h4 className="text-xs font-black">{part.name}</h4>
+                            {overkill && <span className="rounded bg-amber-200 px-1 text-[9px] font-black">Overkill</span>}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-600">{part.description}</p>
+                          <p className="mt-1 text-[10px] font-bold text-slate-500">
+                            +{formatAltitude(part.maxAltitudeKm)} • {part.thrustKn} kN • {part.massTon} ton
+                          </p>
+                        </div>
+                        {locked ? (
+                          <span className="flex shrink-0 items-center gap-1 text-[11px] font-black text-slate-400"><Lock className="h-3 w-3" /> Lv.{part.unlockLevel}</span>
+                        ) : equipped ? (
+                          <span className="flex shrink-0 items-center gap-1 text-[11px] font-black text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" /> Terpasang</span>
+                        ) : (
+                          <button type="button" onClick={() => handleBuyOrEquipPart(part.id)} className={`${BTN} shrink-0 rounded-xl bg-emerald-300 px-3 py-1.5 text-[11px]`}>
+                            {owned ? 'Rakit' : formatAgencyCash(getDiscountedCost(part.cost, effects.partDiscount))}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+
+              {modal === 'build' &&
+                [...SPACEPORT_FACILITIES]
+                  .sort((a, b) => Number(b.id === focusFacility) - Number(a.id === focusFacility))
+                  .map((f) => {
+                    const lv = save.facilityLevels[f.id];
+                    const max = lv >= f.maxLevel;
+                    const locked = save.level < f.unlockLevel;
+                    return (
+                      <div key={f.id} className={`${CARD} rounded-2xl p-3 ${f.id === focusFacility ? '!bg-yellow-100' : ''}`}>
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-sm font-black">{f.name}</h4>
+                          <span className="text-[11px] font-black">Lv.{lv}/{f.maxLevel}</span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-600">{f.description}</p>
+                        <p className="mt-1 text-[11px] font-bold text-emerald-700">Per level: {f.effectLabel}</p>
+                        <button type="button" disabled={max || locked} onClick={() => handleUpgradeFacility(f.id)} className={`${BTN} mt-2 w-full rounded-xl bg-emerald-300 py-2 text-xs`}>
+                          {max ? 'Level maksimal' : locked ? `Butuh Agensi Lv.${f.unlockLevel}` : `${lv === 0 ? 'Bangun' : 'Upgrade'} ${formatAgencyCash(getFacilityUpgradeCost(f, lv))}`}
+                        </button>
+                      </div>
+                    );
+                  })}
+
+              {modal === 'contracts' &&
+                save.availableContracts.map((ctr) => {
+                  const selected = activeContract?.id === ctr.id;
+                  const done = save.completedContractIds.includes(ctr.id);
+                  return (
+                    <div key={ctr.id} className={`${CARD} rounded-2xl p-3 ${selected ? '!bg-emerald-100' : ''}`}>
+                      <div className="text-[10px] font-bold text-slate-500">{ctr.client}{done ? ' (selesai)' : ''}</div>
+                      <h4 className="text-xs font-black">{ctr.title}</h4>
+                      <p className="mt-0.5 text-[11px] text-slate-600">{ctr.description}</p>
+                      <p className="mt-1 text-[11px] font-bold">
+                        <span className="text-emerald-700">+{formatAgencyCash(ctr.rewardCash)}</span> • +{ctr.rewardXp} XP • +{ctr.rewardPortalCoins} Koin
+                      </p>
+                      <button type="button" onClick={() => handleTakeContract(ctr)} className={`${BTN} mt-2 w-full rounded-xl py-2 text-xs ${selected ? 'bg-white' : 'bg-emerald-300'}`}>
+                        {selected ? 'Kontrak aktif, rakit ulang' : 'Ambil kontrak'}
+                      </button>
+                    </div>
+                  );
+                })}
+
+              {modal === 'research' && (
+                <>
+                  <div className="flex items-center justify-between text-xs font-black">
+                    <span>Slot terpakai {save.activeResearch.length}/{save.researchSlotsUnlocked}</span>
+                    {save.researchSlotsUnlocked < 3 && (
+                      <button type="button" disabled={busyReward} onClick={() => void handleUnlockThirdSlot()} className={`${BTN} rounded-xl bg-yellow-300 px-2.5 py-1.5 text-[11px]`}>
+                        Buka Slot 3 (25 Koin)
+                      </button>
+                    )}
+                  </div>
+                  {RESEARCH_NODES.map((node) => {
+                    const lv = save.researchLevels[node.id] || 0;
+                    const max = lv >= node.maxLevel;
+                    const job = save.activeResearch.find((j) => j.nodeId === node.id);
+                    const pct = job ? Math.min(100, Math.max(0, ((nowMs - job.startedAtMs) / Math.max(1, job.endsAtMs - job.startedAtMs)) * 100)) : 0;
+                    return (
+                      <div key={node.id} className={`${CARD} rounded-2xl p-3`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <h4 className="text-xs font-black">{node.name}</h4>
+                            <p className="text-[11px] font-bold text-emerald-700">{node.effectLabel}</p>
+                            <p className="text-[10px] text-slate-500">Level {lv}/{node.maxLevel}</p>
+                          </div>
+                          {job ? (
+                            <button type="button" disabled={busyReward} onClick={() => void handleInstantFinishResearch(node.id)} className={`${BTN} flex shrink-0 items-center gap-1 rounded-xl bg-yellow-300 px-2.5 py-1.5 text-[11px]`}>
+                              <Zap className="h-3 w-3" /> Percepat 5 Koin
+                            </button>
+                          ) : (
+                            <button type="button" disabled={max} onClick={() => handleStartResearch(node.id)} className={`${BTN} shrink-0 rounded-xl bg-emerald-300 px-3 py-1.5 text-[11px]`}>
+                              {max ? 'MAX' : formatAgencyCash(Math.round(node.baseCost * Math.pow(node.costMultiplier, lv)))}
+                            </button>
+                          )}
+                        </div>
+                        {job && (
+                          <div className="mt-2 flex items-center gap-2 text-[10px] font-bold">
+                            <div className="h-2.5 flex-1 overflow-hidden rounded-full border border-slate-900">
+                              <div className="h-full bg-sky-400" style={{ width: `${pct}%` }} />
+                            </div>
+                            {Math.max(0, Math.ceil((job.endsAtMs - nowMs) / 1000))} dtk
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+
+              {modal === 'starmap' && (
+                <>
+                  <p className="text-xs font-bold text-slate-600">
+                    {currentLevelTier.zoneName}. Rekor {formatAltitude(save.highestAltitudeKm)}, satelit {save.satellitesInOrbit}, astronaut {save.astronautsReturned}.
+                  </p>
+                  {STAR_MILESTONES.map((ms) => {
+                    const reached = save.highestAltitudeKm >= ms.altitudeKm;
+                    const claimed = save.claimedMilestones.includes(ms.id);
+                    const unlocked = save.level >= ms.unlockLevel;
+                    return (
+                      <div key={ms.id} className={`${CARD} flex items-start justify-between gap-2 rounded-2xl p-3 ${save.selectedDestinationId === ms.id ? '!bg-sky-100' : ''}`}>
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold text-slate-500">{ms.zoneLabel}</div>
+                          <h4 className="text-xs font-black">{ms.name}</h4>
+                          <p className="text-[11px] text-slate-600">{ms.description}</p>
+                          <p className="mt-1 text-[10px] font-bold text-emerald-700">+{formatAgencyCash(ms.rewardCash)} • +{ms.rewardXp} XP • +{ms.rewardPortalCoins} Koin</p>
+                        </div>
+                        {!unlocked ? (
+                          <span className="flex shrink-0 items-center gap-1 text-[11px] font-black text-slate-400"><Lock className="h-3 w-3" /> Lv.{ms.unlockLevel}</span>
+                        ) : claimed ? (
+                          <span className="flex shrink-0 items-center gap-1 text-[11px] font-black text-emerald-700"><Trophy className="h-3.5 w-3.5" /> Diklaim</span>
+                        ) : reached ? (
+                          <button type="button" onClick={() => void handleClaimMilestone(ms.id)} className={`${BTN} shrink-0 rounded-xl bg-yellow-300 px-3 py-1.5 text-[11px]`}>Klaim hadiah</button>
+                        ) : (
+                          <button type="button" onClick={() => { spaceSound.playUiClick(740); commitSave((prev) => ({ ...prev, selectedDestinationId: ms.id })); setModal(null); showNotice(`Tujuan ditetapkan ke ${ms.name}`); }} className={`${BTN} shrink-0 rounded-xl bg-white px-2.5 py-1.5 text-[11px]`}>Set target</button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
-
-      <main className="flex-1 space-y-4 px-4 pb-32 pt-4">
-        {activeTab === 'launchpad' && (
-          <>
-            {corners(
-              <SpaceFlightCanvas
-                loadout={save.loadout}
-                telemetry={telemetry}
-                destinationName={activeContract?.title || selectedMilestone.name}
-                satellitesInOrbit={save.satellitesInOrbit}
-              />
-            )}
-
-            {isFlying && (
-              <section className={`${PANEL} space-y-3 p-4`} aria-live="polite">
-                <div className="flex items-start gap-2.5">
-                  <span className="mt-1 h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400 motion-reduce:animate-none" />
-                  <p className="text-xs font-semibold leading-relaxed text-cyan-100">{flightStatus}</p>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    ['Altitud', formatAltitude(telemetry.altitudeKm)],
-                    ['Kecepatan', `${telemetry.velocityKmS.toFixed(2)} km/s`],
-                    ['Bahan bakar', `${Math.round(telemetry.fuelPct)}%`],
-                  ].map(([k, v]) => (
-                    <div key={k} className={`${TILE} p-2.5`}>
-                      <div className={LABEL}>{k}</div>
-                      <div className={`${NUM} mt-1 truncate text-sm font-bold text-white`}>{v}</div>
-                    </div>
-                  ))}
-                </div>
-                {bar(telemetry.fuelPct, 'bg-emerald-400')}
-              </section>
-            )}
-
-            {telemetry.phase === 'landed' && telemetry.outcomeTitle && (
-              <section className={`rounded-3xl border p-4 ${telemetry.outcomeSuccess ? 'border-emerald-400/40 bg-emerald-400/10' : 'border-amber-400/40 bg-amber-400/10'}`}>
-                <h3 className={`text-sm font-bold ${telemetry.outcomeSuccess ? 'text-emerald-300' : 'text-amber-300'}`}>
-                  {telemetry.outcomeTitle}
-                </h3>
-                <p className="mt-1 text-xs leading-relaxed text-slate-300">{telemetry.outcomeSummary}</p>
-                <button type="button" onClick={handleResetPad} className={`${BTN_GHOST} mt-3 w-full py-2.5 text-xs`}>
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Siapkan roket
-                </button>
-              </section>
-            )}
-
-            {canDeploySatNow && (
-              <button type="button" onClick={handleDeploySatellite} className={`${PRESS} flex w-full animate-pulse items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-emerald-400 py-4 text-sm font-black tracking-wider text-slate-950 shadow-[0_0_32px_rgba(52,211,153,0.45)] motion-reduce:animate-none`}>
-                <Satellite className="h-5 w-5" />
-                DEPLOY SATELIT · {formatAltitude(telemetry.altitudeKm)}
-              </button>
-            )}
-
-            {!isFlying && (
-              <div className="flex gap-2.5">
-                <button type="button" onClick={handleLaunchRocket} className={`${BTN_PRIMARY} min-h-[60px] flex-1 px-3`}>
-                  <Flame className="h-5 w-5" />
-                  <span className="text-left leading-tight">
-                    <span className="block text-sm font-black tracking-wider">LUNCURKAN ROKET</span>
-                    <span className={`${NUM} block text-[10px] font-semibold opacity-70`}>Biaya {formatAgencyCash(specs.buildCost)}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    spaceSound.playUiClick(680);
-                    setActiveTab('hangar');
-                  }}
-                  className={`${BTN_GHOST} flex-col !gap-1 px-4 text-[10px]`}
-                >
-                  <Wrench className="h-4 w-4" />
-                  Rakit
-                </button>
-              </div>
-            )}
-
-            {activeContract && (
-              <section className={`${PANEL} space-y-3 p-4`}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className={LABEL}>
-                    {activeContract.type === 'satellite' ? 'Kontrak satelit' : activeContract.type === 'astronaut' ? 'Misi astronot' : 'Kontrak kargo'}
-                  </span>
-                  {fitChip}
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-white">{activeContract.title}</h3>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{activeContract.description}</p>
-                </div>
-                {rewards(activeContract.rewardCash, activeContract.rewardXp, activeContract.rewardPortalCoins)}
-                {!isFlying && contractFit.status !== 'optimal' && (
-                  <div className={`flex items-center gap-3 rounded-2xl border p-2.5 ${fitUi.chip}`}>
-                    <span className="flex-1 text-[10px] leading-relaxed">{contractFit.detail}</span>
-                    <button type="button" onClick={handleAutoBuildForContract} className={`${BTN_PRIMARY} shrink-0 px-3 py-2 text-[11px]`}>
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Auto-Build
-                    </button>
-                  </div>
-                )}
-              </section>
-            )}
-
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                ['Target', formatAltitude(activeContract?.targetAltitudeKm || specs.effectiveMaxKm), 'text-cyan-300'],
-                ['Mendarat', specs.usesParachuteOnly ? 'Parasut' : 'Propulsif', 'text-emerald-300'],
-                ['Muatan', payloadName, specs.payloadKind === 'none' ? 'text-slate-400' : 'text-amber-300'],
-              ].map(([k, v, color]) => (
-                <div key={k} className={`${TILE} p-3`}>
-                  <div className={LABEL}>{k}</div>
-                  <div className={`${NUM} mt-1 truncate text-xs font-bold ${color}`}>{v}</div>
-                </div>
-              ))}
-            </div>
-
-            <div className={`${PANEL} grid grid-cols-3 divide-x divide-white/5 py-3 text-center`}>
-              {[
-                ['Rekor', formatAltitude(save.highestAltitudeKm)],
-                ['Satelit', save.satellitesInOrbit],
-                ['Astronot', save.astronautsReturned],
-              ].map(([k, v]) => (
-                <div key={k}>
-                  <div className={LABEL}>{k}</div>
-                  <div className={`${NUM} mt-1 text-sm font-bold text-white`}>{v}</div>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-
-        {activeTab === 'hangar' && (
-          <>
-            {corners(
-              <HangarAssemblyCanvas
-                loadout={save.loadout}
-                selectedSlot={selectedSlot}
-                assemblyPulseId={assemblyPulseId}
-                lastAssembledSlot={lastAssembledSlot}
-              />
-            )}
-
-            <section className={`${PANEL} space-y-3 p-4`}>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-white">Kesesuaian kontrak</h2>
-                {fitChip}
-              </div>
-              <p className="text-[11px] leading-relaxed text-slate-400">{contractFit.detail}</p>
-              {activeContract && (
-                <div>
-                  <div className="mb-2 flex justify-between gap-2">
-                    <div>
-                      <div className={LABEL}>Jangkauan roket</div>
-                      <div className={`${NUM} text-base font-bold text-white`}>{formatAltitude(specs.effectiveMaxKm)}</div>
-                    </div>
-                    <div className="text-right">
-                      <div className={LABEL}>Target</div>
-                      <div className={`${NUM} text-base font-bold text-cyan-300`}>{formatAltitude(activeContract.targetAltitudeKm)}</div>
-                    </div>
-                  </div>
-                  <div className="relative">
-                    {bar(Math.min(100, Math.max(8, (specs.effectiveMaxKm / Math.max(1, activeContract.targetAltitudeKm * 1.5)) * 100)), fitUi.bar, 'h-2.5')}
-                    {/* Penanda target: skala gauge = 150% target */}
-                    <span aria-hidden className="absolute -top-1 left-[66.67%] h-[18px] w-0.5 rounded bg-white" />
-                  </div>
-                </div>
-              )}
-              <div className="grid grid-cols-4 gap-1.5 text-center">
-                {[
-                  ['Massa', `${specs.totalMassTon}t`, 'text-white'],
-                  ['Dorong', `${specs.totalThrustKn}kN`, 'text-cyan-300'],
-                  ['TWR', `${specs.twr}x`, specs.canLiftOff ? 'text-emerald-300' : 'text-rose-400'],
-                  ['BBM', formatAgencyCash(specs.buildCost), 'text-amber-300'],
-                ].map(([k, v, color]) => (
-                  <div key={k} className={`${TILE} px-1 py-2.5`}>
-                    <div className={LABEL}>{k}</div>
-                    <div className={`${NUM} mt-1 truncate text-xs font-bold ${color}`}>{v}</div>
-                  </div>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <button type="button" onClick={handleAutoBuildForContract} className={`${BTN_PRIMARY} flex-1 py-2.5 text-xs`}>
-                  <Sparkles className="h-4 w-4" />
-                  Auto-Build Kontrak
-                </button>
-                <button type="button" onClick={handleResetToStarterBuild} className={`${BTN_GHOST} px-4 py-2.5 text-xs`}>
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Reset
-                </button>
-              </div>
-            </section>
-
-            <div className="grid grid-cols-5 gap-1 rounded-2xl border border-cyan-400/20 bg-slate-900/65 p-1 backdrop-blur-xl">
-              {(
-                [
-                  { id: 'nose', label: 'Muatan' },
-                  { id: 'upper', label: 'Stage-2' },
-                  { id: 'core', label: 'Tangki' },
-                  { id: 'engine', label: 'Mesin' },
-                  { id: 'booster', label: 'Booster' },
-                ] as Array<{ id: RocketPartSlot; label: string }>
-              ).map((sl) => (
-                <button
-                  key={sl.id}
-                  type="button"
-                  aria-pressed={selectedSlot === sl.id}
-                  onClick={() => {
-                    spaceSound.playUiClick(680);
-                    setSelectedSlot(sl.id);
-                  }}
-                  className={`${PRESS} rounded-xl py-2 text-[10px] font-bold ${selectedSlot === sl.id ? 'bg-cyan-400 text-slate-950' : 'text-slate-400'}`}
-                >
-                  {sl.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="space-y-3">
-              {ROCKET_PARTS.filter((p) => p.slot === selectedSlot).map((part) => {
-                const isEquipped = save.loadout[selectedSlot] === part.id;
-                const isUnlocked = save.unlockedParts.includes(part.id);
-                const levelLocked = save.level < part.unlockLevel;
-                const targetKm = activeContract?.targetAltitudeKm ?? 0;
-                const isOverkillPart = targetKm > 0 && part.maxAltitudeKm > targetKm * 2.5;
-
-                return (
-                  <article key={part.id} className={`rounded-3xl border p-4 backdrop-blur-xl ${isEquipped ? 'border-emerald-400/60 bg-emerald-400/10' : 'border-cyan-400/20 bg-slate-900/65'} ${levelLocked ? 'opacity-60' : ''}`}>
-                    <div className="flex items-center gap-2">
-                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: part.accentColor }} />
-                      <span className={LABEL}>{part.tierLabel}</span>
-                      {isOverkillPart && (
-                        <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-amber-300">
-                          <AlertTriangle className="h-3 w-3" />
-                          Overkill
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="mt-1.5 text-sm font-bold text-white">{part.name}</h4>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{part.description}</p>
-                    <div className={`${NUM} mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] font-semibold`}>
-                      <span className="text-emerald-300">+{formatAltitude(part.maxAltitudeKm)}</span>
-                      {part.thrustKn > 0 && <span className="text-cyan-300">+{part.thrustKn} kN</span>}
-                      <span className="text-slate-400">{part.massTon} ton</span>
-                      {part.payloadKind !== 'none' && <span className="uppercase text-amber-300">Muatan: {part.payloadKind}</span>}
-                    </div>
-                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/5 pt-3">
-                      <span className={`${NUM} text-xs font-bold text-slate-300`}>
-                        {isUnlocked ? 'Dimiliki' : formatAgencyCash(part.cost)}
-                      </span>
-                      {levelLocked ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400">
-                          <Lock className="h-3.5 w-3.5" />
-                          Terbuka Lv.{part.unlockLevel}
-                        </span>
-                      ) : isEquipped ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
-                          <CheckCircle2 className="h-4 w-4" />
-                          Terpasang
-                        </span>
-                      ) : (
-                        <button type="button" onClick={() => handleBuyOrEquipPart(part.id)} className={`${BTN_PRIMARY} px-4 py-2 text-[11px]`}>
-                          {isUnlocked ? 'Pasang' : 'Beli & pasang'}
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </>
-        )}
-
-        {activeTab === 'contracts' && (
-          <>
-            {sectionHead('Papan kontrak', 'Ambil kontrak dan roket otomatis dirakit sesuai target. Bisa diubah di Hangar.')}
-            {save.availableContracts.map((ctr) => {
-              const isSelected = activeContract?.id === ctr.id;
-              const isDone = save.completedContractIds.includes(ctr.id);
-              const TypeIcon = ctr.type === 'satellite' ? Satellite : ctr.type === 'astronaut' ? Users : Shield;
-              return (
-                <article key={ctr.id} className={`${PANEL} space-y-3 p-4 ${isSelected ? '!border-emerald-400/60' : ''}`}>
-                  <div className="flex items-center gap-2">
-                    <TypeIcon className="h-4 w-4 text-cyan-300" />
-                    <span className={LABEL}>{ctr.client}</span>
-                    {isDone && <span className="ml-auto text-[9px] font-bold tracking-widest text-emerald-300">SELESAI</span>}
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white">{ctr.title}</h3>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{ctr.description}</p>
-                    <p className={`${NUM} mt-2 text-xs font-bold text-cyan-300`}>Target {formatAltitude(ctr.targetAltitudeKm)}</p>
-                  </div>
-                  {rewards(ctr.rewardCash, ctr.rewardXp, ctr.rewardPortalCoins)}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const auto = buildOptimalLoadoutForContract(ctr, save.unlockedParts, save.level, save.cash, save.researchLevels);
-                      spaceSound.playAssembleSound();
-                      commitSave((prev) => ({
-                        ...prev,
-                        activeContractId: ctr.id,
-                        cash: auto.loadout ? Math.max(0, prev.cash - auto.totalBuyCost) : prev.cash,
-                        unlockedParts: auto.loadout
-                          ? Array.from(new Set([...prev.unlockedParts, ...auto.partsToBuy.map((p) => p.id)]))
-                          : prev.unlockedParts,
-                        loadout: auto.loadout ?? prev.loadout,
-                      }));
-                      setActiveTab('launchpad');
-                      showNotice(
-                        auto.loadout
-                          ? `Kontrak "${ctr.title}" aktif & roket otomatis dirakit sesuai target!`
-                          : `Kontrak "${ctr.title}" aktif! Cek Hangar untuk menyesuaikan roket.`
-                      );
-                    }}
-                    className={`${isSelected ? BTN_GHOST : BTN_PRIMARY} w-full py-2.5 text-xs`}
-                  >
-                    {isSelected ? 'Kontrak aktif' : 'Ambil kontrak'}
-                  </button>
-                </article>
-              );
-            })}
-          </>
-        )}
-
-        {activeTab === 'research' && (
-          <>
-            {sectionHead(
-              'Lab riset',
-              `${save.activeResearch.length} dari ${save.researchSlotsUnlocked} slot paralel aktif`,
-              save.researchSlotsUnlocked < 3 ? (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const nextCoins = await onSpendPortalCoins(25, 'Unlock Research Slot 3 NalarSpace', 'nalar-space');
-                      spaceSound.playSuccessFanfare();
-                      setLivePortalCoins(nextCoins);
-                      onCoinsChanged?.(nextCoins);
-                      commitSave((prev) => ({ ...prev, researchSlotsUnlocked: 3 }));
-                      showNotice('Slot Riset ke-3 berhasil dibuka!');
-                    } catch (err) {
-                      showNotice(err instanceof Error ? err.message : 'Butuh 25 Koin NalarPlay.');
-                    }
-                  }}
-                  className={`${PRESS} inline-flex shrink-0 items-center gap-1.5 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-[10px] font-bold text-amber-300`}
-                >
-                  <Diamond className="h-3.5 w-3.5" />
-                  Slot 3 · 25 Koin
-                </button>
-              ) : null
-            )}
-
-            {save.activeResearch.map((job) => {
-              const node = RESEARCH_NODES.find((n) => n.id === job.nodeId);
-              const totalMs = Math.max(1, job.endsAtMs - job.startedAtMs);
-              const remSec = Math.max(0, Math.ceil((job.endsAtMs - nowMs) / 1000));
-              const pct = Math.min(100, Math.max(0, ((nowMs - job.startedAtMs) / totalMs) * 100));
-              return (
-                <div key={job.nodeId} className={`${PANEL} space-y-3 p-4`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-white">{node?.name} (Lv.{job.targetLevel})</span>
-                    <span className={`${NUM} text-sm font-bold text-cyan-300`}>{remSec}d</span>
-                  </div>
-                  {bar(pct, 'bg-gradient-to-r from-cyan-400 to-emerald-400 ease-linear !duration-1000')}
-                  <button type="button" disabled={busyReward} onClick={() => void handleInstantFinishResearch(job.nodeId)} className={`${BTN_GHOST} w-full py-2 text-[11px] disabled:opacity-50`}>
-                    <Zap className="h-3.5 w-3.5" />
-                    Percepat · 5 Koin
-                  </button>
-                </div>
-              );
-            })}
-
-            <div className="space-y-3">
-              {RESEARCH_NODES.map((node) => {
-                const lv = save.researchLevels[node.id] || 0;
-                const isMax = lv >= node.maxLevel;
-                const running = save.activeResearch.some((j) => j.nodeId === node.id);
-                const cost = Math.round(node.baseCost * Math.pow(node.costMultiplier, lv));
-                return (
-                  <article key={node.id} className={`${PANEL} p-4`}>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <span className={`${LABEL} ${node.branch === 'rocket' ? '!text-cyan-300' : '!text-amber-300'}`}>
-                          {node.branch === 'rocket' ? 'Roket' : 'Agensi'}
-                        </span>
-                        <h4 className="mt-1 text-xs font-bold text-white">{node.name}</h4>
-                        <p className="mt-0.5 text-[11px] text-emerald-300">{node.effectLabel}</p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isMax || running}
-                        onClick={() => handleStartResearch(node.id)}
-                        className={`${isMax || running ? BTN_GHOST : BTN_PRIMARY} ${NUM} shrink-0 px-3 py-2 text-[11px]`}
-                      >
-                        {isMax ? 'MAX' : running ? 'Proses' : formatAgencyCash(cost)}
-                      </button>
-                    </div>
-                    <div className="mt-3 flex items-center gap-3">
-                      {bar((lv / node.maxLevel) * 100, 'bg-cyan-400', 'h-1')}
-                      <span className={`${NUM} shrink-0 text-[10px] text-slate-400`}>Lv {lv}/{node.maxLevel}</span>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </>
-        )}
-
-        {activeTab === 'starmap' && (
-          <>
-            {sectionHead(
-              'Peta bintang',
-              'Dari awan (5 KM) hingga Mars (55M KM).',
-              <span className={`${NUM} shrink-0 text-xs font-bold text-emerald-300`}>
-                {save.claimedMilestones.length}/{STAR_MILESTONES.length} klaim
-              </span>
-            )}
-            <ol className="relative space-y-3 before:absolute before:bottom-4 before:left-[7px] before:top-4 before:w-px before:bg-cyan-400/25">
-              {STAR_MILESTONES.map((ms) => {
-                const reached = save.highestAltitudeKm >= ms.altitudeKm;
-                const claimed = save.claimedMilestones.includes(ms.id);
-                const levelUnlocked = save.level >= ms.unlockLevel;
-                const isTarget = save.selectedDestinationId === ms.id;
-                const progress = Math.min(100, (save.highestAltitudeKm / Math.max(1, ms.altitudeKm)) * 100);
-
-                return (
-                  <li key={ms.id} className="relative pl-7">
-                    <span aria-hidden className={`absolute left-0 top-5 h-[15px] w-[15px] rounded-full border-2 ${reached ? 'border-emerald-400 bg-emerald-400' : isTarget ? 'border-cyan-400 bg-cyan-400/30 shadow-[0_0_10px_#22D3EE]' : 'border-slate-600 bg-[#030712]'}`} />
-                    <div className={`${PANEL} space-y-3 p-4 ${isTarget ? '!border-cyan-400/70' : ''}`}>
-                      <div>
-                        <div className={`${LABEL} !text-cyan-300`}>{ms.zoneLabel}</div>
-                        <h3 className="mt-1 text-sm font-bold text-white">{ms.name}</h3>
-                        <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{ms.description}</p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        {bar(progress, reached ? 'bg-emerald-400' : 'bg-cyan-400', 'h-1')}
-                        <span className={`${NUM} shrink-0 text-[10px] text-slate-400`}>
-                          {reached ? '100%' : `${(Math.floor(progress * 10) / 10).toFixed(1)}%`}
-                        </span>
-                      </div>
-                      {rewards(ms.rewardCash, ms.rewardXp, ms.rewardPortalCoins)}
-                      {!levelUnlocked ? (
-                        <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-slate-400">
-                          <Lock className="h-3.5 w-3.5" />
-                          Terbuka Lv.{ms.unlockLevel}
-                        </div>
-                      ) : claimed ? (
-                        <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-emerald-300">
-                          <Trophy className="h-3.5 w-3.5" />
-                          Hadiah diklaim
-                        </div>
-                      ) : reached ? (
-                        <button type="button" onClick={() => void handleClaimMilestone(ms.id)} className={`${BTN_PRIMARY} w-full py-2.5 text-xs`}>
-                          Klaim hadiah
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            spaceSound.playUiClick(740);
-                            commitSave((prev) => ({ ...prev, selectedDestinationId: ms.id }));
-                            setActiveTab('launchpad');
-                            showNotice(`Tujuan ditetapkan ke ${ms.name}`);
-                          }}
-                          className={`${BTN_GHOST} w-full py-2.5 text-xs`}
-                        >
-                          {isTarget ? 'Target saat ini' : 'Jadikan target'}
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          </>
-        )}
-      </main>
-
-      {/* Bottom Navigation */}
-      <nav className="fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
-        <div className="grid grid-cols-5 gap-1 rounded-3xl border border-cyan-400/20 bg-slate-900/80 p-1.5 shadow-2xl backdrop-blur-xl">
-          {(
-            [
-              { id: 'launchpad', label: 'Launchpad', icon: Rocket },
-              { id: 'hangar', label: 'Hangar', icon: Wrench },
-              { id: 'contracts', label: 'Kontrak', icon: FileCheck2 },
-              { id: 'research', label: 'Riset', icon: FlaskConical },
-              { id: 'starmap', label: 'Star Map', icon: Orbit },
-            ] as Array<{ id: SpaceTab; label: string; icon: React.ComponentType<{ className?: string }> }>
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                onClick={() => {
-                  spaceSound.playUiClick(620);
-                  setActiveTab(tab.id);
-                }}
-                className={`${PRESS} flex flex-col items-center gap-1 rounded-2xl py-2 text-[10px] font-semibold ${active ? 'bg-cyan-400/10 text-cyan-300 shadow-[0_0_18px_rgba(34,211,238,0.18)]' : 'text-slate-500'}`}
-              >
-                <Icon className="h-[18px] w-[18px]" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
     </div>
   );
 }

@@ -161,5 +161,43 @@ export interface NalarSpaceSaveState {
   activeResearch: ActiveResearchJob[];
   claimedMilestones: string[];
   selectedDestinationId: string;
+  facilityLevels: Record<FacilityId, number>;
+  simDay: number;
+  simMinutes: number;
+  reputation: number;
   updatedAt: string;
 }
+
+export type FacilityId =
+  | 'hangar_vab'
+  | 'pad_alpha'
+  | 'pad_beta'
+  | 'fuel_depot'
+  | 'mission_control'
+  | 'drone_ship';
+
+export interface SpaceportFacilityDef {
+  id: FacilityId;
+  name: string;
+  description: string;
+  effectLabel: string;
+  startLevel: number;
+  maxLevel: number;
+  baseCost: number;
+  costMultiplier: number;
+  unlockLevel: number;
+}
+
+export interface FacilityEffects {
+  partDiscount: number;
+  fuelDiscount: number;
+  windLimitKnots: number;
+  padIncomePerSec: number;
+  satelliteIncomeMult: number;
+  flightCashMult: number;
+  xpMult: number;
+  landingRefundPct: number;
+}
+
+export type SimSpeed = 0 | 1 | 2 | 4;
+

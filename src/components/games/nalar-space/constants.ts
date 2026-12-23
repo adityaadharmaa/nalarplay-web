@@ -2,6 +2,9 @@ import type { AgencyContract as _ContractType, ContractFitAnalysis as _FitType }
 import type {
   AgencyContract,
   ComputedRocketSpecs,
+  FacilityEffects,
+  FacilityId,
+  SpaceportFacilityDef,
   NalarSpaceSaveState,
   ResearchNodeDef,
   RocketLoadout,
@@ -805,6 +808,10 @@ export function createInitialSpaceSave(agencyName = 'NalarSpace Agency'): NalarS
     activeResearch: [],
     claimedMilestones: [],
     selectedDestinationId: 'ms-cloud',
+    facilityLevels: createDefaultFacilityLevels(),
+    simDay: 1,
+    simMinutes: 8 * 60,
+    reputation: 50,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -931,7 +938,8 @@ export function buildOptimalLoadoutForContract(
   unlockedParts: string[],
   level: number,
   cash: number,
-  researchLevels: Record<string, number>
+  researchLevels: Record<string, number>,
+  partDiscount = 0
 ): {
   loadout: RocketLoadout | null;
   partsToBuy: RocketPart[];
@@ -981,7 +989,7 @@ export function buildOptimalLoadoutForContract(
 
             const chosen = [nose, upper, core, engine, booster];
             const toBuy = chosen.filter((p) => !unlockedParts.includes(p.id));
-            const buyCost = toBuy.reduce((acc, p) => acc + p.cost, 0);
+            const buyCost = toBuy.reduce((acc, p) => acc + getDiscountedCost(p.cost, partDiscount), 0);
             if (buyCost > cash) continue;
 
             const ratio = sp.effectiveMaxKm / Math.max(1, targetKm);
@@ -1021,3 +1029,119 @@ export function buildOptimalLoadoutForContract(
     totalBuyCost: best.totalBuyCost,
   };
 }
+
+export const SPACEPORT_FACILITIES: SpaceportFacilityDef[] = [
+  {
+    id: 'pad_alpha',
+    name: 'Launch Pad Alpha',
+    description: 'Landasan utama. Setiap upgrade menambah tingkat menara peluncuran.',
+    effectLabel: 'Batas angin +3 kn, dana penerbangan +5%',
+    startLevel: 1,
+    maxLevel: 5,
+    baseCost: 900,
+    costMultiplier: 2.1,
+    unlockLevel: 1,
+  },
+  {
+    id: 'pad_beta',
+    name: 'Launch Pad Beta',
+    description: 'Landasan kedua untuk pelanggan komersial.',
+    effectLabel: 'Pasif +$6/detik, dana penerbangan +10%',
+    startLevel: 0,
+    maxLevel: 4,
+    baseCost: 3500,
+    costMultiplier: 2.3,
+    unlockLevel: 3,
+  },
+  {
+    id: 'hangar_vab',
+    name: 'VAB Hangar',
+    description: 'Gedung perakitan roket. Makin besar, makin efisien.',
+    effectLabel: 'Harga part -5%',
+    startLevel: 1,
+    maxLevel: 5,
+    baseCost: 800,
+    costMultiplier: 2.0,
+    unlockLevel: 1,
+  },
+  {
+    id: 'fuel_depot',
+    name: 'Cryo Fuel Depot',
+    description: 'Tangki penyimpanan bahan bakar kriogenik.',
+    effectLabel: 'Biaya bahan bakar -8%',
+    startLevel: 1,
+    maxLevel: 5,
+    baseCost: 600,
+    costMultiplier: 1.9,
+    unlockLevel: 1,
+  },
+  {
+    id: 'mission_control',
+    name: 'Mission Control',
+    description: 'Pusat kendali dengan radar cuaca dan telemetri.',
+    effectLabel: 'XP +6%, batas angin +2 kn, pendapatan satelit +15%',
+    startLevel: 1,
+    maxLevel: 5,
+    baseCost: 750,
+    costMultiplier: 2.0,
+    unlockLevel: 2,
+  },
+  {
+    id: 'drone_ship',
+    name: 'Offshore Drone Ship',
+    description: 'Kapal pendaratan booster di laut lepas.',
+    effectLabel: 'Refund bahan bakar +10%, XP +3%',
+    startLevel: 1,
+    maxLevel: 5,
+    baseCost: 700,
+    costMultiplier: 1.95,
+    unlockLevel: 2,
+  },
+];
+
+export const BASE_WIND_LIMIT_KNOTS = 22;
+
+/** 1 detik nyata pada kecepatan 1x = 2 menit simulasi, jadi 1 jam simulasi = 30 detik. */
+export const SIM_MINUTES_PER_SECOND = 2;
+
+export function createDefaultFacilityLevels(): Record<FacilityId, number> {
+  return SPACEPORT_FACILITIES.reduce(
+    (acc, f) => ({ ...acc, [f.id]: f.startLevel }),
+    {} as Record<FacilityId, number>
+  );
+}
+
+export function getFacilityUpgradeCost(def: SpaceportFacilityDef, currentLevel: number): number {
+  return Math.round(def.baseCost * Math.pow(def.costMultiplier, Math.max(0, currentLevel - def.startLevel)));
+}
+
+export function getDiscountedCost(cost: number, discount: number): number {
+  return Math.round(cost * (1 - discount));
+}
+
+export function getFacilityEffects(levels: Record<FacilityId, number>): FacilityEffects {
+  const bonus = (id: FacilityId) => Math.max(0, (levels[id] || 0) - 1);
+  const beta = levels.pad_beta || 0;
+  return {
+    partDiscount: bonus('hangar_vab') * 0.05,
+    fuelDiscount: bonus('fuel_depot') * 0.08,
+    windLimitKnots: BASE_WIND_LIMIT_KNOTS + bonus('pad_alpha') * 3 + bonus('mission_control') * 2,
+    padIncomePerSec: beta * 6,
+    satelliteIncomeMult: 1 + bonus('mission_control') * 0.15,
+    flightCashMult: 1 + bonus('pad_alpha') * 0.05 + beta * 0.1,
+    xpMult: 1 + bonus('mission_control') * 0.06 + bonus('drone_ship') * 0.03,
+    landingRefundPct: bonus('drone_ship') * 0.1,
+  };
+}
+
+export function getWindKnots(simDay: number, simMinutes: number): number {
+  const raw =
+    13 + 9 * Math.sin(simDay * 1.7 + simMinutes / 190) + 6 * Math.sin(simMinutes / 67 + simDay);
+  return Math.min(30, Math.max(2, Math.round(raw)));
+}
+
+export function formatSimClock(simMinutes: number): string {
+  const total = Math.floor(simMinutes) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
