@@ -1,3 +1,4 @@
+
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -16,17 +17,82 @@ interface Spaceport3DCanvasProps {
 type V3 = [number, number, number];
 
 const SITE: Record<FacilityId, V3> = {
-  pad_alpha: [4, 0, 0],
-  pad_beta: [3, 0, -14],
-  hangar_vab: [-12, 0, -3],
-  fuel_depot: [-2, 0, 11],
-  mission_control: [-13, 0, 10],
-  drone_ship: [23, -0.4, 7],
+  pad_alpha: [8, 0, 2],
+  pad_beta: [6, 0, -18],
+  hangar_vab: [-14, 0, -4],
+  fuel_depot: [-2, 0, 16],
+  mission_control: [-16, 0, 14],
+  drone_ship: [40, -0.4, 8],
 };
+
+/** Garis pantai rumput [x, z], berurutan mengelilingi pulau. */
+const ISLAND_OUTLINE: Array<[number, number]> = [
+  [-46, -6], [-44, -24], [-36, -35], [-22, -42], [-6, -39], [8, -41], [19, -33], [23, -21],
+  [20, -10], [26, 1], [24, 15], [18, 24], [19, 33], [7, 42], [-10, 39], [-24, 42],
+  [-37, 34], [-44, 22], [-42, 8],
+];
+const ISLAND_CENTER: [number, number] = [-10, 0];
+const BEACH_WIDTH = 3.2;
+
+/** Pantai pasir: garis rumput yang didorong keluar dari pusat pulau. */
+const BEACH_OUTLINE: Array<[number, number]> = ISLAND_OUTLINE.map(([x, z]) => {
+  const dx = x - ISLAND_CENTER[0];
+  const dz = z - ISLAND_CENTER[1];
+  const len = Math.hypot(dx, dz) || 1;
+  return [x + (dx / len) * BEACH_WIDTH, z + (dz / len) * BEACH_WIDTH];
+});
+
+const HILLS: Array<{ x: number; z: number; radius: number }> = [
+  { x: -32, z: -22, radius: 8 },
+  { x: -34, z: 16, radius: 7 },
+];
+
+const ROADS: Array<[FacilityId, FacilityId]> = [
+  ['hangar_vab', 'pad_alpha'],
+  ['hangar_vab', 'pad_beta'],
+  ['fuel_depot', 'pad_alpha'],
+  ['mission_control', 'hangar_vab'],
+];
+
+function isOnIsland(x: number, z: number): boolean {
+  let inside = false;
+  for (let i = 0, j = ISLAND_OUTLINE.length - 1; i < ISLAND_OUTLINE.length; j = i, i += 1) {
+    const [xi, zi] = ISLAND_OUTLINE[i];
+    const [xj, zj] = ISLAND_OUTLINE[j];
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function distanceToRoad(x: number, z: number, from: V3, to: V3): number {
+  const dx = to[0] - from[0];
+  const dz = to[2] - from[2];
+  const t = Math.min(1, Math.max(0, ((x - from[0]) * dx + (z - from[2]) * dz) / (dx * dx + dz * dz)));
+  return Math.hypot(x - from[0] - dx * t, z - from[2] - dz * t);
+}
+
+/** Lahan aman untuk pohon: cukup jauh dari pantai, gedung, bukit, dan jalan. */
+function isClearForTree(x: number, z: number): boolean {
+  const margin = 2;
+  const awayFromCoast = [[margin, 0], [-margin, 0], [0, margin], [0, -margin]].every(([ox, oz]) =>
+    isOnIsland(x + ox, z + oz)
+  );
+  if (!awayFromCoast) return false;
+  const nearSite = (Object.keys(SITE) as FacilityId[]).some(
+    (id) => Math.hypot(SITE[id][0] - x, SITE[id][2] - z) < (id === 'hangar_vab' ? 11 : 7.5)
+  );
+  if (nearSite) return false;
+  if (HILLS.some((h) => Math.hypot(h.x - x, h.z - z) < h.radius + 1.5)) return false;
+  return ROADS.every(([a, b]) => distanceToRoad(x, z, SITE[a], SITE[b]) > 2.8);
+}
 
 const PAD_TOP = 0.9;
 const DECK_TOP = 0.7;
-const CAMERA_DEFAULT = { theta: 0.55, phi: 1.02, radius: 52 };
+const CAMERA_DEFAULT = { theta: 0.58, phi: 1.0, radius: 62 };
+const MIN_RADIUS = 24;
+const MAX_RADIUS = 145;
+/** Titik pandang saat diam: sekitar tengah kawasan fasilitas. */
+const HOME_TARGET: V3 = [-4, 1, 2];
 const DAY_SKY = new THREE.Color('#CBEFE5');
 const SPACE_SKY = new THREE.Color('#070B1E');
 
@@ -115,8 +181,10 @@ export default function Spaceport3DCanvas(props: Spaceport3DCanvasProps) {
     const sun = new THREE.DirectionalLight(0xfff1d6, 2);
     sun.position.set(25, 45, 20);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, far: 120 });
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.05;
+    Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 62, bottom: -62, far: 160 });
     scene.add(sun);
 
     // ---------- Material & helper mesh ----------
@@ -150,22 +218,40 @@ export default function Spaceport3DCanvas(props: Spaceport3DCanvasProps) {
     const world = new THREE.Group();
     scene.add(world);
 
-    const coast = new THREE.Shape();
-    const outline: [number, number][] = [
-      [-70, -55], [6, -55], [13, -30], [11, -12], [15, -2], [12, 10], [14, 22], [6, 34], [4, 55], [-70, 55],
-    ];
-    outline.forEach(([x, z], i) => (i ? coast.lineTo(x, -z) : coast.moveTo(x, -z)));
-    const landGeo = new THREE.ExtrudeGeometry(coast, { depth: 1.6, bevelEnabled: false });
-    landGeo.rotateX(-Math.PI / 2);
-    mesh(world, landGeo, '#A9C4A0', [0, -1.6, 0]);
+    const landLayer = (
+      outline: Array<[number, number]>,
+      bottom: number,
+      top: number,
+      color: string
+    ) => {
+      const shape = new THREE.Shape();
+      outline.forEach(([x, z], i) => (i ? shape.lineTo(x, -z) : shape.moveTo(x, -z)));
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: top - bottom, bevelEnabled: false });
+      geo.rotateX(-Math.PI / 2);
+      mesh(world, geo, color, [0, bottom, 0]).castShadow = false;
+    };
+    landLayer(BEACH_OUTLINE, -2.2, -0.35, '#EED9A3');
+    landLayer(ISLAND_OUTLINE, -1.6, 0, '#A9C4A0');
 
-    const seaGeo = new THREE.PlaneGeometry(260, 260, 56, 56);
+    // Bukit bertingkat di sisi barat
+    for (const hill of HILLS) {
+      const tiers: Array<[number, string]> = [[1, '#97B88F'], [0.68, '#86AA80'], [0.38, '#C3D3B4']];
+      tiers.forEach(([scale, color], i) => {
+        const r = hill.radius * scale;
+        const tier = cyl(world, r * 0.74, r, 1.5, color, [hill.x, 0.75 + i * 1.5, hill.z], 7);
+        tier.rotation.y = i * 0.45;
+      });
+    }
+
+    const seaGeo = new THREE.PlaneGeometry(640, 640, 110, 110);
     seaGeo.rotateX(-Math.PI / 2);
-    const sea = mesh(world, seaGeo, '#4FA9D6', [20, -0.9, 0]);
+    const sea = mesh(world, seaGeo, '#4FA9D6', [ISLAND_CENTER[0], -0.9, ISLAND_CENTER[1]]);
     sea.castShadow = false;
     const seaBase = Float32Array.from(seaGeo.attributes.position.array as Float32Array);
 
-    const road = (from: V3, to: V3) => {
+    for (const [fromId, toId] of ROADS) {
+      const from = SITE[fromId];
+      const to = SITE[toId];
       const dx = to[0] - from[0];
       const dz = to[2] - from[2];
       const r = box(world, [Math.hypot(dx, dz), 0.08, 2.2], '#8E9793', [
@@ -174,24 +260,19 @@ export default function Spaceport3DCanvas(props: Spaceport3DCanvasProps) {
         (from[2] + to[2]) / 2,
       ]);
       r.rotation.y = -Math.atan2(dz, dx);
-    };
-    road(SITE.hangar_vab, SITE.pad_alpha);
-    road(SITE.hangar_vab, SITE.pad_beta);
-    road(SITE.fuel_depot, SITE.pad_alpha);
-    road(SITE.mission_control, SITE.hangar_vab);
+    }
 
-    // Pohon: posisi pseudo-acak yang tetap, menjauhi fasilitas dan jalan utama
+    // Pohon: posisi pseudo-acak yang tetap, dua ukuran dan dua warna
     let seed = 7;
     const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     let planted = 0;
-    while (planted < 70) {
-      const x = -42 + rand() * 50;
-      const z = -34 + rand() * 66;
-      const nearSite = (Object.values(SITE) as V3[]).some((s) => Math.hypot(s[0] - x, s[2] - z) < 7);
-      if (nearSite || (x > -13 && x < 5 && z > -14 && z < 10)) continue;
-      const s = 0.6 + rand() * 0.6;
-      cyl(world, 0.15 * s, 0.2 * s, s, '#8A6A4A', [x, s / 2, z], 6);
-      ball(world, 0.85 * s, rand() > 0.5 ? '#5E9C6B' : '#77B37A', [x, 1.45 * s, z], 0);
+    for (let attempt = 0; planted < 95 && attempt < 4000; attempt += 1) {
+      const x = -46 + rand() * 72;
+      const z = -42 + rand() * 84;
+      if (!isClearForTree(x, z)) continue;
+      const size = planted % 3 === 0 ? 1.25 : 0.8;
+      cyl(world, 0.15 * size, 0.2 * size, size, '#8A6A4A', [x, size / 2, z], 6);
+      ball(world, 0.85 * size, rand() > 0.5 ? '#5E9C6B' : '#77B37A', [x, 1.45 * size, z], 0);
       planted += 1;
     }
 
@@ -499,7 +580,7 @@ export default function Spaceport3DCanvas(props: Spaceport3DCanvasProps) {
     let pinchDist = 0;
     let downAt = { x: 0, y: 0, t: 0, multi: false };
     const raycaster = new THREE.Raycaster();
-    const clampRadius = (r: number) => Math.min(110, Math.max(24, r));
+    const clampRadius = (r: number) => Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, r));
 
     const onDown = (e: PointerEvent) => {
       canvas.setPointerCapture(e.pointerId);
@@ -577,7 +658,7 @@ export default function Spaceport3DCanvas(props: Spaceport3DCanvasProps) {
     resize();
 
     // ---------- Loop animasi ----------
-    const target = new THREE.Vector3(2, 2, 1);
+    const target = new THREE.Vector3(...HOME_TARGET);
     const desiredTarget = new THREE.Vector3();
     const projected = new THREE.Vector3();
     const nozzle = new THREE.Vector3();
@@ -759,11 +840,12 @@ export default function Spaceport3DCanvas(props: Spaceport3DCanvasProps) {
       // Kamera mengikuti roket
       const cam = cameraRef.current;
       const following = phase !== 'idle';
-      desiredTarget.set(2, 2, 1);
+      desiredTarget.set(...HOME_TARGET);
       if (following) desiredTarget.set(x, y + 2, z);
       target.lerp(desiredTarget, Math.min(1, dt * (following ? 6 : 3)));
       flightZoom += ((following ? 1 : 0) - flightZoom) * Math.min(1, dt * 2);
-      const radius = cam.radius * portraitFactor * THREE.MathUtils.lerp(1, 0.6, flightZoom);
+      const radius =
+        cam.radius * portraitFactor * THREE.MathUtils.lerp(1, (0.6 * 52) / 62, flightZoom);
       camera.position.set(
         target.x + radius * Math.sin(cam.phi) * Math.sin(cam.theta),
         target.y + radius * Math.cos(cam.phi),
@@ -812,8 +894,8 @@ export default function Spaceport3DCanvas(props: Spaceport3DCanvasProps) {
   }, []);
 
   const controls: Array<{ label: string; text: string; run: () => void }> = [
-    { label: 'Perbesar', text: '+', run: () => { cameraRef.current.radius = Math.max(24, cameraRef.current.radius * 0.85); } },
-    { label: 'Perkecil', text: '−', run: () => { cameraRef.current.radius = Math.min(110, cameraRef.current.radius * 1.18); } },
+    { label: 'Perbesar', text: '+', run: () => { cameraRef.current.radius = Math.max(MIN_RADIUS, cameraRef.current.radius * 0.85); } },
+    { label: 'Perkecil', text: '−', run: () => { cameraRef.current.radius = Math.min(MAX_RADIUS, cameraRef.current.radius * 1.18); } },
     { label: 'Putar 45 derajat', text: '45°', run: () => { cameraRef.current.theta += Math.PI / 4; } },
     { label: 'Reset kamera', text: '⟲', run: () => { cameraRef.current = { ...CAMERA_DEFAULT }; } },
   ];
@@ -859,4 +941,3 @@ export default function Spaceport3DCanvas(props: Spaceport3DCanvasProps) {
     </div>
   );
 }
-
