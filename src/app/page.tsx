@@ -10,7 +10,7 @@ import { GameDetailModal, PortalCatalogSection, resolveGameAssetUrl, type Portal
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { apiFetch } from '@/lib/apiClient';
 import { getCachedProfileMedia, setCachedProfileMedia } from '@/lib/profileMediaUpload';
-import { useState, useEffect } from "react";
+import { useRef, useState, useEffect } from "react";
 import {
   CalendarCheck,
   Car,
@@ -263,22 +263,7 @@ export default function NalarPlayPortal() {
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const slug = new URLSearchParams(window.location.search).get("game") || window.localStorage.getItem("nalarplay_persist_game");
-    if (slug) setToast(slug as never);
-  }, []);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (toast) window.localStorage.setItem("nalarplay_persist_game", String(toast));
-  }, [toast]);
-;
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const saved = new URLSearchParams(window.location.search).get("game") || window.sessionStorage.getItem("nalarplay_active_game");
-    if (saved) setToast(saved);
-  }, []);
-;
+  const restoredGameRef = useRef(false);
   const [busy, setBusy] = useState(false);
 
   const [activeGame, setActiveGame] = useState<GameItem | null>(null);
@@ -351,11 +336,43 @@ export default function NalarPlayPortal() {
         const existing = await loadGameSave(game.slug);
         setLoadedSaveData(existing?.save_data ?? null);
       }
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('nalarplay_persist_game', game.slug);
+        const url = new URL(window.location.href);
+        url.searchParams.set('game', game.slug);
+        window.history.replaceState({}, '', url.toString());
+      }
       setActiveGame(game);
     } finally {
       setBusy(false);
     }
   };
+
+  const exitActiveGame = () => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem('nalarplay_persist_game');
+      const url = new URL(window.location.href);
+      url.searchParams.delete('game');
+      window.history.replaceState({}, '', url.toString());
+    }
+    setActiveGame(null);
+  };
+
+  useEffect(() => {
+    if (loading || restoredGameRef.current || activeGame || !games.length) return;
+    if (typeof window === 'undefined') return;
+    const savedSlug =
+      new URLSearchParams(window.location.search).get('game') ||
+      window.localStorage.getItem('nalarplay_persist_game');
+    if (!savedSlug) return;
+    const target = games.find((g) => g.slug === savedSlug && g.status === 'published');
+    restoredGameRef.current = true;
+    if (target) {
+      void handleOpenGame(target);
+    } else {
+      window.localStorage.removeItem('nalarplay_persist_game');
+    }
+  }, [loading, games, activeGame]);
 
   const categories = ['Semua', 'Simulasi Bisnis', 'Manajemen', 'Tycoon'];
   const filteredGames = games.filter((g) => {
@@ -393,7 +410,7 @@ export default function NalarPlayPortal() {
       <JuraganOjolGame
         portalCoins={activeCoins}
         initialSaveData={loadedSaveData}
-        onExit={() => { localStorage.removeItem("nalarplay_persist_game"); setActiveGame(null); }}
+        onExit={() => { exitActiveGame(); }}
         onSaveProgress={async (data, score) => {
           void saveGameProgress('juragan-ojol', data, score).catch(() => {});
           await apiFetch('/api/games/juragan-ojol/save', {
@@ -429,8 +446,7 @@ export default function NalarPlayPortal() {
       <JuraganIspGame
         portalCoins={activeCoins}
         onBack={() => {
-          localStorage.removeItem('nalarplay_persist_game');
-          setActiveGame(null);
+          exitActiveGame();
         }}
         onCoinsEarned={(coins) => {
           setCoinsOverride((prev) => (prev ?? activeCoins) + coins);
@@ -446,8 +462,7 @@ export default function NalarPlayPortal() {
         portalDiamonds={diamonds}
         initialSaveData={loadedSaveData}
         onExit={() => {
-          localStorage.removeItem('nalarplay_persist_game');
-          setActiveGame(null);
+          exitActiveGame();
         }}
         onSaveProgress={async (data, score) => {
           void saveGameProgress('nalar-space', data, score).catch(() => {});
@@ -489,8 +504,7 @@ export default function NalarPlayPortal() {
         portalDiamonds={diamonds}
         initialSaveData={loadedSaveData}
         onExit={() => {
-          localStorage.removeItem('nalarplay_persist_game');
-          setActiveGame(null);
+          exitActiveGame();
         }}
         onSaveProgress={async (data, score) => {
           void saveGameProgress(activeGame.slug, data, score).catch(() => {});
