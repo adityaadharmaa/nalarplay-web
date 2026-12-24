@@ -387,18 +387,62 @@ function buildTechnicianCrew(
       });
     }
 
-    const activeTarget = targets[idx % Math.max(1, targets.length)];
-    if (activeTarget) {
+    const fallbackTarget = targets[idx % Math.max(1, targets.length)];
+    const phase = tech.phase ?? (fallbackTarget ? 'en_route' : 'idle');
+    const tx = tech.targetX ?? fallbackTarget?.x ?? home.x;
+    const tz = tech.targetZ ?? fallbackTarget?.z ?? home.z;
+    const stopX = tx + (tx >= home.x ? -1.1 : 1.1);
+    const stopZ = tz + 0.9;
+
+    if (phase === 'en_route') {
+      g.position.set(home.x, 0, home.z);
       anims.push((t) => {
-        const phase = (Math.sin(t * (fleetTier === 'pickup' ? 0.7 : 0.45) + idx * 1.9) + 1) * 0.5;
-        const nx = home.x + (activeTarget.x - home.x) * phase;
-        const nz = home.z + (activeTarget.z - home.z) * phase;
-        const dx = nx - g.position.x;
-        const dz = nz - g.position.z;
-        if (Math.hypot(dx, dz) > 0.01) {
+        const speed = fleetTier === 'pickup' ? 5.5 : 3.8;
+        const dx = stopX - g.position.x;
+        const dz = stopZ - g.position.z;
+        const distXZ = Math.hypot(dx, dz);
+        if (distXZ > 0.12) {
           g.rotation.y = Math.atan2(dx, dz);
+          const step = Math.min(distXZ, speed * 0.016);
+          g.position.x += (dx / distXZ) * step;
+          g.position.z += (dz / distXZ) * step;
+        } else {
+          g.position.set(stopX, 0, stopZ);
+          g.rotation.y = Math.atan2(tx - stopX, tz - stopZ);
         }
-        g.position.set(nx, 0, nz);
+        void t;
+      });
+    } else if (phase === 'repairing') {
+      g.position.set(stopX, 0, stopZ);
+      g.rotation.y = Math.atan2(tx - stopX, tz - stopZ);
+      const workPulse = add(
+        g,
+        new THREE.RingGeometry(0.45, 0.72, 16),
+        mat(0x64f7b8, 1.3),
+        0,
+        0.08,
+        0,
+      );
+      workPulse.rotation.x = -Math.PI / 2;
+      anims.push((t) => {
+        const s = 0.85 + Math.sin(t * 8 + idx) * 0.25;
+        workPulse.scale.set(s, s, 1);
+      });
+    } else if (phase === 'returning') {
+      g.position.set(stopX, 0, stopZ);
+      anims.push(() => {
+        const speed = fleetTier === 'pickup' ? 5.5 : 3.8;
+        const dx = home.x - g.position.x;
+        const dz = home.z - g.position.z;
+        const distXZ = Math.hypot(dx, dz);
+        if (distXZ > 0.12) {
+          g.rotation.y = Math.atan2(dx, dz);
+          const step = Math.min(distXZ, speed * 0.016);
+          g.position.x += (dx / distXZ) * step;
+          g.position.z += (dz / distXZ) * step;
+        } else {
+          g.position.set(home.x, 0, home.z);
+        }
       });
     }
   });

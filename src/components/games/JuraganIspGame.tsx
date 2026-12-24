@@ -633,36 +633,167 @@ function tick(prev: Game): Game {
     g = addLog(g, `${target.name} minta router tambahan di lantai 2`);
   }
 
-  // 7. Aksi otomatis kru teknisi berdasarkan spesialisasi & armada
+  // 7. Siklus kerja kru teknisi: idle -> en_route -> repairing -> resolved -> returning
   if (g.technicians.length > 0) {
-    const fleetMultiplier = g.fleetTier === 'pickup' ? 1.8 : 1.0;
-    const hasJointer = g.technicians.some((t) => t.role === 'jointer');
-    const hasMikrotik = g.technicians.some((t) => t.role === 'mikrotik');
+    const fleetMultiplier = g.fleetTier === 'pickup' ? 1.65 : 1.0;
+    const claimedTargets = new Set<string>(
+      g.technicians
+        .filter((t) => (t.phase === 'en_route' || t.phase === 'repairing') && t.targetId)
+        .map((t) => String(t.targetId)),
+    );
 
-    if (hasJointer && Math.random() < 0.34 * fleetMultiplier) {
-      const brokenCable = g.customers.find((c) => c.status === 'outage_cable');
-      if (brokenCable) {
-        g = patch(g, brokenCable.id, {
-          status: 'active',
-          attenuationDbm: healthy(),
-          faultDistanceMeters: undefined,
-        });
-        g = addLog(g, `🔧 Jointer Splicer menyambung kabel ${brokenCable.name}`);
-      }
-    }
+    const pickTroubleForRole = (role: string) => {
+      const candidates: Array<{
+        id: string;
+        kind: 'backbone' | 'cable' | 'device' | 'rogue';
+        x: number;
+        z: number;
+        priority: number;
+      }> = [];
 
-    if (hasMikrotik && Math.random() < 0.34 * fleetMultiplier) {
-      const brokenDev = g.customers.find((c) => c.status === 'outage_device');
-      if (brokenDev) {
-        g = patch(g, brokenDev.id, {
-          status: 'active',
-          lanCableReady: true,
-          isRogueOnt: false,
-          isolatedOnOdp: false,
+      if (g.backboneCut && !claimedTargets.has('backbone')) {
+        const pa = g.poles.find((p) => p.id === g.backboneCut?.fromPoleId);
+        const pb = g.poles.find((p) => p.id === g.backboneCut?.toPoleId);
+        candidates.push({
+          id: 'backbone',
+          kind: 'backbone',
+          x: pa && pb ? ((pa.x ?? 0) + (pb.x ?? 0)) / 2 : 0,
+          z: pa && pb ? ((pa.z ?? -8) + (pb.z ?? -8)) / 2 : -8,
+          priority: role === 'jointer' ? 1 : 3,
         });
-        g = addLog(g, `💻 Admin MikroTik memulihkan ONT/LAN ${brokenDev.name}`);
       }
-    }
+
+      for (const c of g.customers) {
+        if (claimedTargets.has(c.id)) continue;
+        if (c.status === 'outage_cable') {
+          candidates.push({
+            id: c.id,
+            kind: 'cable',
+            x: c.x ?? 0,
+            z: c.z ?? 0,
+            priority: role === 'jointer' || role === 'maintenance' ? 1 : 3,
+          });
+        } else if (c.status === 'outage_device') {
+          candidates.push({
+            id: c.id,
+            kind: 'device',
+            x: c.x ?? 0,
+            z: c.z ?? 0,
+            priority: role === 'mikrotik' ? 1 : 2,
+          });
+        } else if (c.isRogueOnt) {
+          candidates.push({
+            id: c.id,
+            kind: 'rogue',
+            x: c.x ?? 0,
+            z: c.z ?? 0,
+            priority: role === 'mikrotik' ? 1 : 2,
+          });
+        }
+      }
+
+      candidates.sort((a, b) => a.priority - b.priority);
+      return candidates[0] ?? null;
+    };
+
+    const updatedTechs = g.technicians.map((tech) => {
+      const phase = tech.phase ?? 'idle';
+      const roleSpeed =
+        tech.role === 'jointer' || tech.role === 'mikrotik' ? 1.25 : 1.1;
+      const stepDelta = Math.round(58 * fleetMultiplier * roleSpeed);
+
+      if (phase === 'idle' || phase === 'returning') {
+        const nextJob = pickTroubleForRole(tech.role);
+        if (nextJob) {
+          claimedTargets.add(nextJob.id);
+          return {
+            ...tech,
+            phase: 'en_route' as const,
+            targetId: nextJob.id,
+            targetX: nextJob.x,
+            targetZ: nextJob.z,
+            progress: 25,
+          };
+        }
+        return {
+          ...tech,
+          phase: 'idle' as const,
+          targetId: null,
+          progress: 0,
+        };
+      }
+
+      // Cek apakah target masih bermasalah
+      const stillBroken =
+        tech.targetId === 'backbone'
+          ? Boolean(g.backboneCut)
+          : g.customers.some(
+              (c) =>
+                c.id === tech.targetId &&
+                (c.status === 'outage_cable' ||
+                  c.status === 'outage_device' ||
+                  Boolean(c.isRogueOnt)),
+            );
+
+      if (!stillBroken) {
+        return {
+          ...tech,
+          phase: 'returning' as const,
+          targetId: null,
+          progress: 0,
+        };
+      }
+
+      if (phase === 'en_route') {
+        const nextProg = Math.min(100, (tech.progress ?? 0) + stepDelta);
+        if (nextProg >= 100) {
+          return {
+            ...tech,
+            phase: 'repairing' as const,
+            progress: 20,
+          };
+        }
+        return {
+          ...tech,
+          progress: nextProg,
+        };
+      }
+
+      // phase === 'repairing'
+      const repairProg = Math.min(100, (tech.progress ?? 0) + stepDelta);
+      if (repairProg >= 100) {
+        if (tech.targetId === 'backbone' && g.backboneCut) {
+          g = { ...g, backboneCut: null };
+          g = addLog(g, `🔧 ${tech.name} selesai menyambung Backbone Cut!`);
+        } else if (tech.targetId) {
+          const targetCust = g.customers.find((c) => c.id === tech.targetId);
+          if (targetCust) {
+            g = patch(g, targetCust.id, {
+              status: 'active',
+              attenuationDbm: healthy(),
+              lanCableReady: true,
+              isRogueOnt: false,
+              isolatedOnOdp: false,
+              faultDistanceMeters: undefined,
+            });
+            g = addLog(g, `🛠️ ${tech.name} selesai memperbaiki gangguan di ${targetCust.name}!`);
+          }
+        }
+        return {
+          ...tech,
+          phase: 'returning' as const,
+          targetId: null,
+          progress: 0,
+        };
+      }
+
+      return {
+        ...tech,
+        progress: repairProg,
+      };
+    });
+
+    g = { ...g, technicians: updatedTechs };
   }
 
   return g;

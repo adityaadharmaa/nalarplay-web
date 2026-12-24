@@ -214,6 +214,11 @@ export interface TechnicianUnit {
   name: string;
   role: TechnicianRole;
   hiredDay: number;
+  phase?: 'idle' | 'en_route' | 'repairing' | 'returning';
+  targetId?: string | null;
+  targetX?: number;
+  targetZ?: number;
+  progress?: number;
 }
 
 export interface BackboneCutEvent {
