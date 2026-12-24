@@ -60,6 +60,7 @@ import {
   IspWorld3DCanvas,
   getStreetAxes,
   segmentCrossesStreet,
+  validatePolePlacement,
 } from './juragan-isp/IspWorld3DCanvas';
 import { LanCrimpingModal } from './juragan-isp/LanCrimpingModal';
 import { FusionSplicingModal } from './juragan-isp/FusionSplicingModal';
@@ -479,6 +480,9 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [poleId, setPoleId] = useState<string | null>(null);
   const [cabling, setCabling] = useState(false);
+  const [placingPole, setPlacingPole] = useState(false);
+  const [draftPolePos, setDraftPolePos] = useState<XY | null>(null);
+  const [returnToCablingAfterPole, setReturnToCablingAfterPole] = useState(false);
   const [cablingTargetMode, setCablingTargetMode] = useState<'primary' | 'reroute' | 'backup'>('primary');
   const [draft, setDraft] = useState<string[]>([]);
   const [sag, setSag] = useState(5.0);
@@ -1287,34 +1291,74 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     setNotice('ODP berhasil di-upgrade ke 16 port!');
   };
 
-  const buildNewPole = () => {
-    if (game.cash < NEW_POLE_COST) return setNotice('Kas tidak cukup (butuh Rp 550.000).');
-    const idx = regionPoles.length + 1;
-    const candidateCoords: XY[] = [
-      { x: -14, z: -24 },
-      { x: 0, z: -24 },
-      { x: 14, z: -24 },
-      { x: -24, z: 14 },
-      { x: 0, z: 14 },
-      { x: 24, z: 14 },
+  const findSmartInitialPolePos = (nearCustomer?: Customer | null): XY => {
+    const anchor = nearCustomer ? pos(nearCustomer) : { x: 0, z: -14 };
+    const offsets: XY[] = [
+      { x: 0, z: 6 },
+      { x: 0, z: -6 },
+      { x: -6, z: 0 },
+      { x: 6, z: 0 },
+      { x: -5, z: 5 },
+      { x: 5, z: 5 },
+      { x: -5, z: -5 },
+      { x: 5, z: -5 },
     ];
-    const spot =
-      candidateCoords.find(
-        (pt) => !regionPoles.some((p) => Math.hypot(pos(p).x - pt.x, pos(p).z - pt.z) < 5),
-      ) ?? { x: ((idx * 11) % 52) - 26, z: -28 };
+    for (const off of offsets) {
+      const cand = {
+        x: Math.max(-38, Math.min(38, Math.round(anchor.x + off.x))),
+        z: Math.max(-34, Math.min(30, Math.round(anchor.z + off.z))),
+      };
+      if (
+        validatePolePlacement(
+          cand,
+          regionPoles as unknown as PoleNode[],
+          regionCustomers as unknown as CustomerHouse[],
+          streets,
+        ).valid
+      ) {
+        return cand;
+      }
+    }
+    return { x: 0, z: -16 };
+  };
 
-    const nearest = regionPoles.reduce((best, p) => {
-      const dP = Math.hypot(pos(p).x - spot.x, pos(p).z - spot.z);
-      const dB = Math.hypot(pos(best).x - spot.x, pos(best).z - spot.z);
-      return dP < dB ? p : best;
-    });
+  const buildNewPole = (fromCabling = false) => {
+    if (game.cash < NEW_POLE_COST) return setNotice('Kas tidak cukup (butuh Rp 550.000).');
+    setDrawer(null);
+    setCabling(false);
+    setReturnToCablingAfterPole(fromCabling);
+    setDraftPolePos(findSmartInitialPolePos(fromCabling ? selectedCustomer : null));
+    setPlacingPole(true);
+    setNotice('Ketuk titik tanah di peta 3D untuk memilih lokasi tiang baru.');
+  };
+
+  const confirmBuildNewPole = () => {
+    if (!draftPolePos) return;
+    if (game.cash < NEW_POLE_COST) return setNotice('Kas tidak cukup (butuh Rp 550.000).');
+    const check = validatePolePlacement(
+      draftPolePos,
+      regionPoles as unknown as PoleNode[],
+      regionCustomers as unknown as CustomerHouse[],
+      streets,
+    );
+    if (!check.valid) return setNotice(check.reason);
+
+    const idx = regionPoles.length + 1;
+    const unlocked = regionPoles.filter((p) => p.unlocked);
+    const nearest = unlocked.length
+      ? unlocked.reduce((best, p) => {
+          const dP = Math.hypot(pos(p).x - draftPolePos.x, pos(p).z - draftPolePos.z);
+          const dB = Math.hypot(pos(best).x - draftPolePos.x, pos(best).z - draftPolePos.z);
+          return dP < dB ? p : best;
+        })
+      : regionPoles[0];
 
     const newPole: Pole = {
       id: `pole-ext-${Date.now()}`,
       label: `Tiang Ekspansi #${idx} (ODP)`,
       regionId: game.activeRegion,
-      x: spot.x,
-      z: spot.z,
+      x: draftPolePos.x,
+      z: draftPolePos.z,
       hasOdp: true,
       odpCapacity: 8,
       usedPorts: 0,
@@ -1331,11 +1375,21 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
           cash: game.cash - NEW_POLE_COST,
           poles: [...game.poles, newPole],
         },
-        `Menanam ${newPole.label} di koordinat (${spot.x}, ${spot.z})`,
+        `Menanam ${newPole.label} di titik (${draftPolePos.x}, ${draftPolePos.z})`,
       ),
     );
     setPoleId(newPole.id);
-    setNotice(`${newPole.label} berdiri & siap digantungi kabel!`);
+    setPlacingPole(false);
+    setDraftPolePos(null);
+
+    if (returnToCablingAfterPole && selectedCustomer) {
+      setReturnToCablingAfterPole(false);
+      setCabling(true);
+      setDraft((prev) => (prev.includes(newPole.id) ? prev : [...prev, newPole.id]));
+      setNotice(`${newPole.label} berdiri & otomatis ditambahkan ke jalur kabel!`);
+    } else {
+      setNotice(`${newPole.label} berhasil ditanam di lokasi pilihanmu!`);
+    }
   };
 
   const unlockOrSwitchVillaBranch = () => {
@@ -1515,6 +1569,9 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
             draftPolePath={draft}
             onSelectPole={selectPole}
             onSelectCustomer={selectCustomer}
+            placingPoleMode={placingPole}
+            draftPolePos={draftPolePos}
+            onSelectGroundPoint={(pt) => setDraftPolePos(pt)}
           />
         )}
       </div>
@@ -1774,7 +1831,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                     <button
                       type="button"
                       disabled={game.cash < NEW_POLE_COST}
-                      onClick={buildNewPole}
+                      onClick={() => buildNewPole(false)}
                       className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-[#0B1E22] bg-[#64F7B8] p-2.5 text-xs font-black text-[#0B1E22] shadow-[0_2px_0_#0B1E22] disabled:opacity-40"
                     >
                       <Plus size={15} />
@@ -1994,8 +2051,74 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
         </div>
       )}
 
+      {/* 5A. KARTU PENEMPATAN TIANG BARU DI PETA 3D */}
+      {!drawer && placingPole && draftPolePos && (() => {
+        const poleCheck = validatePolePlacement(
+          draftPolePos,
+          regionPoles as unknown as PoleNode[],
+          regionCustomers as unknown as CustomerHouse[],
+          streets,
+        );
+        const distToCust = selectedCustomer
+          ? Math.hypot(pos(selectedCustomer).x - draftPolePos.x, pos(selectedCustomer).z - draftPolePos.z)
+          : null;
+        return (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] p-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
+            <div className={`${CARD} pointer-events-auto space-y-2.5 p-3.5`}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-black">
+                  <RadioTower size={15} className="text-emerald-700" />
+                  <span>Pilih Lokasi Tanam Tiang ODP</span>
+                </div>
+                <span className="rounded-full border border-[#0B1E22] bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-black">
+                  X:{draftPolePos.x} • Z:{draftPolePos.z}
+                </span>
+              </div>
+
+              <div className="text-[11px] font-bold">
+                <div className={poleCheck.valid ? 'text-emerald-700' : 'text-rose-600'}>
+                  {poleCheck.reason}
+                </div>
+                <div className="mt-0.5 text-slate-600">
+                  Ketuk area tanah hijau di peta 3D untuk menggeser tiang.
+                  {distToCust !== null && selectedCustomer
+                    ? ` Jarak ke ${selectedCustomer.name}: ${distToCust.toFixed(1)}m ${distToCust <= 14.5 ? '(Jangkauan Aman ✓)' : '(Masih agak jauh)'}`
+                    : ''}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlacingPole(false);
+                    setDraftPolePos(null);
+                    if (returnToCablingAfterPole) {
+                      setReturnToCablingAfterPole(false);
+                      setCabling(true);
+                    }
+                  }}
+                  className="rounded-xl border-2 border-[#0B1E22] bg-slate-100 py-2.5 text-xs font-black text-[#0B1E22]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={!poleCheck.valid || game.cash < NEW_POLE_COST}
+                  onClick={confirmBuildNewPole}
+                  className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl border-2 border-[#0B1E22] bg-[#64F7B8] py-2.5 text-xs font-black text-[#0B1E22] shadow-[0_3px_0_#0B1E22] disabled:opacity-40"
+                >
+                  <Check size={15} strokeWidth={3} />
+                  Tanam Tiang di Sini ({rupiah(NEW_POLE_COST)})
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* 5. KARTU MISI AKTIF + TOMBOL CTA BESAR DI BAWAH */}
-      {!drawer && selectedCustomer && (
+      {!drawer && !placingPole && selectedCustomer && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] space-y-2.5 p-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
           {cabling ? (
             (() => {
@@ -2056,9 +2179,20 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                       'Ketuk tiang-tiang di peta 3D secara berurutan atau tekan Auto-Gantung.'
                     ) : (
                       <>
-                        <span className={draftTidy.tidy ? 'text-emerald-700' : 'text-amber-700'}>
-                          {draftTidy.reason}
-                        </span>
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className={draftTidy.tidy ? 'text-emerald-700' : 'text-amber-700'}>
+                            {draftTidy.reason}
+                          </span>
+                          {!draftTidy.tidy && (
+                            <button
+                              type="button"
+                              onClick={() => buildNewPole(true)}
+                              className="rounded-lg border border-[#0B1E22] bg-[#64F7B8] px-2 py-0.5 text-[10px] font-black text-[#0B1E22]"
+                            >
+                              + Tanam Tiang Dekat Rumah
+                            </button>
+                          )}
+                        </div>
                         <div className="mt-0.5 text-slate-600">
                           {cablingTargetMode !== 'primary'
                             ? `Rute: ~${draftEstimate?.meters ?? 0}m • Stok: ${game.inventory.dropcoreMeters}m dropcore, ${game.inventory.sClampPcs} clamp`

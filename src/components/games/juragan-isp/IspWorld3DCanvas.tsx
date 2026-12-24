@@ -23,6 +23,9 @@ export interface IspWorld3DCanvasProps {
   draftPolePath: string[];
   onSelectPole: (poleId: string) => void;
   onSelectCustomer: (customerId: string) => void;
+  placingPoleMode?: boolean;
+  draftPolePos?: XZ | null;
+  onSelectGroundPoint?: (pt: XZ) => void;
 }
 
 export type XZ = { x: number; z: number };
@@ -47,6 +50,30 @@ export function getStreetAxes(occupied: XZ[]) {
     return cands.reduce((a, b) => (gap(b) > gap(a) ? b : a));
   };
   return { rx: clear('x'), rz: clear('z') };
+}
+
+export function validatePolePlacement(
+  pt: XZ,
+  poles: PoleNode[],
+  customers: CustomerHouse[],
+  streets: { rx: number; rz: number },
+): { valid: boolean; reason: string } {
+  if (pt.x < -40 || pt.x > 40 || pt.z < -36 || pt.z > 32) {
+    return { valid: false, reason: 'Di luar batas area jaringan.' };
+  }
+  if (Math.abs(pt.x - streets.rx) < 3.2 || Math.abs(pt.z - streets.rz) < 3.2) {
+    return { valid: false, reason: 'Tidak bisa menanam tiang di atas jalan raya.' };
+  }
+  if (Math.hypot(pt.x - NOC_COORDINATES.x, pt.z - NOC_COORDINATES.z) < 4.5) {
+    return { valid: false, reason: 'Terlalu dekat dengan gedung NOC.' };
+  }
+  if (poles.some((p) => Math.hypot(xz(p).x - pt.x, xz(p).z - pt.z) < 4.5)) {
+    return { valid: false, reason: 'Terlalu dekat dengan tiang lain (min 4,5m).' };
+  }
+  if (customers.some((c) => Math.hypot(xz(c).x - pt.x, xz(c).z - pt.z) < 3.8)) {
+    return { valid: false, reason: 'Terlalu dekat dengan bangunan pelanggan.' };
+  }
+  return { valid: true, reason: 'Lokasi lahan valid untuk tiang ODP ✓' };
 }
 
 export function segmentCrossesStreet(
@@ -539,6 +566,8 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     selectedCustomerId,
     cablingModeActive,
     draftPolePath,
+    placingPoleMode = false,
+    draftPolePos = null,
   } = props;
 
   const hostRef = useRef<HTMLDivElement>(null);
@@ -727,6 +756,23 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
         multi ||
         travel > 10
       ) {
+        return;
+      }
+      if (propsRef.current.placingPoleMode) {
+        const b = renderer.domElement.getBoundingClientRect();
+        ndc.set(
+          ((e.clientX - b.left) / b.width) * 2 - 1,
+          -((e.clientY - b.top) / b.height) * 2 + 1,
+        );
+        ray.setFromCamera(ndc, camera);
+        const groundHits = ray.intersectObject(ground, false);
+        if (groundHits.length > 0) {
+          const p = groundHits[0].point;
+          propsRef.current.onSelectGroundPoint?.({
+            x: Math.round(p.x),
+            z: Math.round(p.z),
+          });
+        }
         return;
       }
       const hit = pickAt(e);
@@ -959,6 +1005,54 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
       ring({ type: 'customer', id: selectedCustomerId }, 0xffffff, 2.6);
     }
 
+    if (placingPoleMode && draftPolePos) {
+      const check = validatePolePlacement(draftPolePos, poles, customers, streets);
+      const ghostColor = check.valid ? 0x4ade80 : 0xef4444;
+      const ghostMat = new THREE.MeshStandardMaterial({
+        color: ghostColor,
+        emissive: ghostColor,
+        emissiveIntensity: 0.75,
+        transparent: true,
+        opacity: 0.82,
+      });
+
+      const ghostGroup = new THREE.Group();
+      ghostGroup.position.set(draftPolePos.x, 0, draftPolePos.z);
+      add(ghostGroup, new THREE.CylinderGeometry(0.14, 0.21, POLE_H, 8), ghostMat, 0, POLE_H / 2, 0);
+      box(ghostGroup, 1.4, 0.12, 0.14, ghostMat, 0, POLE_H - 0.2, 0);
+      box(ghostGroup, 0.55, 0.8, 0.34, mat(0x111827), 0, 3.6, 0.3);
+      const baseRing = add(
+        ghostGroup,
+        new THREE.TorusGeometry(1.45, 0.12, 8, 40),
+        mat(ghostColor, 1),
+        0,
+        0.2,
+        0,
+      );
+      baseRing.rotation.x = Math.PI / 2;
+      c.overlay.add(ghostGroup);
+
+      const unlocked = poles.filter((p) => p.unlocked);
+      if (unlocked.length) {
+        const nearest = unlocked.reduce((best, p) => {
+          const dP = Math.hypot(xz(p).x - draftPolePos.x, xz(p).z - draftPolePos.z);
+          const dB = Math.hypot(xz(best).x - draftPolePos.x, xz(best).z - draftPolePos.z);
+          return dP < dB ? p : best;
+        });
+        cable(
+          c.overlay,
+          [
+            V(xz(nearest).x, POLE_H - 0.1, xz(nearest).z),
+            V(draftPolePos.x, POLE_H - 0.1, draftPolePos.z),
+          ],
+          check.valid ? 0x22d3ee : 0xef4444,
+          0.07,
+          0.6,
+          0.9,
+        );
+      }
+    }
+
     if (!cablingModeActive) return;
 
     poles.forEach((p) => {
@@ -1015,6 +1109,8 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     selectedCustomerId,
     cablingModeActive,
     draftPolePath,
+    placingPoleMode,
+    draftPolePos,
     poles,
     customers,
   ]);
