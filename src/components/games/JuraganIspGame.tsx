@@ -47,6 +47,7 @@ import {
 } from './juragan-isp/constants';
 import { IspWorld3DCanvas } from './juragan-isp/IspWorld3DCanvas';
 import { LanCrimpingModal } from './juragan-isp/LanCrimpingModal';
+import { FusionSplicingModal } from './juragan-isp/FusionSplicingModal';
 import { MikrotikSetupModal } from './juragan-isp/MikrotikSetupModal';
 
 type XY = { x: number; z: number };
@@ -389,6 +390,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   const [draft, setDraft] = useState<string[]>([]);
   const [sag, setSag] = useState(5.0);
   const [jobId, setJobId] = useState<string | null>(null);
+  const [splicingId, setSplicingId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [coinsDisplay, setCoinsDisplay] = useState<number>(portalCoins ?? 0);
@@ -454,10 +456,10 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   }, [game, loading]);
 
   useEffect(() => {
-    if (loading || !game.company || !speed || jobId) return;
+    if (loading || !game.company || !speed || jobId || splicingId) return;
     const timer = setInterval(() => setGame(tick), 3000 / speed);
     return () => clearInterval(timer);
-  }, [loading, game.company, speed, jobId]);
+  }, [loading, game.company, speed, jobId, splicingId]);
 
   /* Auto-pilih pelanggan pertama agar kartu misi bawah langsung informatif */
   useEffect(() => {
@@ -630,6 +632,8 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     }
     setJobId(c.id);
   };
+
+  const splicingCustomer = game.customers.find((c) => c.id === splicingId) ?? null;
 
   const job = game.customers.find((c) => c.id === jobId) ?? null;
 
@@ -926,10 +930,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
           <button
             type="button"
             className={`${CTA_BASE} bg-[#FF5A5F] text-white`}
-            onClick={() => {
-              setGame(patch(game, c.id, { attenuationDbm: healthy() }));
-              setNotice('Fusion splicing selesai! Redaman optik kini ideal.');
-            }}
+            onClick={() => setSplicingId(c.id)}
           >
             ⚡ Fusion Splicing ({dbm.toFixed(1)} dBm)
           </button>
@@ -1005,6 +1006,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     <div className="fixed inset-0 overflow-hidden bg-[#5EA7C4] select-none">
       {/* 1. KANVAS 3D LAYAR PENUH (100% VIEWPORT) */}
       <div className="absolute inset-0">
+        {!jobId && !splicingId && (
         <IspWorld3DCanvas
           company={game.company as unknown as IspCompanyProfile}
           poles={game.poles as unknown as PoleNode[]}
@@ -1017,6 +1019,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
           onSelectPole={selectPole}
           onSelectCustomer={selectCustomer}
         />
+        )}
       </div>
 
       {/* 2. HUD ATAS MENGAMBANG (GAYA NALARSPACE) */}
@@ -1467,6 +1470,24 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
       )}
 
       {/* 6. MODAL MINI-GAME KRIMPING LAN & MIKROTIK */}
+      {splicingCustomer && (
+        <FusionSplicingModal
+          customerName={splicingCustomer.name}
+          currentDbm={splicingCustomer.attenuationDbm ?? -28}
+          onComplete={(newDbm) => {
+            setGame((g) =>
+              addLog(
+                patch(g, splicingCustomer.id, { attenuationDbm: newDbm }),
+                `Fusion splicing ${splicingCustomer.name} selesai (${newDbm.toFixed(1)} dBm)`,
+              ),
+            );
+            setNotice(`Fusion splicing selesai! Redaman kini ${newDbm.toFixed(1)} dBm.`);
+            setSplicingId(null);
+          }}
+          onClose={() => setSplicingId(null)}
+        />
+      )}
+
       {job && job.needsLanCrimping && !job.lanCableReady && lanTask && (
         <LanCrimpingModal
           task={lanTask}
