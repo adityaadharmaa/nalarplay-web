@@ -4,9 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   ArrowLeft,
   Cable,
+  Check,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   CloudLightning,
+  Coins,
   FastForward,
+  FileText,
   Pause,
   Play,
   RadioTower,
@@ -15,6 +20,8 @@ import {
   Sun,
   Ticket,
   Wifi,
+  X,
+  Zap,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
 import type {
@@ -247,23 +254,31 @@ const SLUG = 'juragan-isp';
 const SAVE_URL = `/api/games/${SLUG}/save`;
 const LOCAL_KEY = 'juragan-isp-save';
 const TICKETS = ['opm_check', 'mikrotik_setup', 'upsell_pending', 'outage_cable', 'outage_device'];
-const LABEL: Record<string, string> = {
-  active: 'Aktif',
-  opm_check: 'Cek redaman OPM',
-  mikrotik_setup: 'Perlu krimping & MikroTik',
-  upsell_pending: 'Minta router lantai 2',
-  outage_cable: 'Gangguan kabel putus/redaman',
-  outage_device: 'Gangguan perangkat/LAN',
+
+const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
+  active: { label: 'ONLINE', cls: 'bg-emerald-100 text-emerald-800 border-emerald-400' },
+  opm_check: { label: 'CEK OPM', cls: 'bg-amber-100 text-amber-900 border-amber-400' },
+  mikrotik_setup: { label: 'SETUP MIKROTIK', cls: 'bg-sky-100 text-sky-900 border-sky-400' },
+  upsell_pending: { label: 'UPSELL LT.2', cls: 'bg-purple-100 text-purple-900 border-purple-400' },
+  outage_cable: { label: 'KABEL PUTUS', cls: 'bg-rose-100 text-rose-900 border-rose-400' },
+  outage_device: { label: 'GANGGUAN LAN', cls: 'bg-rose-100 text-rose-900 border-rose-400' },
 };
 
 const rupiah = (n: number) => `Rp ${Math.round(n).toLocaleString('id-ID')}`;
+const rupiahShort = (n: number) => {
+  const abs = Math.abs(n);
+  const sign = n < 0 ? '-' : '+';
+  if (abs >= 1_000_000) return `${sign}Rp ${(abs / 1_000_000).toFixed(1).replace('.0', '')}jt`;
+  if (abs >= 1_000) return `${sign}Rp ${Math.round(abs / 1_000)}rb`;
+  return `${sign}Rp ${Math.round(abs)}`;
+};
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
 const healthy = () => -(17 + Math.random() * 4);
 const isPeak = (hour: number) => hour >= 19 && hour < 22;
 
 const addLog = (g: Game, message: string): Game => ({
   ...g,
-  logs: [{ id: `${Date.now()}-${Math.random()}`, message }, ...g.logs].slice(0, 8),
+  logs: [{ id: `${Date.now()}-${Math.random()}`, message }, ...g.logs].slice(0, 12),
 });
 
 const patch = (g: Game, id: string, p: Partial<Customer>): Game => ({
@@ -348,30 +363,40 @@ async function api<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
 }
 
 export interface JuraganIspGameProps {
+  portalCoins?: number;
   onBack?: () => void;
   onCoinsEarned?: (coins: number) => void;
 }
 
-const BTN =
-  'rounded-lg bg-[#64F7B8] px-3 py-2 text-xs font-bold text-[#051214] active:scale-95 disabled:opacity-40';
-const ROW = 'flex items-center justify-between gap-3 border-b border-[#64F7B8]/15 py-3';
+/* Gaya kartu neo-brutalist ala NalarSpace */
+const CARD =
+  'rounded-2xl border-2 border-[#0B1E22] bg-white text-[#0B1E22] shadow-[0_3px_0_#0B1E22]';
+const PILL =
+  'rounded-full border-2 border-[#0B1E22] bg-white text-[#0B1E22] shadow-[0_3px_0_#0B1E22] active:translate-y-0.5 active:shadow-[0_1px_0_#0B1E22]';
+const CTA_BASE =
+  'w-full rounded-2xl border-2 border-[#0B1E22] py-3.5 text-sm font-black uppercase tracking-wide shadow-[0_4px_0_#0B1E22] transition-transform active:translate-y-0.5 active:shadow-[0_1px_0_#0B1E22] disabled:opacity-45';
 
-export function JuraganIspGame({ onBack, onCoinsEarned }: JuraganIspGameProps) {
+export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIspGameProps) {
   const [game, setGame] = useState<Game>(() => buildInitialState());
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState('');
   const [color, setColor] = useState('#64F7B8');
   const [speed, setSpeed] = useState(1);
-  const [tab, setTab] = useState<'tiket' | 'tiang' | 'toko'>('tiket');
+  const [drawer, setDrawer] = useState<'tiket' | 'tiang' | 'toko' | 'log' | null>(null);
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [poleId, setPoleId] = useState<string | null>(null);
   const [cabling, setCabling] = useState(false);
   const [draft, setDraft] = useState<string[]>([]);
-  const [sag, setSag] = useState(5);
+  const [sag, setSag] = useState(5.0);
   const [jobId, setJobId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
+  const [coinsDisplay, setCoinsDisplay] = useState<number>(portalCoins ?? 0);
   const rewarding = useRef(false);
+
+  useEffect(() => {
+    if (typeof portalCoins === 'number') setCoinsDisplay(portalCoins);
+  }, [portalCoins]);
 
   useEffect(() => {
     let alive = true;
@@ -414,13 +439,23 @@ export function JuraganIspGame({ onBack, onCoinsEarned }: JuraganIspGameProps) {
     return () => clearInterval(timer);
   }, [loading, game.company, speed, jobId]);
 
+  /* Auto-pilih pelanggan pertama agar kartu misi bawah langsung informatif */
+  useEffect(() => {
+    if (!game.customers.length) return;
+    if (!customerId || !game.customers.some((c) => c.id === customerId)) {
+      const nextTarget =
+        game.customers.find((c) => c.status !== 'active') ?? game.customers[0];
+      setCustomerId(nextTarget.id);
+    }
+  }, [game.customers, customerId]);
+
   const save = async () => {
     setSaving(true);
     try {
       await api(SAVE_URL, 'PUT', { saveData: game as unknown as JuraganIspSaveState });
       setNotice('Progres tersimpan di cloud.');
     } catch {
-      setNotice('Cloud tidak terjangkau. Progres tersimpan di perangkat.');
+      setNotice('Tersimpan lokal di perangkat.');
     }
     setSaving(false);
   };
@@ -442,8 +477,9 @@ export function JuraganIspGame({ onBack, onCoinsEarned }: JuraganIspGameProps) {
         });
         const got = r?.coinsAwarded ?? r?.coins ?? 0;
         if (got > 0) {
+          setCoinsDisplay((prev) => prev + got);
           onCoinsEarned?.(got);
-          setNotice(`+${got} Koin NalarPlay`);
+          setNotice(`+${got} Koin NalarPlay didapat!`);
         }
       } catch {
         setNotice('Pekerjaan selesai (mode tamu/offline).');
@@ -454,28 +490,39 @@ export function JuraganIspGame({ onBack, onCoinsEarned }: JuraganIspGameProps) {
     [onCoinsEarned],
   );
 
+  const estimateCable = useCallback(
+    (c: Customer, poleIds: string[]) => {
+      if (!poleIds.length) return { meters: 0, clamps: 0, totalFromNoc: 0 };
+      const points = [
+        pos(NOC_COORDINATES as unknown as Positioned),
+        ...poleIds.map((id) => pos(game.poles.find((p) => p.id === id)!)),
+        pos(c),
+      ];
+      const meters = Math.max(
+        15,
+        Math.ceil(points.slice(2).reduce((sum, p, i) => sum + distance(points[i + 1], p), 0)),
+      );
+      return {
+        meters,
+        clamps: poleIds.length + 1,
+        totalFromNoc: meters + distance(points[0], points[1]),
+      };
+    },
+    [game.poles],
+  );
+
   const finishCable = (c: Customer) => {
     if (!draft.length) {
-      return setNotice('Ketuk tiang ODP yang terbuka lalu ketuk rumah pelanggan.');
+      return setNotice('Ketuk tiang ODP terbuka di peta 3D terlebih dahulu.');
     }
     if (sag < 4.5) {
-      return setNotice('Kabel terlalu rendah, bisa tersangkut truk! Minimal 4,5 m.');
+      return setNotice('Tinggi kabel minimal 4,5 m agar aman dari truk!');
     }
-    const points = [
-      pos(NOC_COORDINATES as unknown as Positioned),
-      ...draft.map((id) => pos(game.poles.find((p) => p.id === id)!)),
-      pos(c),
-    ];
-    const meters = Math.max(
-      15,
-      Math.ceil(points.slice(2).reduce((sum, p, i) => sum + distance(points[i + 1], p), 0)),
-    );
-    const clamps = draft.length + 1;
+    const { meters, clamps, totalFromNoc } = estimateCable(c, draft);
     const inv = game.inventory;
     if (inv.dropcoreMeters < meters || inv.sClampPcs < clamps || inv.ontUnits < 1) {
-      return setNotice(`Stok kurang: butuh ${meters} m dropcore, ${clamps} S-clamp, 1 ONT.`);
+      return setNotice(`Stok kurang: butuh ${meters}m dropcore, ${clamps} S-clamp, 1 ONT.`);
     }
-    const total = meters + distance(points[0], points[1]);
     setGame(
       addLog(
         patch(
@@ -494,7 +541,7 @@ export function JuraganIspGame({ onBack, onCoinsEarned }: JuraganIspGameProps) {
             cablePath: draft,
             cablePathPoleIds: draft,
             sagHeight: sag,
-            attenuationDbm: attenuation(total),
+            attenuationDbm: attenuation(totalFromNoc),
             needsLanCrimping: true,
             lanCableReady: false,
           },
@@ -504,7 +551,7 @@ export function JuraganIspGame({ onBack, onCoinsEarned }: JuraganIspGameProps) {
     );
     setCabling(false);
     setDraft([]);
-    setNotice('Kabel terpasang. Cek redaman OPM di daftar tiket.');
+    setNotice('Kabel terpasang! Periksa redaman OPM di kartu bawah.');
   };
 
   const selectCustomer = (id: string) => {
@@ -513,15 +560,22 @@ export function JuraganIspGame({ onBack, onCoinsEarned }: JuraganIspGameProps) {
     setCustomerId(id);
     setCabling(false);
     setDraft([]);
-    setTab('tiket');
+    setDrawer(null);
   };
 
   const selectPole = (id: string) => {
     setPoleId(id);
     const p = game.poles.find((x) => x.id === id);
-    if (!cabling) return;
-    if (!p?.unlocked) return setNotice('Tiang ini belum dibuka. Buka dulu di tab Tiang & ODP.');
-    if (!draft.includes(id)) setDraft([...draft, id]);
+    if (!cabling) {
+      if (p) setNotice(`${p.name ?? p.id} • ${p.unlocked ? 'ODP Terbuka' : 'Terkunci'}`);
+      return;
+    }
+    if (!p?.unlocked) return setNotice('Tiang ini terkunci. Buka dulu di menu Tiang.');
+    if (draft.includes(id)) {
+      setDraft(draft.filter((x) => x !== id));
+    } else {
+      setDraft([...draft, id]);
+    }
   };
 
   const checkOpm = (c: Customer) => {
@@ -542,7 +596,7 @@ export function JuraganIspGame({ onBack, onCoinsEarned }: JuraganIspGameProps) {
       c.status === 'upsell_pending' &&
       (game.inventory.routerUnits < 1 || game.inventory.lanCableMeters < 10)
     ) {
-      return setNotice('Butuh 1 router dan 10 m kabel LAN dari Toko & NOC.');
+      return setNotice('Butuh 1 router dan 10 m kabel LAN dari Toko.');
     }
     setJobId(c.id);
   };
@@ -667,354 +721,714 @@ export function JuraganIspGame({ onBack, onCoinsEarned }: JuraganIspGameProps) {
     else return setNotice('Barang ini belum dikenali sistem stok.');
 
     setGame(addLog(next, `Beli ${item.name}`));
+    setNotice(`Berhasil membeli ${item.name}`);
   };
 
   const unlockPole = (p: Pole) => {
     const cost = p.unlockCost ?? 300000;
     if (game.cash < cost) return setNotice('Kas tidak cukup.');
-    setGame({
-      ...game,
-      cash: game.cash - cost,
-      poles: game.poles.map((x) =>
-        x.id === p.id ? { ...x, isUnlocked: true, unlocked: true } : x,
+    setGame(
+      addLog(
+        {
+          ...game,
+          cash: game.cash - cost,
+          poles: game.poles.map((x) =>
+            x.id === p.id ? { ...x, isUnlocked: true, unlocked: true } : x,
+          ),
+        },
+        `Membuka ${p.name ?? p.id}`,
       ),
-    });
+    );
+    setNotice(`${p.name ?? p.id} terbuka!`);
   };
 
-  const shell = (children: ReactNode) => (
-    <div className="mx-auto flex h-dvh w-full max-w-[480px] flex-col overflow-hidden bg-[#051214] text-[#e6fff5]">
-      {children}
-    </div>
-  );
-
-  if (loading) return shell(<p className="m-auto text-sm text-[#9cc9ba]">Memuat jaringan…</p>);
+  /* Layar Setup Perusahaan (senada dengan tema NalarSpace) */
+  if (loading) {
+    return (
+      <div className="fixed inset-0 flex items-center justify-center bg-[#5EA7C4] text-[#0B1E22]">
+        <div className={`${CARD} px-6 py-4 text-sm font-extrabold`}>Memuat Jaringan 3D…</div>
+      </div>
+    );
+  }
 
   if (!game.company) {
-    return shell(
-      <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-6">
-        {onBack && (
-          <button type="button" onClick={onBack} aria-label="Kembali" className="self-start">
-            <ArrowLeft />
-          </button>
-        )}
-        <Wifi size={48} style={{ color }} />
-        <h1 className="text-3xl font-black">Bangun ISP rumahanmu</h1>
-        <label className="text-sm">
-          Nama perusahaan ISP
-          <input
-            value={name}
-            maxLength={24}
-            placeholder="Contoh: NalarNet Fiber"
-            onChange={(e) => setName(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-[#64F7B8]/40 bg-transparent p-3 text-base outline-none focus:border-[#64F7B8]"
-          />
-        </label>
-        <div className="flex gap-3" role="group" aria-label="Warna brand">
-          {['#64F7B8', '#38BDF8', '#FBBF24', '#F472B6'].map((c) => (
+    return (
+      <div className="fixed inset-0 overflow-y-auto bg-gradient-to-b from-[#6AB4D1] to-[#4E96B5] p-5 text-[#0B1E22]">
+        <div className="mx-auto flex min-h-full max-w-[460px] flex-col justify-center gap-4">
+          {onBack && (
             <button
               type="button"
-              key={c}
-              aria-label={`Warna ${c}`}
-              aria-pressed={color === c}
-              onClick={() => setColor(c)}
-              className={`h-10 w-10 rounded-full ${color === c ? 'ring-4 ring-white' : ''}`}
-              style={{ background: c }}
-            />
-          ))}
+              onClick={onBack}
+              className={`${PILL} flex w-fit items-center gap-1.5 px-4 py-2 text-xs font-extrabold`}
+            >
+              <ArrowLeft size={15} /> Portal
+            </button>
+          )}
+
+          <div className={`${CARD} space-y-5 p-6`}>
+            <div className="flex items-center gap-3">
+              <div
+                className="flex h-12 w-12 items-center justify-center rounded-2xl border-2 border-[#0B1E22]"
+                style={{ backgroundColor: color }}
+              >
+                <Wifi size={26} className="text-[#0B1E22]" />
+              </div>
+              <div>
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-teal-700">
+                  Simulasi Bisnis Telekomunikasi
+                </span>
+                <h1 className="text-2xl font-black leading-tight">Juragan ISP 3D</h1>
+              </div>
+            </div>
+
+            <label className="block text-xs font-extrabold uppercase tracking-wide text-slate-600">
+              Nama Perusahaan ISP
+              <input
+                value={name}
+                maxLength={24}
+                placeholder="Contoh: Naditva Fiber"
+                onChange={(e) => setName(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border-2 border-[#0B1E22] bg-slate-50 px-3.5 py-3 text-base font-bold text-[#0B1E22] outline-none focus:bg-white"
+              />
+            </label>
+
+            <div>
+              <span className="block text-xs font-extrabold uppercase tracking-wide text-slate-600">
+                Warna Brand Ruko & Kabel
+              </span>
+              <div className="mt-2 flex gap-3">
+                {['#64F7B8', '#38BDF8', '#FF9F1C', '#F472B6'].map((c) => (
+                  <button
+                    type="button"
+                    key={c}
+                    aria-label={`Warna ${c}`}
+                    aria-pressed={color === c}
+                    onClick={() => setColor(c)}
+                    className={`h-10 w-10 rounded-full border-2 border-[#0B1E22] transition-transform ${
+                      color === c ? 'scale-110 ring-4 ring-[#0B1E22]/25' : 'opacity-80'
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl border-2 border-[#0B1E22]/15 bg-slate-50 p-3 text-xs font-semibold text-slate-700">
+              <div className="font-extrabold text-[#0B1E22]">
+                Modal Awal: {rupiah(game.cash)}
+              </div>
+              <p className="mt-1">
+                Stok Gudang: {game.inventory.dropcoreMeters}m dropcore •{' '}
+                {game.inventory.sClampPcs} S-clamp • {game.inventory.ontUnits} ONT •{' '}
+                {game.inventory.rj45Pcs} RJ45 • {game.inventory.routerUnits} Router
+              </p>
+            </div>
+
+            <button
+              type="button"
+              className={`${CTA_BASE} bg-[#FF9F1C] text-[#0B1E22]`}
+              disabled={name.trim().length < 3}
+              onClick={() => {
+                const trimmed = name.trim();
+                const base = buildInitialState(trimmed, color);
+                setGame({
+                  ...base,
+                  company: {
+                    companyName: trimmed,
+                    name: trimmed,
+                    brandColor: color,
+                    domain: `${trimmed.toLowerCase().replace(/[^a-z0-9]/g, '') || 'juraganisp'}.net`,
+                  },
+                });
+              }}
+            >
+              Mulai Usaha ISP
+            </button>
+          </div>
         </div>
-        <p className="text-sm text-[#9cc9ba]">
-          Modal awal {rupiah(game.cash)}. Stok: {game.inventory.dropcoreMeters} m dropcore,{' '}
-          {game.inventory.sClampPcs} S-clamp, {game.inventory.ontUnits} ONT,{' '}
-          {game.inventory.rj45Pcs} RJ45, {game.inventory.routerUnits} router.
-        </p>
-        <button
-          type="button"
-          className="rounded-xl bg-[#64F7B8] py-3 text-sm font-bold text-[#051214] active:scale-95 disabled:opacity-40"
-          disabled={name.trim().length < 3}
-          onClick={() => {
-            const trimmed = name.trim();
-            const base = buildInitialState(trimmed, color);
-            setGame({
-              ...base,
-              company: {
-                companyName: trimmed,
-                name: trimmed,
-                brandColor: color,
-                domain: `${trimmed.toLowerCase().replace(/[^a-z0-9]/g, '') || 'juraganisp'}.net`,
-              },
-            });
-          }}
-        >
-          Mulai usaha
-        </button>
-      </div>,
+      </div>
     );
   }
 
   const perf = performanceOf(game);
   const WeatherIcon =
     game.weather === 'cerah' ? Sun : game.weather === 'mendung' ? Cloud : CloudLightning;
-  const sorted = [...game.customers].sort(
-    (a, b) => Number(TICKETS.includes(b.status)) - Number(TICKETS.includes(a.status)),
+
+  const sortedCustomers = [...game.customers].sort(
+    (a, b) => Number(b.status !== 'active') - Number(a.status !== 'active'),
   );
+  const selectedCustomer =
+    game.customers.find((c) => c.id === customerId) ?? sortedCustomers[0] ?? null;
 
-  return shell(
-    <>
-      <header className="space-y-2 border-b border-[#64F7B8]/15 p-3 text-xs">
-        <div className="flex items-center gap-2">
-          {onBack && (
-            <button type="button" onClick={onBack} aria-label="Kembali">
-              <ArrowLeft size={18} />
-            </button>
-          )}
-          <strong
-            className="flex-1 truncate text-base"
-            style={{ color: game.company.brandColor }}
+  const pendingCount = game.customers.filter((c) => c.status !== 'active').length;
+  const activeCount = game.customers.filter((c) => c.status === 'active').length;
+  const unlockedPolesCount = game.poles.filter((p) => p.unlocked).length;
+
+  const weeklyIncome = game.customers
+    .filter((c) => c.status === 'active')
+    .reduce((sum, c) => sum + monthly(planOf(c)), 0);
+  const weeklyCost = game.upstreamMbps * 1000 + (game.hasTechnician ? 250000 : 0);
+  const weeklyNet = weeklyIncome - weeklyCost;
+
+  const cycleCustomer = (dir: -1 | 1) => {
+    if (!sortedCustomers.length) return;
+    const idx = sortedCustomers.findIndex((c) => c.id === selectedCustomer?.id);
+    const nextIdx = (idx + dir + sortedCustomers.length) % sortedCustomers.length;
+    setCustomerId(sortedCustomers[nextIdx].id);
+    setCabling(false);
+    setDraft([]);
+  };
+
+  const draftEstimate =
+    selectedCustomer && cabling ? estimateCable(selectedCustomer, draft) : null;
+
+  /* Tentukan aksi utama pada tombol CTA besar di bawah */
+  const renderBottomAction = () => {
+    if (!selectedCustomer) return null;
+    const c = selectedCustomer;
+    const plan = planOf(c);
+    const installFee = plan?.installFee ?? 250000;
+    const dbm = c.attenuationDbm ?? -28;
+
+    if (c.status === 'opm_check' || c.status === 'outage_cable') {
+      if (dbm < -24.5) {
+        return (
+          <button
+            type="button"
+            className={`${CTA_BASE} bg-[#FF5A5F] text-white`}
+            onClick={() => {
+              setGame(patch(game, c.id, { attenuationDbm: healthy() }));
+              setNotice('Fusion splicing selesai! Redaman optik kini ideal.');
+            }}
           >
-            {game.company.companyName}
-          </strong>
-          <button type="button" className={BTN} onClick={save} disabled={saving}>
-            <Save size={13} className="mr-1 inline" />
-            {saving ? 'Menyimpan' : 'Simpan'}
+            ⚡ Fusion Splicing ({dbm.toFixed(1)} dBm)
           </button>
-        </div>
+        );
+      }
+      return (
+        <button
+          type="button"
+          className={`${CTA_BASE} bg-[#2EC4B6] text-[#0B1E22]`}
+          onClick={() => checkOpm(c)}
+        >
+          ✅ Sahkan Redaman OPM ({dbm.toFixed(1)} dBm)
+        </button>
+      );
+    }
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <b>{rupiah(game.cash)}</b>
-          <span>Rep {Math.round(game.reputation)}%</span>
-          <span>
-            Hari {game.day}, {String(game.hour).padStart(2, '0')}:00
-          </span>
-          <span>{Math.round(perf.pingMs)} ms</span>
-          <span className="flex items-center gap-1">
-            <WeatherIcon size={13} />
-            {game.weather.replace('_', ' ')}
-          </span>
-          {isPeak(game.hour) && (
-            <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-              JAM SIBUK
-            </span>
-          )}
-        </div>
+    if (['mikrotik_setup', 'upsell_pending', 'outage_device'].includes(c.status)) {
+      const bonusLabel =
+        c.status === 'mikrotik_setup'
+          ? ` (+${rupiah(installFee)})`
+          : c.status === 'upsell_pending'
+            ? ' (+Rp 350.000)'
+            : '';
+      return (
+        <button
+          type="button"
+          className={`${CTA_BASE} bg-[#38BDF8] text-[#0B1E22]`}
+          onClick={() => startJob(c)}
+        >
+          🛠️ Krimping & Setup MikroTik{bonusLabel}
+        </button>
+      );
+    }
 
-        <div className="flex gap-2">
-          {(
-            [
-              [0, Pause, 'Jeda'],
-              [1, Play, '1x'],
-              [2, FastForward, '2x'],
-            ] as const
-          ).map(([v, Icon, label]) => (
-            <button
-              type="button"
-              key={label}
-              onClick={() => setSpeed(v)}
-              aria-pressed={speed === v}
-              className={`flex items-center gap-1 rounded px-3 py-1 ${
-                speed === v ? 'bg-[#64F7B8] font-bold text-[#051214]' : 'bg-white/10'
-              }`}
-            >
-              <Icon size={12} />
-              {label}
-            </button>
-          ))}
-        </div>
-      </header>
+    if (c.status !== 'active') {
+      return (
+        <button
+          type="button"
+          className={`${CTA_BASE} bg-[#FF9F1C] text-[#0B1E22]`}
+          onClick={() => {
+            setCustomerId(c.id);
+            setDraft([]);
+            setCabling(true);
+            setNotice(`Ketuk tiang ODP terbuka di peta 3D untuk ${c.name}.`);
+          }}
+        >
+          🔌 Tarik Kabel Fiber (+{rupiah(installFee)})
+        </button>
+      );
+    }
 
-      <div className="relative h-[40%] shrink-0">
+    return (
+      <button
+        type="button"
+        className={`${CTA_BASE} bg-white text-[#0B1E22]`}
+        onClick={() => {
+          const nextTicket = game.customers.find((x) => x.status !== 'active');
+          if (nextTicket) {
+            setCustomerId(nextTicket.id);
+          } else {
+            setDrawer('tiang');
+          }
+        }}
+      >
+        {pendingCount > 0
+          ? `✨ Pelanggan Online • Lanjut Tiket (${pendingCount})`
+          : '🌟 Semua Pelanggan Online • Buka Tiang Baru'}
+      </button>
+    );
+  };
+
+  return (
+    <div className="fixed inset-0 overflow-hidden bg-[#5EA7C4] select-none">
+      {/* 1. KANVAS 3D LAYAR PENUH (100% VIEWPORT) */}
+      <div className="absolute inset-0">
         <IspWorld3DCanvas
           company={game.company as unknown as IspCompanyProfile}
           poles={game.poles as unknown as PoleNode[]}
           customers={game.customers as unknown as CustomerHouse[]}
           weather={game.weather as WeatherType}
           selectedPoleId={poleId}
-          selectedCustomerId={customerId}
+          selectedCustomerId={selectedCustomer?.id ?? customerId}
           cablingModeActive={cabling}
           draftPolePath={draft}
           onSelectPole={selectPole}
           onSelectCustomer={selectCustomer}
         />
+      </div>
+
+      {/* 2. HUD ATAS MENGAMBANG (GAYA NALARSPACE) */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 mx-auto max-w-[520px] space-y-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        {/* Baris 1: Portal + Simpan di Kiri | Reputasi & Ping di Kanan */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="pointer-events-auto flex items-center gap-2">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className={`${PILL} flex items-center gap-1.5 px-3.5 py-2 text-xs font-black`}
+              >
+                <ArrowLeft size={15} strokeWidth={2.75} />
+                Portal
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={save}
+              disabled={saving}
+              aria-label="Simpan progres"
+              className={`${PILL} flex h-9 w-9 items-center justify-center`}
+            >
+              <Save size={15} strokeWidth={2.5} />
+            </button>
+          </div>
+
+          <div className={`${PILL} pointer-events-auto flex items-center gap-2 px-3 py-1.5 text-xs font-black`}>
+            <span>Rep {Math.round(game.reputation)}%</span>
+            <div className="h-2.5 w-14 overflow-hidden rounded-full border border-[#0B1E22] bg-slate-200">
+              <div
+                className="h-full bg-[#2EC4B6] transition-all"
+                style={{ width: `${Math.round(game.reputation)}%` }}
+              />
+            </div>
+            <span className="text-[11px] font-extrabold text-slate-600">
+              {Math.round(perf.pingMs)} ms
+            </span>
+          </div>
+        </div>
+
+        {/* Baris 2: Kartu Nama Perusahaan ISP di Kiri | Kartu Saldo Kas & Koin di Kanan */}
+        <div className="flex items-start justify-between gap-2">
+          <div className={`${CARD} pointer-events-auto flex items-center gap-2.5 px-3 py-2`}>
+            <div
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border-2 border-[#0B1E22]"
+              style={{ backgroundColor: game.company.brandColor }}
+            >
+              <Wifi size={18} strokeWidth={2.75} className="text-[#0B1E22]" />
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-xs font-black leading-tight text-[#0B1E22]">
+                {game.company.companyName}
+              </div>
+              <div className="text-[11px] font-bold text-slate-500">
+                Hari {game.day} • {String(game.hour).padStart(2, '0')}:00
+              </div>
+            </div>
+          </div>
+
+          <div className={`${CARD} pointer-events-auto px-3 py-1.5 text-right`}>
+            <div className="text-sm font-black leading-tight text-emerald-700">
+              {rupiah(game.cash)}
+            </div>
+            <div className="text-[10px] font-extrabold text-slate-500">
+              {rupiahShort(weeklyNet)}/mgg
+            </div>
+            <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-[#0B1E22] bg-amber-100 px-2 py-0.5 text-[10px] font-black text-[#0B1E22]">
+              <Coins size={11} className="text-amber-600" />
+              {coinsDisplay.toLocaleString('id-ID')}
+            </div>
+          </div>
+        </div>
+
+        {/* Baris 3: Kontrol Waktu (|| 1x 2x 4x) + Pill Cuaca & Upstream */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className={`${PILL} pointer-events-auto flex items-center p-0.5 text-[11px] font-black`}>
+            {(
+              [
+                [0, '❚❚'],
+                [1, '1x'],
+                [2, '2x'],
+                [4, '4x'],
+              ] as const
+            ).map(([v, label]) => (
+              <button
+                type="button"
+                key={label}
+                onClick={() => setSpeed(v)}
+                className={`rounded-full px-2.5 py-1 transition-colors ${
+                  speed === v ? 'bg-[#0B1E22] text-white' : 'text-[#0B1E22]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className={`${PILL} pointer-events-auto flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-extrabold`}>
+            <WeatherIcon size={13} />
+            <span className="capitalize">{game.weather.replace('_', ' ')}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setDrawer('toko')}
+            className={`${PILL} pointer-events-auto flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-extrabold ${
+              isPeak(game.hour) && perf.isCongested ? 'bg-rose-500 text-white' : ''
+            }`}
+          >
+            <Zap size={12} />
+            {isPeak(game.hour) && perf.isCongested
+              ? 'PADAT!'
+              : `${activeCount}/${Math.floor(game.upstreamMbps / 20)} Slot`}
+          </button>
+        </div>
+
+        {/* Notifikasi Toast Ringkas di Bawah HUD */}
         {notice && (
           <button
             type="button"
             onClick={() => setNotice('')}
             role="status"
-            className="absolute inset-x-2 bottom-2 rounded-lg border border-[#64F7B8]/40 bg-[#051214]/95 p-2 text-left text-xs"
+            className={`${CARD} pointer-events-auto flex w-full items-center justify-between gap-2 bg-[#0B1E22] px-3.5 py-2 text-left text-xs font-bold text-white`}
           >
-            {notice}
+            <span>{notice}</span>
+            <X size={14} className="shrink-0 opacity-75" />
           </button>
         )}
       </div>
 
-      {cabling && (
-        <div className="space-y-1 bg-[#0c2a2e] p-3 text-xs">
-          <p>
-            <Cable size={14} className="mr-1 inline text-[#64F7B8]" />
-            {draft.length} tiang dipilih. Ketuk tiang ODP terbuka, tiang penghubung, lalu ketuk
-            rumah pelanggan.
-          </p>
-          <label className="flex items-center gap-2">
-            Tinggi {sag.toFixed(1)} m
-            <input
-              type="range"
-              min={3.5}
-              max={6}
-              step={0.1}
-              value={sag}
-              onChange={(e) => setSag(+e.target.value)}
-              className="flex-1 accent-[#64F7B8]"
-            />
-          </label>
-          <button
-            type="button"
-            className="underline"
-            onClick={() => {
-              setCabling(false);
-              setDraft([]);
-            }}
-          >
-            Batalkan tarikan
-          </button>
-        </div>
-      )}
-
-      <main className="flex-1 overflow-y-auto px-3 text-sm">
-        {tab === 'tiket' && (
-          <>
-            {sorted.map((c) => {
-              const dbm = c.attenuationDbm;
-              const opm = c.status === 'opm_check' || c.status === 'outage_cable';
-              const setup = ['mikrotik_setup', 'upsell_pending', 'outage_device'].includes(
-                c.status,
-              );
-              return (
-                <div
-                  key={c.id}
-                  className={`${ROW} ${customerId === c.id ? 'bg-white/5 px-1' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="flex-1 text-left"
-                    onClick={() => selectCustomer(c.id)}
-                  >
-                    <b>{c.name}</b>
-                    <span className="block text-xs text-[#9cc9ba]">
-                      {LABEL[c.status] ?? 'Menunggu kabel'}
-                      {opm && dbm !== undefined && ` · OPM ${dbm.toFixed(1)} dBm`}
-                    </span>
-                  </button>
-                  {opm ? (
-                    (dbm ?? -28) < -24.5 ? (
-                      <button
-                        type="button"
-                        className={BTN}
-                        onClick={() => setGame(patch(game, c.id, { attenuationDbm: healthy() }))}
-                      >
-                        Fusion splicing
-                      </button>
-                    ) : (
-                      <button type="button" className={BTN} onClick={() => checkOpm(c)}>
-                        Sahkan redaman
-                      </button>
-                    )
-                  ) : setup ? (
-                    <button type="button" className={BTN} onClick={() => startJob(c)}>
-                      Kerjakan
-                    </button>
-                  ) : (
-                    c.status !== 'active' && (
-                      <button
-                        type="button"
-                        className={BTN}
-                        onClick={() => {
-                          setCustomerId(c.id);
-                          setDraft([]);
-                          setCabling(true);
-                          setNotice(`Ketuk tiang ODP di peta 3D lalu ketuk rumah ${c.name}.`);
-                        }}
-                      >
-                        Tarik kabel
-                      </button>
-                    )
-                  )}
-                </div>
-              );
-            })}
-            {!sorted.length && <p className="py-4 text-[#9cc9ba]">Belum ada calon pelanggan.</p>}
-            {game.logs.map((l) => (
-              <p key={l.id} className="pt-2 text-xs text-[#9cc9ba]">
-                {l.message}
-              </p>
-            ))}
-          </>
-        )}
-
-        {tab === 'tiang' &&
-          game.poles.map((p) => (
-            <div key={p.id} className={ROW}>
-              <button type="button" onClick={() => selectPole(p.id)} className="flex-1 text-left">
-                {p.name ?? p.id}
-              </button>
-              {p.unlocked ? (
-                <span className="text-xs font-semibold text-[#64F7B8]">Terbuka</span>
-              ) : (
-                <button type="button" className={BTN} onClick={() => unlockPole(p)}>
-                  Buka {rupiah(p.unlockCost ?? 300000)}
-                </button>
-              )}
-            </div>
-          ))}
-
-        {tab === 'toko' && (
-          <>
-            <p className="pt-3 text-xs text-[#9cc9ba]">
-              Upstream {game.upstreamMbps} Mbps · Dropcore {game.inventory.dropcoreMeters} m ·
-              S-clamp {game.inventory.sClampPcs} · ONT {game.inventory.ontUnits} · RJ45{' '}
-              {game.inventory.rj45Pcs} · Router {game.inventory.routerUnits} · LAN{' '}
-              {game.inventory.lanCableMeters} m
-            </p>
-            {SHOP.map((i) => (
-              <div key={i.id} className={ROW}>
-                <div>
-                  <b>{i.name}</b>
-                  <span className="block text-xs text-[#9cc9ba]">{i.description}</span>
-                </div>
-                <button
-                  type="button"
-                  className={BTN}
-                  disabled={game.cash < i.price}
-                  onClick={() => buy(i)}
-                >
-                  {rupiah(i.price)}
-                </button>
-              </div>
-            ))}
-          </>
-        )}
-      </main>
-
-      <nav className="grid grid-cols-3 border-t border-[#64F7B8]/20 pb-[env(safe-area-inset-bottom)] text-xs">
+      {/* 3. DOCK TOMBOL VERTIKAL DI SISI KANAN (GAYA NALARSPACE) */}
+      <div className="pointer-events-none absolute right-3 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-2.5">
         {(
           [
-            ['tiket', Ticket, 'Tiket & Pelanggan'],
-            ['tiang', RadioTower, 'Tiang & ODP'],
-            ['toko', Store, 'Toko & NOC'],
+            { id: 'tiket', icon: Ticket, label: 'Tiket', badge: pendingCount > 0 ? pendingCount : null },
+            { id: 'tiang', icon: RadioTower, label: 'Tiang', badge: `${unlockedPolesCount}/${game.poles.length}` },
+            { id: 'toko', icon: Store, label: 'Toko', badge: null },
+            { id: 'log', icon: FileText, label: 'Laporan', badge: null },
           ] as const
-        ).map(([id, Icon, label]) => (
+        ).map(({ id, icon: Icon, label, badge }) => (
           <button
             type="button"
             key={id}
-            onClick={() => setTab(id)}
-            className={`flex flex-col items-center gap-1 py-2 ${
-              tab === id ? 'text-[#64F7B8]' : 'text-white/60'
+            onClick={() => setDrawer(drawer === id ? null : id)}
+            className={`pointer-events-auto relative flex h-14 w-14 flex-col items-center justify-center rounded-2xl border-2 border-[#0B1E22] shadow-[0_3px_0_#0B1E22] transition-transform active:translate-y-0.5 ${
+              drawer === id ? 'bg-[#64F7B8] text-[#0B1E22]' : 'bg-white text-[#0B1E22]'
             }`}
           >
-            <Icon size={18} />
-            {label}
+            {badge !== null && (
+              <span className="absolute -left-1.5 -top-1.5 rounded-full border border-[#0B1E22] bg-[#FF9F1C] px-1.5 py-0.2 text-[9px] font-black text-[#0B1E22]">
+                {badge}
+              </span>
+            )}
+            <Icon size={19} strokeWidth={2.4} />
+            <span className="mt-0.5 text-[10px] font-black leading-none">{label}</span>
           </button>
         ))}
-      </nav>
+      </div>
 
+      {/* 4. PANEL LACI (BOTTOM SHEET) SAAT MENU KANAN DIKETUK */}
+      {drawer && (
+        <div className="absolute inset-0 z-30 flex flex-col justify-end bg-[#0B1E22]/45 backdrop-blur-[1px]">
+          <div
+            className="flex-1"
+            onClick={() => setDrawer(null)}
+            aria-hidden="true"
+          />
+          <div className="mx-auto flex max-h-[68dvh] w-full max-w-[520px] flex-col rounded-t-3xl border-t-2 border-x-2 border-[#0B1E22] bg-white text-[#0B1E22] shadow-2xl">
+            <div className="flex items-center justify-between border-b-2 border-[#0B1E22]/10 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#2EC4B6]" />
+                <h2 className="text-sm font-black uppercase tracking-wide">
+                  {drawer === 'tiket' && `Daftar Pelanggan & Tiket (${game.customers.length})`}
+                  {drawer === 'tiang' && `Jaringan Tiang & ODP (${unlockedPolesCount}/${game.poles.length})`}
+                  {drawer === 'toko' && 'Toko Material & Upgrade NOC'}
+                  {drawer === 'log' && 'Laporan Keuangan & Aktivitas'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawer(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#0B1E22] bg-slate-100"
+              >
+                <X size={16} strokeWidth={2.75} />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-2.5 overflow-y-auto p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+              {drawer === 'tiket' &&
+                sortedCustomers.map((c) => {
+                  const p = planOf(c);
+                  const badge = STATUS_BADGE[c.status] ?? {
+                    label: 'BUTUH KABEL',
+                    cls: 'bg-amber-100 text-amber-900 border-amber-400',
+                  };
+                  return (
+                    <button
+                      type="button"
+                      key={c.id}
+                      onClick={() => selectCustomer(c.id)}
+                      className={`flex w-full items-center justify-between gap-3 rounded-2xl border-2 border-[#0B1E22] p-3 text-left shadow-[0_2px_0_#0B1E22] ${
+                        selectedCustomer?.id === c.id ? 'bg-emerald-50' : 'bg-white'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-black">{c.name}</div>
+                        <div className="mt-0.5 text-xs font-bold text-slate-600">
+                          {p?.name ?? 'Paket Fiber'} ({p?.speedMbps ?? 30} Mbps) •{' '}
+                          <span className="text-emerald-700">{rupiahShort(monthly(p))}/mgg</span>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-black ${badge.cls}`}
+                      >
+                        {badge.label}
+                      </span>
+                    </button>
+                  );
+                })}
+
+              {drawer === 'tiang' &&
+                game.poles.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#0B1E22] bg-white p-3 shadow-[0_2px_0_#0B1E22]"
+                  >
+                    <div>
+                      <div className="text-sm font-black">{p.name ?? p.id}</div>
+                      <div className="text-xs font-bold text-slate-500">
+                        {p.unlocked ? 'Siap distribusi kabel dropcore' : 'Perluas jangkauan area'}
+                      </div>
+                    </div>
+                    {p.unlocked ? (
+                      <span className="rounded-full border border-emerald-500 bg-emerald-100 px-3 py-1 text-xs font-black text-emerald-800">
+                        Terbuka
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={game.cash < (p.unlockCost ?? 300000)}
+                        onClick={() => unlockPole(p)}
+                        className="rounded-xl border-2 border-[#0B1E22] bg-[#FF9F1C] px-3 py-2 text-xs font-black text-[#0B1E22] shadow-[0_2px_0_#0B1E22] disabled:opacity-40"
+                      >
+                        Buka {rupiah(p.unlockCost ?? 300000)}
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+              {drawer === 'toko' && (
+                <>
+                  <div className="grid grid-cols-3 gap-1.5 rounded-2xl border-2 border-[#0B1E22] bg-slate-100 p-2.5 text-center text-[11px] font-extrabold">
+                    <div>Dropcore: {game.inventory.dropcoreMeters}m</div>
+                    <div>S-Clamp: {game.inventory.sClampPcs}</div>
+                    <div>ONT: {game.inventory.ontUnits}</div>
+                    <div>RJ45: {game.inventory.rj45Pcs}</div>
+                    <div>Router: {game.inventory.routerUnits}</div>
+                    <div>LAN: {game.inventory.lanCableMeters}m</div>
+                  </div>
+                  {SHOP.map((i) => (
+                    <div
+                      key={i.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#0B1E22] bg-white p-3 shadow-[0_2px_0_#0B1E22]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-black">{i.name}</div>
+                        <div className="text-xs font-semibold text-slate-500">{i.description}</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={game.cash < i.price}
+                        onClick={() => buy(i)}
+                        className="shrink-0 rounded-xl border-2 border-[#0B1E22] bg-[#64F7B8] px-3 py-2 text-xs font-black text-[#0B1E22] shadow-[0_2px_0_#0B1E22] disabled:opacity-40"
+                      >
+                        {rupiah(i.price)}
+                      </button>
+                    </div>
+                  ))}
+                </>
+              )}
+
+              {drawer === 'log' && (
+                <>
+                  <div className="rounded-2xl border-2 border-[#0B1E22] bg-slate-50 p-3 text-xs font-bold">
+                    <div className="flex justify-between">
+                      <span>Pendapatan Langganan (tiap 7 hari)</span>
+                      <span className="text-emerald-700">+{rupiah(weeklyIncome)}</span>
+                    </div>
+                    <div className="mt-1 flex justify-between">
+                      <span>Biaya Bandwidth & Teknisi</span>
+                      <span className="text-rose-600">-{rupiah(weeklyCost)}</span>
+                    </div>
+                    <div className="mt-2 flex justify-between border-t border-slate-200 pt-1.5 font-black">
+                      <span>Estimasi Laba Bersih Mingguan</span>
+                      <span>{rupiah(weeklyNet)}</span>
+                    </div>
+                  </div>
+                  {game.logs.map((l) => (
+                    <div
+                      key={l.id}
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+                    >
+                      {l.message}
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. KARTU MISI AKTIF + TOMBOL CTA BESAR DI BAWAH (GAYA NALARSPACE) */}
+      {!drawer && selectedCustomer && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] space-y-2.5 p-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
+          {cabling ? (
+            /* Mode Tarik Kabel Aktif */
+            <div className={`${CARD} pointer-events-auto space-y-2.5 p-3.5`}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-black">
+                  <Cable size={15} className="text-amber-600" />
+                  <span>Tarik Kabel ➔ {selectedCustomer.name}</span>
+                </div>
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-black ${
+                    sag >= 4.5
+                      ? 'border-emerald-500 bg-emerald-100 text-emerald-800'
+                      : 'border-rose-500 bg-rose-100 text-rose-800'
+                  }`}
+                >
+                  {sag >= 4.5 ? `TINGGI AMAN (${sag.toFixed(1)}m)` : `TERLALU RENDAH (${sag.toFixed(1)}m)`}
+                </span>
+              </div>
+
+              <div className="text-[11px] font-bold text-slate-600">
+                {draft.length === 0
+                  ? 'Ketuk tiang ODP terbuka di peta 3D untuk memulai jalur kabel.'
+                  : `Jalur: ${draft.length} tiang • Estimasi ~${draftEstimate?.meters ?? 0}m dropcore, ${draftEstimate?.clamps ?? 0} S-clamp, 1 ONT`}
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-extrabold">
+                <span>Tinggi</span>
+                <input
+                  type="range"
+                  min={3.5}
+                  max={6.0}
+                  step={0.1}
+                  value={sag}
+                  onChange={(e) => setSag(+e.target.value)}
+                  className="flex-1 accent-[#0B1E22]"
+                />
+                <span className="w-10 text-right">{sag.toFixed(1)}m</span>
+              </label>
+
+              <div className="grid grid-cols-3 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCabling(false);
+                    setDraft([]);
+                  }}
+                  className="rounded-xl border-2 border-[#0B1E22] bg-slate-100 py-2.5 text-xs font-black text-[#0B1E22]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={!draft.length}
+                  onClick={() => finishCable(selectedCustomer)}
+                  className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl border-2 border-[#0B1E22] bg-[#64F7B8] py-2.5 text-xs font-black text-[#0B1E22] shadow-[0_3px_0_#0B1E22] disabled:opacity-40"
+                >
+                  <Check size={15} strokeWidth={3} />
+                  Pasang Kabel Sekarang
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* Kartu Pelanggan Terpilih + Tombol Aksi Utama */
+            <>
+              <div className={`${CARD} pointer-events-auto flex items-center justify-between gap-2 p-3`}>
+                <button
+                  type="button"
+                  onClick={() => cycleCustomer(-1)}
+                  aria-label="Pelanggan sebelumnya"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border-2 border-[#0B1E22] bg-slate-100 active:scale-95"
+                >
+                  <ChevronLeft size={16} strokeWidth={2.75} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDrawer('tiket')}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <div className="truncate text-sm font-black leading-tight text-[#0B1E22]">
+                    {selectedCustomer.name}
+                  </div>
+                  <div className="mt-0.5 truncate text-xs font-bold text-slate-600">
+                    {planOf(selectedCustomer)?.name ?? 'Paket Fiber'} ({planOf(selectedCustomer)?.speedMbps ?? 30} Mbps) •{' '}
+                    <span className="text-emerald-700">
+                      {rupiahShort(monthly(planOf(selectedCustomer)))}/mgg
+                    </span>
+                  </div>
+                </button>
+
+                <span
+                  className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-black ${
+                    (
+                      STATUS_BADGE[selectedCustomer.status] ?? {
+                        cls: 'bg-amber-100 text-amber-900 border-amber-400',
+                      }
+                    ).cls
+                  }`}
+                >
+                  {
+                    (
+                      STATUS_BADGE[selectedCustomer.status] ?? {
+                        label: 'BUTUH KABEL',
+                      }
+                    ).label
+                  }
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => cycleCustomer(1)}
+                  aria-label="Pelanggan berikutnya"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border-2 border-[#0B1E22] bg-slate-100 active:scale-95"
+                >
+                  <ChevronRight size={16} strokeWidth={2.75} />
+                </button>
+              </div>
+
+              <div className="pointer-events-auto">{renderBottomAction()}</div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* 6. MODAL MINI-GAME KRIMPING LAN & MIKROTIK */}
       {job && job.needsLanCrimping && !job.lanCableReady && lanTask && (
         <LanCrimpingModal
           task={lanTask}
@@ -1038,7 +1452,7 @@ export function JuraganIspGame({ onBack, onCoinsEarned }: JuraganIspGameProps) {
           onClose={() => setJobId(null)}
         />
       )}
-    </>,
+    </div>
   );
 }
 
