@@ -1,0 +1,878 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import type {
+  PoleNode,
+  CustomerHouse,
+  WeatherType,
+  IspCompanyProfile,
+} from './types';
+import { NOC_COORDINATES } from './constants';
+
+export interface IspWorld3DCanvasProps {
+  company: IspCompanyProfile | null;
+  poles: PoleNode[];
+  customers: CustomerHouse[];
+  weather: WeatherType;
+  selectedPoleId: string | null;
+  selectedCustomerId: string | null;
+  cablingModeActive: boolean;
+  draftPolePath: string[];
+  onSelectPole: (poleId: string) => void;
+  onSelectCustomer: (customerId: string) => void;
+}
+
+type XZ = { x: number; z: number };
+type Pick = { type: 'pole' | 'customer'; id: string };
+type Anim = (t: number) => void;
+
+const rec = (o: unknown) => (o ?? {}) as Record<string, unknown>;
+
+const xz = (o: unknown): XZ => {
+  const r = rec(o);
+  const p = rec(r.position ?? r.coordinates ?? r);
+  return { x: Number(p.x ?? 0), z: Number(p.z ?? p.y ?? 0) };
+};
+
+const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const POLE_H = 5.4;
+
+const mat = (color: number, glow = 0) =>
+  new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.8,
+    emissive: color,
+    emissiveIntensity: glow,
+  });
+
+function add(
+  parent: THREE.Object3D,
+  geo: THREE.BufferGeometry,
+  m: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+) {
+  const mesh = new THREE.Mesh(geo, m);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+const box = (
+  p: THREE.Object3D,
+  w: number,
+  h: number,
+  d: number,
+  m: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+) => add(p, new THREE.BoxGeometry(w, h, d), m, x, y, z);
+
+function disposeTree(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    mesh.geometry?.dispose();
+    const list = Array.isArray(mesh.material)
+      ? mesh.material
+      : mesh.material
+        ? [mesh.material]
+        : [];
+    list.forEach((m) => {
+      (m as THREE.MeshBasicMaterial).map?.dispose();
+      m.dispose();
+    });
+  });
+  root.clear();
+}
+
+function cable(
+  parent: THREE.Object3D,
+  pts: THREE.Vector3[],
+  color: number,
+  radius = 0.04,
+  sag = 0.6,
+  glow = 0.25,
+) {
+  if (pts.length < 2) return;
+  const out: THREE.Vector3[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const s = Math.min(sag, a.distanceTo(b) * 0.1);
+    [0.25, 0.5, 0.75, 1].forEach((t) => {
+      const v = a.clone().lerp(b, t);
+      v.y -= s * 4 * t * (1 - t);
+      out.push(v);
+    });
+  }
+  const curve = new THREE.CatmullRomCurve3(out, false, 'centripetal');
+  add(
+    parent,
+    new THREE.TubeGeometry(curve, out.length * 5, radius, 5),
+    mat(color, glow),
+    0,
+    0,
+    0,
+  );
+}
+
+function signTexture(text: string) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#0b2233';
+  g.fillRect(0, 0, 512, 128);
+  g.font = 'bold 52px sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.shadowColor = '#22e5ff';
+  g.shadowBlur = 18;
+  g.fillStyle = '#bff8ff';
+  g.fillText(text, 256, 64, 480);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function buildNoc(world: THREE.Group, name: string, anims: Anim[]) {
+  const g = new THREE.Group();
+  g.position.set(NOC_COORDINATES.x, 0, NOC_COORDINATES.z);
+  world.add(g);
+
+  box(g, 5, 3.6, 3.6, mat(0xf1e7d0), 0, 1.8, 0);
+  box(g, 5.3, 0.3, 3.9, mat(0x0f766e), 0, 3.75, 0);
+  box(g, 2.8, 1.5, 0.05, mat(0x14323f, 0.4), -0.7, 0.9, 1.83);
+  add(
+    g,
+    new THREE.PlaneGeometry(4.6, 1.1),
+    new THREE.MeshBasicMaterial({ map: signTexture(name) }),
+    0,
+    2.65,
+    1.84,
+  );
+
+  // Rak server menyala
+  box(g, 0.9, 1.7, 0.5, mat(0x1f2937), 1.7, 0.85, 2.1);
+  for (let i = 0; i < 10; i++) {
+    const led = box(
+      g,
+      0.12,
+      0.07,
+      0.04,
+      mat(i % 3 ? 0x22c55e : 0x38bdf8, 1),
+      1.45 + (i % 2) * 0.4,
+      0.25 + Math.floor(i / 2) * 0.3,
+      2.37,
+    );
+    anims.push((t) => (led.visible = Math.sin(t * 5 + i * 1.7) > -0.5));
+  }
+
+  // Menara pemancar
+  const steel = mat(0xd9dde3);
+  [-0.4, 0.4].forEach((x) =>
+    [-0.4, 0.4].forEach((z) => {
+      const leg = add(
+        g,
+        new THREE.CylinderGeometry(0.05, 0.05, 4.6, 5),
+        steel,
+        -1.5 + x * 0.6,
+        6.1,
+        z * 0.6,
+      );
+      leg.rotation.set(-z * 0.1, 0, x * 0.1);
+    }),
+  );
+  for (let y = 4.6; y < 8; y += 1.1) {
+    box(g, 0.55, 0.06, 0.55, mat(0xdc2626), -1.5, y, 0);
+  }
+  add(g, new THREE.SphereGeometry(0.35, 12, 8), steel, -1.5, 7.4, 0.4).scale.z =
+    0.3;
+  const tip = add(
+    g,
+    new THREE.SphereGeometry(0.14, 8, 8),
+    mat(0xff3b30, 1.5),
+    -1.5,
+    8.55,
+    0,
+  );
+  anims.push((t) => (tip.visible = t % 1.4 < 0.7));
+}
+
+function buildPole(world: THREE.Group, p: PoleNode) {
+  const g = new THREE.Group();
+  const { x, z } = xz(p);
+  g.position.set(x, 0, z);
+  g.userData.pick = { type: 'pole', id: p.id } satisfies Pick;
+
+  const body = mat(p.unlocked ? 0x9ca3af : 0x5b4b6b);
+  add(g, new THREE.CylinderGeometry(0.13, 0.2, POLE_H, 8), body, 0, POLE_H / 2, 0);
+  box(g, 1.4, 0.12, 0.14, body, 0, POLE_H - 0.2, 0);
+  [-0.6, 0.6].forEach((o) =>
+    box(g, 0.1, 0.18, 0.1, mat(0xe5e7eb), o, POLE_H - 0.05, 0),
+  );
+
+  if (p.hasOdp) {
+    box(g, 0.55, 0.75, 0.3, mat(0x111827), 0, 3.6, 0.3);
+    box(g, 0.3, 0.1, 0.04, mat(0x22d3ee, 1), 0, 3.75, 0.47);
+  }
+  if (!p.unlocked) {
+    box(g, 0.45, 0.45, 0.45, mat(0xf59e0b, 0.3), 0, 1.8, 0);
+  }
+
+  add(
+    g,
+    new THREE.CylinderGeometry(0.9, 0.9, POLE_H, 8),
+    new THREE.MeshBasicMaterial({ visible: false }),
+    0,
+    POLE_H / 2,
+    0,
+  );
+  world.add(g);
+}
+
+function houseSize(segment: string) {
+  if (segment === 'rumah_tingkat') return { w: 2.6, h: 3.4, d: 2.6 };
+  if (segment === 'kos_kosan') return { w: 4.2, h: 3, d: 2.4 };
+  if (segment === 'kafe_ruko') return { w: 3.4, h: 2.6, d: 2.8 };
+  return { w: 2.6, h: 1.8, d: 2.4 };
+}
+
+const STATUS: Record<string, [number, number]> = {
+  available: [0x3b82f6, 3],
+  cabling: [0xfacc15, 5],
+  opm_check: [0xfacc15, 5],
+  mikrotik_setup: [0xfacc15, 5],
+  active: [0x22c55e, 0],
+  outage_cable: [0xef4444, 10],
+  outage_device: [0xef4444, 10],
+  upsell_pending: [0xa855f7, 3],
+};
+
+function buildHouse(
+  world: THREE.Group,
+  c: CustomerHouse,
+  i: number,
+  anims: Anim[],
+) {
+  const segment = c.segment as string;
+  const { w, h, d } = houseSize(segment);
+  const { x, z } = xz(c);
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.userData.pick = { type: 'customer', id: c.id } satisfies Pick;
+  world.add(g);
+
+  const walls = [0xfde7c2, 0xcfe8dc, 0xf6cdbd, 0xd6def5];
+  box(g, w, h, d, mat(walls[i % 4]), 0, h / 2, 0);
+
+  const glass = mat(0x3b6478, 0.35);
+  const floors = h > 2.8 ? 2 : 1;
+  for (let f = 0; f < floors; f++) {
+    const cols = segment === 'kos_kosan' ? 4 : 2;
+    for (let k = 0; k < cols; k++) {
+      box(
+        g,
+        0.45,
+        0.6,
+        0.05,
+        glass,
+        -w / 2 + ((k + 0.5) * w) / cols,
+        1.1 + f * 1.45,
+        d / 2 + 0.02,
+      );
+    }
+  }
+
+  if (segment === 'rumah_biasa' || segment === 'rumah_tingkat') {
+    const roof = add(
+      g,
+      new THREE.ConeGeometry(0.75, 1.1, 4),
+      mat(i % 2 ? 0xc2532f : 0x9f3a2c),
+      0,
+      h + 0.55,
+      0,
+    );
+    roof.rotation.y = Math.PI / 4;
+    roof.scale.set(w, 1, d);
+  } else {
+    box(g, w + 0.2, 0.2, d + 0.2, mat(0x475569), 0, h + 0.1, 0);
+    if (segment === 'kafe_ruko') {
+      const awning = box(
+        g,
+        w,
+        0.12,
+        0.9,
+        mat(0xea580c),
+        0,
+        1.75,
+        d / 2 + 0.4,
+      );
+      awning.rotation.x = 0.25;
+      [-1, 1].forEach((s) =>
+        add(
+          g,
+          new THREE.CylinderGeometry(0.35, 0.35, 0.08, 10),
+          mat(0x8b5e34),
+          s,
+          0.6,
+          d / 2 + 1,
+        ),
+      );
+    } else {
+      add(
+        g,
+        new THREE.CylinderGeometry(0.45, 0.45, 0.8, 10),
+        mat(0xf97316),
+        w / 2 - 0.7,
+        h + 0.6,
+        0,
+      );
+    }
+  }
+
+  const [color, speed] = STATUS[c.status as string] ?? STATUS.available;
+  const beacon = add(
+    g,
+    new THREE.OctahedronGeometry(0.38),
+    mat(color, 1),
+    0,
+    h + 2.1,
+    0,
+  );
+  anims.push((t) => {
+    beacon.rotation.y = t;
+    beacon.position.y = h + 2.1 + Math.sin(t * 2 + i) * 0.15;
+    beacon.scale.setScalar(speed ? 1 + Math.sin(t * speed) * 0.25 : 1);
+    if (speed === 10) beacon.visible = Math.sin(t * speed) > -0.3;
+  });
+}
+
+function backboneLinks(poles: PoleNode[]) {
+  const links = new Map<string, [PoleNode, PoleNode]>();
+  const byId = new Map(poles.map((p) => [p.id, p]));
+  const link = (a: PoleNode, b: PoleNode) =>
+    links.set([a.id, b.id].sort().join('|'), [a, b]);
+
+  poles.forEach((p, i) => {
+    if (p.connectedFromPoleId) {
+      const parentPole = byId.get(p.connectedFromPoleId);
+      if (parentPole) {
+        link(p, parentPole);
+        return;
+      }
+    }
+    const r = rec(p);
+    const ids = r.connectedPoleIds ?? r.connections ?? r.neighbors;
+    if (Array.isArray(ids)) {
+      ids.forEach((id) => {
+        const q = byId.get(String(id));
+        if (q) link(p, q);
+      });
+    } else if (i > 0) {
+      const a = xz(p);
+      const dist = (q: PoleNode) => Math.hypot(xz(q).x - a.x, xz(q).z - a.z);
+      link(
+        p,
+        poles.slice(0, i).reduce((best, q) => (dist(q) < dist(best) ? q : best)),
+      );
+    }
+  });
+  return [...links.values()];
+}
+
+function buildStreets(world: THREE.Group, occupied: XZ[]) {
+  const clear = (axis: 'x' | 'z') => {
+    const cands = [-18, -15, -12, -9, -6, 6, 9, 12, 15, 18].map(
+      (o) => NOC_COORDINATES[axis] + o,
+    );
+    const gap = (v: number) =>
+      Math.min(99, ...occupied.map((o) => Math.abs(o[axis] - v)));
+    return cands.reduce((a, b) => (gap(b) > gap(a) ? b : a));
+  };
+
+  const rx = clear('x');
+  const rz = clear('z');
+  const asphalt = mat(0x33363d);
+  const walk = mat(0xbdb6a8);
+  const line = mat(0xfde68a, 0.2);
+
+  box(world, 120, 0.06, 4, asphalt, 0, 0.03, rz);
+  box(world, 4, 0.07, 120, asphalt, rx, 0.035, 0);
+
+  [-2.5, 2.5].forEach((o) => {
+    box(world, 120, 0.12, 1, walk, 0, 0.02, rz + o);
+    box(world, 1, 0.11, 120, walk, rx + o, 0.02, 0);
+  });
+
+  for (let v = -56; v <= 56; v += 4) {
+    if (Math.abs(v - rx) > 3) box(world, 1.6, 0.02, 0.15, line, v, 0.08, rz);
+    if (Math.abs(v - rz) > 3) box(world, 0.15, 0.02, 1.6, line, rx, 0.09, v);
+  }
+
+  for (let v = -36; v <= 36; v += 12) {
+    if (Math.abs(v - rx) < 4) continue;
+    box(world, 0.14, 3.6, 0.14, mat(0x374151), v, 1.8, rz + 2.7);
+    box(world, 0.12, 0.12, 1.1, mat(0x374151), v, 3.6, rz + 2.2);
+    box(world, 0.35, 0.15, 0.45, mat(0xffd98a, 1), v, 3.5, rz + 1.7);
+  }
+
+  // Pepohonan di lahan kosong
+  for (let i = 0; i < 70; i++) {
+    const x = ((i * 37) % 83) - 41;
+    const z = ((i * 53) % 79) - 39;
+    if (
+      Math.abs(x - rx) < 4 ||
+      Math.abs(z - rz) < 4 ||
+      occupied.some((o) => Math.hypot(o.x - x, o.z - z) < 4)
+    ) {
+      continue;
+    }
+    add(world, new THREE.CylinderGeometry(0.15, 0.2, 1, 6), mat(0x7c4a21), x, 0.5, z);
+    add(
+      world,
+      new THREE.IcosahedronGeometry(0.9, 0),
+      mat(i % 2 ? 0x2f7d45 : 0x3f9650),
+      x,
+      1.6,
+      z,
+    );
+  }
+}
+
+export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
+  const {
+    company,
+    poles,
+    customers,
+    weather,
+    selectedPoleId,
+    selectedCustomerId,
+    cablingModeActive,
+    draftPolePath,
+  } = props;
+
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<Pick | null>(null);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+
+  const ctx = useRef<{
+    world: THREE.Group;
+    overlay: THREE.Group;
+    anims: Anim[];
+    weather: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const host = hostRef.current!;
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    renderer.shadowMap.enabled = true;
+    renderer.domElement.style.cssText = 'display:block;touch-action:none';
+    host.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const sky = new THREE.Color(0x9fd6f2);
+    scene.background = sky;
+    const fog = new THREE.Fog(sky.getHex(), 60, 150);
+    scene.fog = fog;
+
+    const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 300);
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x4d6b3c, 1.4);
+    const sun = new THREE.DirectionalLight(0xfff0d0, 2);
+    sun.position.set(20, 35, 15);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    Object.assign(sun.shadow.camera, {
+      left: -45,
+      right: 45,
+      top: 45,
+      bottom: -45,
+    });
+    scene.add(hemi, sun);
+
+    const env = new THREE.Group();
+    const ground = add(
+      env,
+      new THREE.PlaneGeometry(240, 240),
+      mat(0x6fae54),
+      0,
+      -0.05,
+      0,
+    );
+    ground.rotation.x = -Math.PI / 2;
+
+    const drops = new Float32Array(4500);
+    for (let i = 0; i < drops.length; i += 3) {
+      drops.set(
+        [Math.random() * 70 - 35, Math.random() * 30, Math.random() * 70 - 35],
+        i,
+      );
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(drops, 3));
+    const rain = new THREE.Points(
+      rainGeo,
+      new THREE.PointsMaterial({
+        color: 0xcfe4ff,
+        size: 0.12,
+        transparent: true,
+        opacity: 0.75,
+      }),
+    );
+    rain.frustumCulled = false;
+    env.add(rain);
+
+    const world = new THREE.Group();
+    const overlay = new THREE.Group();
+    scene.add(env, world, overlay);
+
+    const c = {
+      world,
+      overlay,
+      anims: [] as Anim[],
+      weather: propsRef.current.weather as string,
+    };
+    ctx.current = c;
+
+    // Kamera orbit
+    const target = V(NOC_COORDINATES.x, 1, NOC_COORDINATES.z);
+    const view = { r: 38, theta: 0.6, phi: 0.9 };
+    const cur = { ...view, t: target.clone() };
+    const zoom = (f: number) =>
+      (view.r = THREE.MathUtils.clamp(view.r * f, 10, 80));
+
+    const pan = (dx: number, dy: number) => {
+      const k = view.r * 0.0016;
+      const cos = Math.cos(view.theta);
+      const sin = Math.sin(view.theta);
+      target.x = THREE.MathUtils.clamp(
+        target.x - (dx * cos + dy * sin) * k,
+        -45,
+        45,
+      );
+      target.z = THREE.MathUtils.clamp(
+        target.z + (dx * sin - dy * cos) * k,
+        -45,
+        45,
+      );
+    };
+
+    const ray = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const pickAt = (e: PointerEvent): Pick | null => {
+      const b = renderer.domElement.getBoundingClientRect();
+      ndc.set(
+        ((e.clientX - b.left) / b.width) * 2 - 1,
+        -((e.clientY - b.top) / b.height) * 2 + 1,
+      );
+      ray.setFromCamera(ndc, camera);
+      for (const hit of ray.intersectObjects(world.children, true)) {
+        let o: THREE.Object3D | null = hit.object;
+        while (o && !o.userData.pick) o = o.parent;
+        if (o) return o.userData.pick as Pick;
+      }
+      return null;
+    };
+
+    const pointers = new Map<number, { x: number; y: number }>();
+    let travel = 0;
+    let multi = false;
+    const gesture = () => {
+      const [a, b] = [...pointers.values()];
+      return {
+        d: Math.hypot(a.x - b.x, a.y - b.y),
+        x: (a.x + b.x) / 2,
+        y: (a.y + b.y) / 2,
+      };
+    };
+
+    const down = (e: PointerEvent) => {
+      renderer.domElement.setPointerCapture(e.pointerId);
+      if (!pointers.size) {
+        travel = 0;
+        multi = false;
+      }
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size > 1) multi = true;
+    };
+
+    const move = (e: PointerEvent) => {
+      const prev = pointers.get(e.pointerId);
+      if (!prev) {
+        if (e.pointerType === 'mouse' && propsRef.current.cablingModeActive) {
+          const next = pickAt(e);
+          setHover((h) =>
+            h?.id === next?.id && h?.type === next?.type ? h : next,
+          );
+        }
+        return;
+      }
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      const before = pointers.size === 2 ? gesture() : null;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      travel += Math.abs(dx) + Math.abs(dy);
+
+      if (before) {
+        const after = gesture();
+        if (after.d > 0) zoom(before.d / after.d);
+        pan(after.x - before.x, after.y - before.y);
+      } else if (pointers.size === 1) {
+        if (e.shiftKey || e.buttons === 2) pan(dx, dy);
+        else {
+          view.theta -= dx * 0.006;
+          view.phi = THREE.MathUtils.clamp(view.phi - dy * 0.005, 0.25, 1.35);
+        }
+      }
+    };
+
+    const up = (e: PointerEvent) => {
+      if (
+        !pointers.delete(e.pointerId) ||
+        e.type !== 'pointerup' ||
+        pointers.size ||
+        multi ||
+        travel > 10
+      ) {
+        return;
+      }
+      const hit = pickAt(e);
+      if (!hit) return;
+      setHover(hit);
+      if (hit.type === 'pole') propsRef.current.onSelectPole(hit.id);
+      else propsRef.current.onSelectCustomer(hit.id);
+    };
+
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      zoom(Math.exp(e.deltaY * 0.001));
+    };
+
+    const menu = (e: Event) => e.preventDefault();
+    const el = renderer.domElement;
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('wheel', wheel, { passive: false });
+    el.addEventListener('contextmenu', menu);
+
+    const resize = () => {
+      const w = host.clientWidth || 1;
+      const h = host.clientHeight || 1;
+      renderer.setSize(w, h);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(host);
+    resize();
+
+    const skies = {
+      cerah: new THREE.Color(0x9fd6f2),
+      mendung: new THREE.Color(0x8b99a6),
+      badai: new THREE.Color(0x26313f),
+    };
+    const clock = new THREE.Clock();
+    let flash = 0;
+
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+      const storm = c.weather === 'hujan_badai';
+      const cloudy = !storm && c.weather.includes('mendung');
+
+      if (storm && Math.random() < dt * 0.18) flash = 1;
+      flash = Math.max(0, flash - dt * 4);
+
+      sky.lerp(
+        storm ? skies.badai : cloudy ? skies.mendung : skies.cerah,
+        0.05,
+      );
+      fog.color.copy(sky);
+      sun.intensity = storm ? 0.4 : cloudy ? 0.9 : 2;
+      hemi.intensity = (storm ? 0.8 : 1.4) + flash * 4;
+      rain.visible = storm;
+
+      if (storm) {
+        for (let i = 1; i < drops.length; i += 3) {
+          drops[i] = drops[i] < 0 ? 30 : drops[i] - dt * 28;
+        }
+        rainGeo.attributes.position.needsUpdate = true;
+        rain.position.set(cur.t.x, 0, cur.t.z);
+      }
+
+      cur.r += (view.r - cur.r) * 0.15;
+      cur.theta += (view.theta - cur.theta) * 0.15;
+      cur.phi += (view.phi - cur.phi) * 0.15;
+      cur.t.lerp(target, 0.15);
+
+      camera.position
+        .setFromSphericalCoords(cur.r, cur.phi, cur.theta)
+        .add(cur.t);
+      camera.lookAt(cur.t);
+
+      c.anims.forEach((a) => a(t));
+      renderer.render(scene, camera);
+    });
+
+    return () => {
+      renderer.setAnimationLoop(null);
+      observer.disconnect();
+      el.removeEventListener('pointerdown', down);
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      el.removeEventListener('wheel', wheel);
+      el.removeEventListener('contextmenu', menu);
+      disposeTree(scene);
+      sun.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      el.remove();
+      ctx.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (ctx.current) ctx.current.weather = weather as string;
+  }, [weather]);
+
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c) return;
+    disposeTree(c.world);
+    c.anims = [];
+
+    buildStreets(c.world, [
+      NOC_COORDINATES,
+      ...poles.map(xz),
+      ...customers.map(xz),
+    ]);
+    buildNoc(c.world, company?.companyName ?? 'Juragan ISP', c.anims);
+    poles.forEach((p) => buildPole(c.world, p));
+    customers.forEach((h, i) => buildHouse(c.world, h, i, c.anims));
+
+    const top = (p: PoleNode, y = POLE_H - 0.1) => V(xz(p).x, y, xz(p).z);
+    backboneLinks(poles).forEach(([a, b]) =>
+      cable(
+        c.world,
+        [top(a), top(b)],
+        a.unlocked && b.unlocked ? 0x111827 : 0x6b5b7b,
+        0.06,
+        0.7,
+        0.05,
+      ),
+    );
+
+    const byId = new Map(poles.map((p) => [p.id, p]));
+    customers.forEach((h) => {
+      const pts = (h.cablePathPoleIds ?? []).flatMap((id) => {
+        const p = byId.get(id);
+        return p ? [top(p, 4.6)] : [];
+      });
+      if (!pts.length) return;
+
+      const size = houseSize(h.segment as string);
+      const end = V(xz(h).x, size.h * 0.95, xz(h).z);
+      const status = h.status as string;
+
+      if (status === 'outage_cable') {
+        const last = pts[pts.length - 1];
+        const mid = last.clone().lerp(end, 0.5);
+        cable(c.world, pts, 0xef4444, 0.05, 0.6, 1);
+        cable(c.world, [last, V(mid.x - 0.4, 0.15, mid.z)], 0xef4444, 0.07, 1.5, 1);
+        cable(
+          c.world,
+          [end, V(mid.x + 0.4, 0.15, mid.z + 0.4)],
+          0xef4444,
+          0.07,
+          1,
+          1,
+        );
+      } else {
+        const working = ['cabling', 'opm_check', 'mikrotik_setup'].includes(
+          status,
+        );
+        cable(c.world, [...pts, end], working ? 0xfacc15 : 0x0ea5e9, 0.035, 0.9);
+      }
+    });
+  }, [company?.companyName, poles, customers]);
+
+  useEffect(() => {
+    if (!cablingModeActive) setHover(null);
+  }, [cablingModeActive]);
+
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c) return;
+    disposeTree(c.overlay);
+
+    const find = (s: Pick) =>
+      (s.type === 'pole' ? poles : customers).find((o) => o.id === s.id);
+    const ring = (s: Pick, color: number, radius: number) => {
+      const o = find(s);
+      if (!o) return;
+      const m = add(
+        c.overlay,
+        new THREE.TorusGeometry(radius, 0.1, 8, 40),
+        mat(color, 1),
+        xz(o).x,
+        0.2,
+        xz(o).z,
+      );
+      m.rotation.x = Math.PI / 2;
+    };
+
+    if (selectedPoleId) ring({ type: 'pole', id: selectedPoleId }, 0x22d3ee, 1);
+    if (selectedCustomerId) {
+      ring({ type: 'customer', id: selectedCustomerId }, 0xffffff, 2.6);
+    }
+
+    if (!cablingModeActive) return;
+
+    const pts = draftPolePath.flatMap((id) => {
+      const o = find({ type: 'pole', id });
+      return o ? [V(xz(o).x, POLE_H + 0.15, xz(o).z)] : [];
+    });
+
+    const to: Pick | null =
+      hover ??
+      (selectedCustomerId
+        ? { type: 'customer', id: selectedCustomerId }
+        : selectedPoleId
+          ? { type: 'pole', id: selectedPoleId }
+          : null);
+
+    const dest = to && find(to);
+    if (dest && pts.length && !(to.type === 'pole' && draftPolePath.includes(to.id))) {
+      pts.push(
+        V(xz(dest).x, to.type === 'pole' ? POLE_H + 0.15 : 2.5, xz(dest).z),
+      );
+      ring(to, 0xfacc15, to.type === 'pole' ? 1.3 : 2.9);
+    }
+
+    cable(c.overlay, pts, 0xfde047, 0.09, 0.45, 1);
+  }, [
+    hover,
+    selectedPoleId,
+    selectedCustomerId,
+    cablingModeActive,
+    draftPolePath,
+    poles,
+    customers,
+  ]);
+
+  return (
+    <div
+      ref={hostRef}
+      className="relative h-full min-h-[420px] w-full overflow-hidden"
+    />
+  );
+}
