@@ -15,6 +15,7 @@ import {
   Pause,
   Play,
   RadioTower,
+  Wand2,
   Save,
   Store,
   Sun,
@@ -45,7 +46,7 @@ import {
   createInitialSaveState,
   shuffleWiresForMinigame,
 } from './juragan-isp/constants';
-import { IspWorld3DCanvas } from './juragan-isp/IspWorld3DCanvas';
+import { IspWorld3DCanvas, getStreetAxes, segmentCrossesStreet } from './juragan-isp/IspWorld3DCanvas';
 import { LanCrimpingModal } from './juragan-isp/LanCrimpingModal';
 import { FusionSplicingModal } from './juragan-isp/FusionSplicingModal';
 import { MikrotikSetupModal } from './juragan-isp/MikrotikSetupModal';
@@ -387,6 +388,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [poleId, setPoleId] = useState<string | null>(null);
   const [cabling, setCabling] = useState(false);
+  const [rerouting, setRerouting] = useState(false);
   const [draft, setDraft] = useState<string[]>([]);
   const [sag, setSag] = useState(5.0);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -545,16 +547,66 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
 
   const finishCable = (c: Customer) => {
     if (!draft.length) {
-      return setNotice('Ketuk tiang ODP terbuka di peta 3D terlebih dahulu.');
+      return setNotice('Ketuk tiang terbuka di peta 3D untuk menggantung kabel.');
     }
     if (sag < 4.5) {
       return setNotice('Tinggi kabel minimal 4,5 m agar aman dari truk!');
     }
     const { meters, clamps, totalFromNoc } = estimateCable(c, draft);
+    const routeCheck = checkRouteTidy(c, draft);
     const inv = game.inventory;
+
+    if (rerouting) {
+      const prevIds = c.cablePathPoleIds ?? c.cablePath ?? [];
+      const prevEst = estimateCable(c, prevIds);
+      const extraMeters = Math.max(0, meters - prevEst.meters);
+      const extraClamps = Math.max(1, clamps - prevEst.clamps);
+      if (inv.dropcoreMeters < extraMeters || inv.sClampPcs < extraClamps) {
+        return setNotice(
+          `Stok kurang untuk merapikan: butuh +${extraMeters}m dropcore & ${extraClamps} S-clamp.`,
+        );
+      }
+      const wasMessy = prevIds.length > 0 && !checkRouteTidy(c, prevIds).tidy;
+      const repBonus = wasMessy && routeCheck.tidy ? 2 : 0;
+      const penaltyDbm = routeCheck.tidy ? 0 : 4.5;
+      setGame(
+        addLog(
+          patch(
+            {
+              ...game,
+              reputation: clamp(game.reputation + repBonus),
+              inventory: {
+                ...inv,
+                dropcoreMeters: inv.dropcoreMeters - extraMeters,
+                sClampPcs: inv.sClampPcs - extraClamps,
+              },
+            },
+            c.id,
+            {
+              cablePath: draft,
+              cablePathPoleIds: draft,
+              sagHeight: sag,
+              attenuationDbm: attenuation(totalFromNoc) - penaltyDbm,
+            },
+          ),
+          `Jalur kabel ${c.name} dirapikan melewati ${draft.length} tiang`,
+        ),
+      );
+      setCabling(false);
+      setRerouting(false);
+      setDraft([]);
+      setNotice(
+        routeCheck.tidy
+          ? `Kabel ${c.name} kini rapi digantung di tiang! ${repBonus ? '(+2% Reputasi)' : ''}`
+          : `Jalur disimpan, tapi: ${routeCheck.reason}`,
+      );
+      return;
+    }
+
     if (inv.dropcoreMeters < meters || inv.sClampPcs < clamps || inv.ontUnits < 1) {
       return setNotice(`Stok kurang: butuh ${meters}m dropcore, ${clamps} S-clamp, 1 ONT.`);
     }
+    const penaltyDbm = routeCheck.tidy ? 0 : 4.5;
     setGame(
       addLog(
         patch(
@@ -573,17 +625,22 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
             cablePath: draft,
             cablePathPoleIds: draft,
             sagHeight: sag,
-            attenuationDbm: attenuation(totalFromNoc),
+            attenuationDbm: attenuation(totalFromNoc) - penaltyDbm,
             needsLanCrimping: true,
             lanCableReady: false,
           },
         ),
-        `Kabel ${meters} m tersambung ke ${c.name}`,
+        `Kabel ${meters} m digantung di ${draft.length} tiang ke ${c.name}`,
       ),
     );
     setCabling(false);
+    setRerouting(false);
     setDraft([]);
-    setNotice('Kabel terpasang! Periksa redaman OPM di kartu bawah.');
+    setNotice(
+      routeCheck.tidy
+        ? 'Kabel terpasang rapi di tiang! Periksa redaman OPM di kartu bawah.'
+        : 'Kabel terpasang, namun melintang jalan (redaman tinggi). Bisa dirapikan kapan saja!',
+    );
   };
 
   const selectCustomer = (id: string) => {
@@ -591,6 +648,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     if (cabling && c && id === customerId) return finishCable(c);
     setCustomerId(id);
     setCabling(false);
+    setRerouting(false);
     setDraft([]);
     setDrawer(null);
   };
@@ -599,7 +657,11 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     setPoleId(id);
     const p = game.poles.find((x) => x.id === id);
     if (!cabling) {
-      if (p) setNotice(`${p.name ?? p.id} • ${p.unlocked ? 'ODP Terbuka' : 'Terkunci'}`);
+      if (p) {
+        setNotice(
+          `${p.name ?? p.id} • ${p.unlocked ? (p.hasOdp ? 'Tiang ODP Terbuka' : 'Tiang Gantung Terbuka') : 'Terkunci'}`,
+        );
+      }
       return;
     }
     if (!p?.unlocked) return setNotice('Tiang ini terkunci. Buka dulu di menu Tiang.');
@@ -885,6 +947,80 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   }
 
   const perf = performanceOf(game);
+
+  const streets = useMemo(
+    () =>
+      getStreetAxes([
+        NOC_COORDINATES,
+        ...game.poles.map(pos),
+        ...game.customers.map(pos),
+      ]),
+    [game.poles, game.customers],
+  );
+
+  const checkRouteTidy = useCallback(
+    (c: Customer, poleIds: string[]) => {
+      if (!poleIds.length) {
+        return { tidy: false, crossesRoad: false, tooFar: false, reason: 'Belum ada tiang dipilih' };
+      }
+      const lastPole = game.poles.find((p) => p.id === poleIds[poleIds.length - 1]);
+      if (!lastPole) {
+        return { tidy: false, crossesRoad: false, tooFar: false, reason: 'Tiang tidak ditemukan' };
+      }
+      const crossesRoad = segmentCrossesStreet(pos(lastPole), pos(c), streets);
+      const dropSpanUnits = Math.hypot(pos(lastPole).x - pos(c).x, pos(lastPole).z - pos(c).z);
+      const tooFar = dropSpanUnits > 14.5;
+      if (crossesRoad) {
+        return {
+          tidy: false,
+          crossesRoad: true,
+          tooFar,
+          reason: 'Melintang di atas jalan raya! Gantung ke tiang di sisi jalan rumah.',
+        };
+      }
+      if (tooFar) {
+        return {
+          tidy: false,
+          crossesRoad: false,
+          tooFar: true,
+          reason: 'Bentangan terlalu jauh! Gantungkan dulu di tiang terdekat rumah.',
+        };
+      }
+      return { tidy: true, crossesRoad: false, tooFar: false, reason: 'Rapi digantung di tiang ✓' };
+    },
+    [game.poles, streets],
+  );
+
+  const buildAutoTidyPath = useCallback(
+    (c: Customer): string[] => {
+      const unlocked = game.poles.filter((p) => p.unlocked);
+      if (!unlocked.length) return [];
+      const cPos = pos(c);
+      // Pilih tiang terbuka terdekat di sisi jalan yang sama dengan rumah pelanggan
+      const sameSide = unlocked.filter((p) => !segmentCrossesStreet(pos(p), cPos, streets));
+      const pool = sameSide.length ? sameSide : unlocked;
+      const nearest = pool.reduce((best, p) => {
+        const dP = Math.hypot(pos(p).x - cPos.x, pos(p).z - cPos.z);
+        const dB = Math.hypot(pos(best).x - cPos.x, pos(best).z - cPos.z);
+        return dP < dB ? p : best;
+      });
+
+      // Telusuri rantai tiang dari ODP sumber ke tiang terdekat rumah
+      const byId = new Map(unlocked.map((p) => [p.id, p]));
+      const chain: string[] = [nearest.id];
+      let cur: Pole | undefined = nearest;
+      const visited = new Set<string>([nearest.id]);
+      while (cur && !cur.hasOdp && cur.connectedFromPoleId) {
+        const parentPole = byId.get(cur.connectedFromPoleId);
+        if (!parentPole || visited.has(parentPole.id)) break;
+        visited.add(parentPole.id);
+        chain.unshift(parentPole.id);
+        cur = parentPole;
+      }
+      return chain;
+    },
+    [game.poles, streets],
+  );
   const WeatherIcon =
     game.weather === 'cerah' ? Sun : game.weather === 'mendung' ? Cloud : CloudLightning;
 
@@ -910,6 +1046,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     const nextIdx = (idx + dir + sortedCustomers.length) % sortedCustomers.length;
     setCustomerId(sortedCustomers[nextIdx].id);
     setCabling(false);
+    setRerouting(false);
     setDraft([]);
   };
 
@@ -1338,78 +1475,123 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
       {!drawer && selectedCustomer && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] space-y-2.5 p-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
           {cabling ? (
-            /* Mode Tarik Kabel Aktif */
-            <div className={`${CARD} pointer-events-auto space-y-2.5 p-3.5`}>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-black">
-                  <Cable size={15} className="text-amber-600" />
-                  <span>Tarik Kabel ➔ {selectedCustomer.name}</span>
+            /* Mode Tarik / Gantung & Rapikan Kabel di Tiang */
+            (() => {
+              const draftTidy = checkRouteTidy(selectedCustomer, draft);
+              return (
+                <div className={`${CARD} pointer-events-auto space-y-2.5 p-3.5`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-black">
+                      <Cable size={15} className="text-amber-600" />
+                      <span>
+                        {rerouting ? 'Rapikan Kabel' : 'Gantung Kabel'} ➔ {selectedCustomer.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const autoPath = buildAutoTidyPath(selectedCustomer);
+                        setDraft(autoPath);
+                        setNotice(
+                          autoPath.length
+                            ? `Jalur otomatis digantung melewati ${autoPath.length} tiang!`
+                            : 'Belum ada tiang terbuka di dekat rumah ini.',
+                        );
+                      }}
+                      className="flex items-center gap-1 rounded-full border border-[#0B1E22] bg-amber-200 px-2.5 py-0.5 text-[10px] font-black text-[#0B1E22] active:scale-95"
+                    >
+                      <Wand2 size={11} />
+                      Auto-Gantung
+                    </button>
+                  </div>
+
+                  {/* Chip urutan tiang yang digantungi kabel */}
+                  <div className="flex flex-wrap items-center gap-1 text-[10px] font-black">
+                    <span className="rounded bg-slate-200 px-1.5 py-0.5 text-slate-700">ODP</span>
+                    {draft.map((pid, idx) => (
+                      <button
+                        type="button"
+                        key={`${pid}-${idx}`}
+                        onClick={() => setDraft(draft.filter((x) => x !== pid))}
+                        className="rounded border border-[#0B1E22] bg-emerald-100 px-1.5 py-0.5 text-emerald-900"
+                        title="Ketuk untuk melepas gantungan tiang ini"
+                      >
+                        ➔ {pid.replace('pole-', 'T#')} ×
+                      </button>
+                    ))}
+                    <span className="rounded bg-sky-100 px-1.5 py-0.5 text-sky-900">➔ Rumah</span>
+                  </div>
+
+                  <div className="text-[11px] font-bold text-slate-600">
+                    {draft.length === 0 ? (
+                      'Ketuk tiang-tiang di peta 3D secara berurutan atau tekan Auto-Gantung.'
+                    ) : (
+                      <>
+                        <span className={draftTidy.tidy ? 'text-emerald-700' : 'text-amber-700'}>
+                          {draftTidy.reason}
+                        </span>
+                        <div className="mt-0.5 text-slate-600">
+                          {rerouting
+                            ? `Total rute: ~${draftEstimate?.meters ?? 0}m • Stok: ${game.inventory.dropcoreMeters}m dropcore, ${game.inventory.sClampPcs} clamp`
+                            : `Butuh ~${draftEstimate?.meters ?? 0}m dropcore, ${draftEstimate?.clamps ?? 0} S-clamp, 1 ONT (Stok: ${game.inventory.dropcoreMeters}m / ${game.inventory.sClampPcs} / ${game.inventory.ontUnits})`}
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-extrabold">
+                    <span>Tinggi</span>
+                    <input
+                      type="range"
+                      min={3.5}
+                      max={6.0}
+                      step={0.1}
+                      value={sag}
+                      onChange={(e) => setSag(+e.target.value)}
+                      className="flex-1 accent-[#0B1E22]"
+                    />
+                    <span
+                      className={`w-12 text-right ${sag >= 4.5 ? 'text-emerald-700' : 'text-rose-600'}`}
+                    >
+                      {sag.toFixed(1)}m
+                    </span>
+                  </label>
+
+                  <div className="grid grid-cols-3 gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCabling(false);
+                        setRerouting(false);
+                        setDraft([]);
+                      }}
+                      className="rounded-xl border-2 border-[#0B1E22] bg-slate-100 py-2.5 text-xs font-black text-[#0B1E22]"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!draft.length}
+                      onClick={() => finishCable(selectedCustomer)}
+                      className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl border-2 border-[#0B1E22] bg-[#64F7B8] py-2.5 text-xs font-black text-[#0B1E22] shadow-[0_3px_0_#0B1E22] disabled:opacity-40"
+                    >
+                      <Check size={15} strokeWidth={3} />
+                      {rerouting ? 'Simpan Jalur Rapi' : 'Pasang Kabel Sekarang'}
+                    </button>
+                  </div>
                 </div>
-                <span
-                  className={`rounded-full border px-2 py-0.5 text-[10px] font-black ${
-                    sag >= 4.5
-                      ? 'border-emerald-500 bg-emerald-100 text-emerald-800'
-                      : 'border-rose-500 bg-rose-100 text-rose-800'
-                  }`}
-                >
-                  {sag >= 4.5 ? `TINGGI AMAN (${sag.toFixed(1)}m)` : `TERLALU RENDAH (${sag.toFixed(1)}m)`}
-                </span>
-              </div>
-
-              <div className="text-[11px] font-bold text-slate-600">
-                {draft.length === 0
-                  ? 'Ketuk tiang ODP terbuka di peta 3D untuk memulai jalur kabel.'
-                  : `Butuh ~${draftEstimate?.meters ?? 0}m dropcore, ${draftEstimate?.clamps ?? 0} S-clamp, 1 ONT`}
-                <div className={`mt-1 font-extrabold ${
-                  game.inventory.ontUnits < 1 ||
-                  (draftEstimate && (game.inventory.dropcoreMeters < draftEstimate.meters || game.inventory.sClampPcs < draftEstimate.clamps))
-                    ? 'text-rose-600'
-                    : 'text-emerald-700'
-                }`}>
-                  Stok Gudang: {game.inventory.dropcoreMeters}m dropcore • {game.inventory.sClampPcs} clamp • {game.inventory.ontUnits} ONT
-                </div>
-              </div>
-
-              <label className="flex items-center gap-2 text-xs font-extrabold">
-                <span>Tinggi</span>
-                <input
-                  type="range"
-                  min={3.5}
-                  max={6.0}
-                  step={0.1}
-                  value={sag}
-                  onChange={(e) => setSag(+e.target.value)}
-                  className="flex-1 accent-[#0B1E22]"
-                />
-                <span className="w-10 text-right">{sag.toFixed(1)}m</span>
-              </label>
-
-              <div className="grid grid-cols-3 gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCabling(false);
-                    setDraft([]);
-                  }}
-                  className="rounded-xl border-2 border-[#0B1E22] bg-slate-100 py-2.5 text-xs font-black text-[#0B1E22]"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  disabled={!draft.length}
-                  onClick={() => finishCable(selectedCustomer)}
-                  className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl border-2 border-[#0B1E22] bg-[#64F7B8] py-2.5 text-xs font-black text-[#0B1E22] shadow-[0_3px_0_#0B1E22] disabled:opacity-40"
-                >
-                  <Check size={15} strokeWidth={3} />
-                  Pasang Kabel Sekarang
-                </button>
-              </div>
-            </div>
+              );
+            })()
           ) : (
             /* Kartu Pelanggan Terpilih + Tombol Aksi Utama */
+            (() => {
+              const existingPoles = selectedCustomer.cablePathPoleIds ?? selectedCustomer.cablePath ?? [];
+              const hasCable = existingPoles.length > 0;
+              const existingTidy = hasCable ? checkRouteTidy(selectedCustomer, existingPoles) : null;
+              return (
             <>
-              <div className={`${CARD} pointer-events-auto flex items-center justify-between gap-2 p-3`}>
+              <div className={`${CARD} pointer-events-auto space-y-2 p-3`}>
+                <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => cycleCustomer(-1)}
@@ -1461,10 +1643,41 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                 >
                   <ChevronRight size={16} strokeWidth={2.75} />
                 </button>
+                </div>
+
+                {hasCable && (
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2 text-[11px]">
+                    <span
+                      className={`font-extrabold ${
+                        existingTidy?.tidy ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {existingTidy?.tidy
+                        ? `🪢 Rapi di ${existingPoles.length} tiang`
+                        : '⚠️ Kabel melintang jalan / jauh'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraft([...existingPoles]);
+                        setSag(selectedCustomer.sagHeight ?? 5.0);
+                        setRerouting(true);
+                        setCabling(true);
+                        setNotice(`Ketuk tiang untuk merapikan jalur kabel ${selectedCustomer.name}.`);
+                      }}
+                      className="flex items-center gap-1 rounded-lg border border-[#0B1E22] bg-amber-100 px-2.5 py-1 text-[10px] font-black text-[#0B1E22] active:scale-95"
+                    >
+                      <Cable size={11} />
+                      Rapikan Kabel
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="pointer-events-auto">{renderBottomAction()}</div>
             </>
+              );
+            })()
           )}
         </div>
       )}

@@ -23,7 +23,7 @@ export interface IspWorld3DCanvasProps {
   onSelectCustomer: (customerId: string) => void;
 }
 
-type XZ = { x: number; z: number };
+export type XZ = { x: number; z: number };
 type Pick = { type: 'pole' | 'customer'; id: string };
 type Anim = (t: number) => void;
 
@@ -34,6 +34,28 @@ const xz = (o: unknown): XZ => {
   const p = rec(r.position ?? r.coordinates ?? r);
   return { x: Number(p.x ?? 0), z: Number(p.z ?? p.y ?? 0) };
 };
+
+export function getStreetAxes(occupied: XZ[]) {
+  const clear = (axis: 'x' | 'z') => {
+    const cands = [-18, -15, -12, -9, -6, 6, 9, 12, 15, 18].map(
+      (o) => NOC_COORDINATES[axis] + o,
+    );
+    const gap = (v: number) =>
+      Math.min(99, ...occupied.map((o) => Math.abs(o[axis] - v)));
+    return cands.reduce((a, b) => (gap(b) > gap(a) ? b : a));
+  };
+  return { rx: clear('x'), rz: clear('z') };
+}
+
+export function segmentCrossesStreet(
+  a: XZ,
+  b: XZ,
+  streets: { rx: number; rz: number },
+): boolean {
+  const crossVertical = (a.x - streets.rx) * (b.x - streets.rx) < 0;
+  const crossHorizontal = (a.z - streets.rz) * (b.z - streets.rz) < 0;
+  return crossVertical || crossHorizontal;
+}
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const POLE_H = 5.4;
@@ -118,6 +140,26 @@ function cable(
     0,
     0,
   );
+}
+
+/** Visual gantungan S-Clamp & gulungan cadangan kabel di tiang */
+function buildPoleHanger(parent: THREE.Object3D, p: PoleNode, color: number) {
+  const { x, z } = xz(p);
+  const clampBand = new THREE.Mesh(
+    new THREE.TorusGeometry(0.22, 0.045, 6, 16),
+    mat(color, 0.7),
+  );
+  clampBand.rotation.x = Math.PI / 2;
+  clampBand.position.set(x, 4.6, z);
+  parent.add(clampBand);
+
+  const slackCoil = new THREE.Mesh(
+    new THREE.TorusGeometry(0.28, 0.03, 6, 18),
+    mat(0x111827, 0.1),
+  );
+  slackCoil.position.set(x + 0.26, 4.35, z);
+  slackCoil.rotation.y = Math.PI / 2;
+  parent.add(slackCoil);
 }
 
 function signTexture(text: string) {
@@ -216,6 +258,9 @@ function buildPole(world: THREE.Group, p: PoleNode) {
     box(g, 0.1, 0.18, 0.1, mat(0xe5e7eb), o, POLE_H - 0.05, 0),
   );
 
+  // Dudukan klem gantung kabel pada setiap tiang
+  box(g, 0.34, 0.14, 0.34, mat(0x334155), 0, 4.6, 0);
+
   if (p.hasOdp) {
     box(g, 0.55, 0.75, 0.3, mat(0x111827), 0, 3.6, 0.3);
     box(g, 0.3, 0.1, 0.04, mat(0x22d3ee, 1), 0, 3.75, 0.47);
@@ -226,7 +271,7 @@ function buildPole(world: THREE.Group, p: PoleNode) {
 
   add(
     g,
-    new THREE.CylinderGeometry(0.9, 0.9, POLE_H, 8),
+    new THREE.CylinderGeometry(1.05, 1.05, POLE_H, 8),
     new THREE.MeshBasicMaterial({ visible: false }),
     0,
     POLE_H / 2,
@@ -385,18 +430,8 @@ function backboneLinks(poles: PoleNode[]) {
   return [...links.values()];
 }
 
-function buildStreets(world: THREE.Group, occupied: XZ[]) {
-  const clear = (axis: 'x' | 'z') => {
-    const cands = [-18, -15, -12, -9, -6, 6, 9, 12, 15, 18].map(
-      (o) => NOC_COORDINATES[axis] + o,
-    );
-    const gap = (v: number) =>
-      Math.min(99, ...occupied.map((o) => Math.abs(o[axis] - v)));
-    return cands.reduce((a, b) => (gap(b) > gap(a) ? b : a));
-  };
-
-  const rx = clear('x');
-  const rz = clear('z');
+function buildStreets(world: THREE.Group, streets: { rx: number; rz: number }, occupied: XZ[]) {
+  const { rx, rz } = streets;
   const asphalt = mat(0x33363d);
   const walk = mat(0xbdb6a8);
   const line = mat(0xfde68a, 0.2);
@@ -750,11 +785,14 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     disposeTree(c.world);
     c.anims = [];
 
-    buildStreets(c.world, [
+    const occupied = [
       NOC_COORDINATES,
       ...poles.map(xz),
       ...customers.map(xz),
-    ]);
+    ];
+    const streets = getStreetAxes(occupied);
+
+    buildStreets(c.world, streets, occupied);
     buildNoc(c.world, company?.companyName ?? 'Juragan ISP', c.anims);
     poles.forEach((p) => buildPole(c.world, p));
     customers.forEach((h, i) => buildHouse(c.world, h, i, c.anims));
@@ -773,15 +811,26 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
 
     const byId = new Map(poles.map((p) => [p.id, p]));
     customers.forEach((h) => {
-      const pts = (h.cablePathPoleIds ?? []).flatMap((id) => {
-        const p = byId.get(id);
-        return p ? [top(p, 4.6)] : [];
-      });
-      if (!pts.length) return;
+      // Sembunyikan kabel lama pelanggan saat sedang dirapikan agar pratinjau jalur baru jelas
+      if (cablingModeActive && h.id === selectedCustomerId) return;
 
+      const poleObjs = (h.cablePathPoleIds ?? []).flatMap((id) => {
+        const p = byId.get(id);
+        return p ? [p] : [];
+      });
+      if (!poleObjs.length) return;
+
+      const pts = poleObjs.map((p) => top(p, 4.6));
       const size = houseSize(h.segment as string);
-      const end = V(xz(h).x, size.h * 0.95, xz(h).z);
+      const housePt = xz(h);
+      const end = V(housePt.x, size.h * 0.95, housePt.z);
       const status = h.status as string;
+      const lastPole = poleObjs[poleObjs.length - 1];
+      const crossesRoad = segmentCrossesStreet(xz(lastPole), housePt, streets);
+
+      poleObjs.forEach((p) =>
+        buildPoleHanger(c.world, p, crossesRoad ? 0xf97316 : 0x38bdf8),
+      );
 
       if (status === 'outage_cable') {
         const last = pts[pts.length - 1];
@@ -796,14 +845,17 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
           1,
           1,
         );
+      } else if (crossesRoad) {
+        // Tandai kabel yang masih melintang di atas jalan raya dengan warna oranye peringatan
+        cable(c.world, [...pts, end], 0xf97316, 0.05, 1.1, 0.85);
       } else {
         const working = ['cabling', 'opm_check', 'mikrotik_setup'].includes(
           status,
         );
-        cable(c.world, [...pts, end], working ? 0xfacc15 : 0x0ea5e9, 0.035, 0.9);
+        cable(c.world, [...pts, end], working ? 0xfacc15 : 0x0ea5e9, 0.04, 0.75);
       }
     });
-  }, [company?.companyName, poles, customers]);
+  }, [company?.companyName, poles, customers, cablingModeActive, selectedCustomerId]);
 
   useEffect(() => {
     if (!cablingModeActive) setHover(null);
@@ -814,9 +866,16 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     if (!c) return;
     disposeTree(c.overlay);
 
+    const occupied = [
+      NOC_COORDINATES,
+      ...poles.map(xz),
+      ...customers.map(xz),
+    ];
+    const streets = getStreetAxes(occupied);
+
     const find = (s: Pick) =>
       (s.type === 'pole' ? poles : customers).find((o) => o.id === s.id);
-    const ring = (s: Pick, color: number, radius: number) => {
+    const ring = (s: Pick, color: number, radius: number, y = 0.2) => {
       const o = find(s);
       if (!o) return;
       const m = add(
@@ -824,7 +883,7 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
         new THREE.TorusGeometry(radius, 0.1, 8, 40),
         mat(color, 1),
         xz(o).x,
-        0.2,
+        y,
         xz(o).z,
       );
       m.rotation.x = Math.PI / 2;
@@ -837,10 +896,27 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
 
     if (!cablingModeActive) return;
 
-    const pts = draftPolePath.flatMap((id) => {
-      const o = find({ type: 'pole', id });
-      return o ? [V(xz(o).x, POLE_H + 0.15, xz(o).z)] : [];
+    // Sorot semua tiang terbuka agar pemain mudah mengetuk untuk menggantung kabel
+    poles.forEach((p) => {
+      if (!p.unlocked) return;
+      const inPath = draftPolePath.includes(p.id);
+      ring(
+        { type: 'pole', id: p.id },
+        inPath ? 0x4ade80 : p.hasOdp ? 0x22d3ee : 0xfacc15,
+        inPath ? 1.25 : 0.95,
+        0.18,
+      );
+      if (inPath) {
+        buildPoleHanger(c.overlay, p, 0x4ade80);
+      }
     });
+
+    const draftPoleObjs = draftPolePath.flatMap((id) => {
+      const o = poles.find((p) => p.id === id);
+      return o ? [o] : [];
+    });
+
+    const pts = draftPoleObjs.map((o) => V(xz(o).x, 4.65, xz(o).z));
 
     const to: Pick | null =
       hover ??
@@ -850,15 +926,25 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
           ? { type: 'pole', id: selectedPoleId }
           : null);
 
+    let previewCrossesRoad = false;
     const dest = to && find(to);
     if (dest && pts.length && !(to.type === 'pole' && draftPolePath.includes(to.id))) {
+      const lastPole = draftPoleObjs[draftPoleObjs.length - 1];
+      previewCrossesRoad = segmentCrossesStreet(xz(lastPole), xz(dest), streets);
       pts.push(
-        V(xz(dest).x, to.type === 'pole' ? POLE_H + 0.15 : 2.5, xz(dest).z),
+        V(xz(dest).x, to.type === 'pole' ? 4.65 : 2.5, xz(dest).z),
       );
-      ring(to, 0xfacc15, to.type === 'pole' ? 1.3 : 2.9);
+      ring(to, previewCrossesRoad ? 0xf97316 : 0x4ade80, to.type === 'pole' ? 1.3 : 2.9);
     }
 
-    cable(c.overlay, pts, 0xfde047, 0.09, 0.45, 1);
+    cable(
+      c.overlay,
+      pts,
+      previewCrossesRoad ? 0xf97316 : 0x4ade80,
+      0.085,
+      0.55,
+      1,
+    );
   }, [
     hover,
     selectedPoleId,
