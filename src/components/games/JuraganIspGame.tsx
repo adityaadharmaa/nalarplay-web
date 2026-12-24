@@ -849,6 +849,49 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   };
 
   /* Layar Setup Perusahaan (senada dengan tema NalarSpace) */
+  const streets = useMemo(
+    () =>
+      getStreetAxes([
+        NOC_COORDINATES,
+        ...game.poles.map(pos),
+        ...game.customers.map(pos),
+      ]),
+    [game.poles, game.customers],
+  );
+
+  const checkRouteTidy = useCallback(
+    (c: Customer, poleIds: string[]) => {
+      if (!poleIds.length) {
+        return { tidy: false, crossesRoad: false, tooFar: false, reason: 'Belum ada tiang dipilih' };
+      }
+      const lastPole = game.poles.find((p) => p.id === poleIds[poleIds.length - 1]);
+      if (!lastPole) {
+        return { tidy: false, crossesRoad: false, tooFar: false, reason: 'Tiang tidak ditemukan' };
+      }
+      const crossesRoad = segmentCrossesStreet(pos(lastPole), pos(c), streets);
+      const dropSpanUnits = Math.hypot(pos(lastPole).x - pos(c).x, pos(lastPole).z - pos(c).z);
+      const tooFar = dropSpanUnits > 14.5;
+      if (crossesRoad) {
+        return {
+          tidy: false,
+          crossesRoad: true,
+          tooFar,
+          reason: 'Melintang di atas jalan raya! Gantung ke tiang di sisi jalan rumah.',
+        };
+      }
+      if (tooFar) {
+        return {
+          tidy: false,
+          crossesRoad: false,
+          tooFar: true,
+          reason: 'Bentangan terlalu jauh! Gantungkan dulu di tiang terdekat rumah.',
+        };
+      }
+      return { tidy: true, crossesRoad: false, tooFar: false, reason: 'Rapi digantung di tiang ✓' };
+    },
+    [game.poles, streets],
+  );
+
   if (loading) {
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-[#5EA7C4] text-[#0B1E22]">
@@ -958,48 +1001,6 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
 
   const perf = performanceOf(game);
 
-  const streets = useMemo(
-    () =>
-      getStreetAxes([
-        NOC_COORDINATES,
-        ...game.poles.map(pos),
-        ...game.customers.map(pos),
-      ]),
-    [game.poles, game.customers],
-  );
-
-  const checkRouteTidy = useCallback(
-    (c: Customer, poleIds: string[]) => {
-      if (!poleIds.length) {
-        return { tidy: false, crossesRoad: false, tooFar: false, reason: 'Belum ada tiang dipilih' };
-      }
-      const lastPole = game.poles.find((p) => p.id === poleIds[poleIds.length - 1]);
-      if (!lastPole) {
-        return { tidy: false, crossesRoad: false, tooFar: false, reason: 'Tiang tidak ditemukan' };
-      }
-      const crossesRoad = segmentCrossesStreet(pos(lastPole), pos(c), streets);
-      const dropSpanUnits = Math.hypot(pos(lastPole).x - pos(c).x, pos(lastPole).z - pos(c).z);
-      const tooFar = dropSpanUnits > 14.5;
-      if (crossesRoad) {
-        return {
-          tidy: false,
-          crossesRoad: true,
-          tooFar,
-          reason: 'Melintang di atas jalan raya! Gantung ke tiang di sisi jalan rumah.',
-        };
-      }
-      if (tooFar) {
-        return {
-          tidy: false,
-          crossesRoad: false,
-          tooFar: true,
-          reason: 'Bentangan terlalu jauh! Gantungkan dulu di tiang terdekat rumah.',
-        };
-      }
-      return { tidy: true, crossesRoad: false, tooFar: false, reason: 'Rapi digantung di tiang ✓' };
-    },
-    [game.poles, streets],
-  );
 
   const buildAutoTidyPath = useCallback(
     (c: Customer): string[] => {
