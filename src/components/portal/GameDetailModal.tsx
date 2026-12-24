@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { BookOpen, Car, Gamepad2, Heart, Image as ImageIcon, Play, Rocket, Sparkles, X } from 'lucide-react';
+import { BookOpen, Car, Gamepad2, Heart, Image as ImageIcon, Play, Rocket, Sparkles, X , Wifi } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import type { GameItem } from '@/types/portal';
 
@@ -165,10 +165,30 @@ export function PortalCatalogSection({
   status: 'active',
 };
 
+const JURAGAN_ISP_BUILTIN_META: PortalGameMeta = {
+  slug: 'juragan-isp',
+  title: 'Juragan ISP: Fiber Tycoon 3D',
+  tagline: 'Bangun jaringan RT/RW Net & fiber optik dari tiang ODP hingga router pelanggan!',
+  category: 'Simulasi Bisnis',
+  description:
+    'Rintis bisnis penyedia layanan internet rumahan dari nol! Tarik kabel dropcore antar tiang listrik 3D, ukur redaman optik pakai OPM & fusion splicer, krimping kabel LAN T568B, konfigurasi PPPoE/Queue di Mini-Winbox MikroTik, dan hadapi beban jam sibuk.',
+  how_to_play: [
+    'Beri nama perusahaan ISP dan pilih warna brand untuk memulai dengan modal awal Rp 2.500.000.',
+    'Pilih calon pelanggan di tab Tiket & Pelanggan, ketuk Tarik kabel, lalu pilih tiang ODP terbuka dan rumah pelanggan (tinggi minimal 4,5 m).',
+    'Periksa redaman optik di OPM (lakukan Fusion Splicing jika redaman buruk < -24,5 dBm).',
+    'Selesaikan krimping kabel LAN standar T568B dan konfigurasi PPPoE, Simple Queue, serta Channel Wi-Fi di Mini-Winbox agar pelanggan aktif.',
+  ],
+  screenshots: [],
+  status: 'active',
+};
+
 const baseMerged: PortalGameMeta[] = [...remoteGames, ...extraPublishedMetas];
-  const mergedRemoteGames: PortalGameMeta[] = baseMerged.some((g) => g.slug === 'nalar-space')
+  const withNalarSpace: PortalGameMeta[] = baseMerged.some((g) => g.slug === 'nalar-space')
     ? baseMerged
     : [...baseMerged, NALAR_SPACE_BUILTIN_META];
+  const mergedRemoteGames: PortalGameMeta[] = withNalarSpace.some((g) => g.slug === 'juragan-isp')
+    ? withNalarSpace
+    : [...withNalarSpace, JURAGAN_ISP_BUILTIN_META];
 
   const visibleEntries =
     loaded && mergedRemoteGames.length > 0
@@ -224,6 +244,8 @@ const baseMerged: PortalGameMeta[] = [...remoteGames, ...extraPublishedMetas];
               <Car className="h-7 w-7" />
             ) : game.slug === 'nalar-space' ? (
               <Rocket className="h-7 w-7" />
+            ) : game.slug === 'juragan-isp' ? (
+              <Wifi className="h-7 w-7" />
             ) : (
               <Gamepad2 className="h-7 w-7" />
             )}

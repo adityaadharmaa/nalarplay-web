@@ -35,6 +35,7 @@ import {
 import dynamic from 'next/dynamic';
 const JuraganOjolGame = dynamic(() => import('@/components/games/JuraganOjolGame'), { ssr: false });
 const NalarSpaceGame = dynamic(() => import('@/components/games/NalarSpaceGame'), { ssr: false });
+const JuraganIspGame = dynamic(() => import('@/components/games/JuraganIspGame'), { ssr: false });
 import { usePortal } from '@/hooks/usePortal';
 import type { GameItem } from '@/types/portal';
 
@@ -418,6 +419,20 @@ export default function NalarPlayPortal() {
             // Fallback ke hook lokal
           }
           return spendPortalCoins(amount, reason);
+        }}
+      />
+    );
+  }
+
+  if (activeGame?.slug === 'juragan-isp') {
+    return (
+      <JuraganIspGame
+        onBack={() => {
+          localStorage.removeItem('nalarplay_persist_game');
+          setActiveGame(null);
+        }}
+        onCoinsEarned={(coins) => {
+          setCoinsOverride(activeCoins + coins);
         }}
       />
     );
