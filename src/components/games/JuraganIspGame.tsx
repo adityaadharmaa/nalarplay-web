@@ -892,6 +892,37 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     [game.poles, streets],
   );
 
+  const buildAutoTidyPath = useCallback(
+    (c: Customer): string[] => {
+      const unlocked = game.poles.filter((p) => p.unlocked);
+      if (!unlocked.length) return [];
+      const cPos = pos(c);
+      // Pilih tiang terbuka terdekat di sisi jalan yang sama dengan rumah pelanggan
+      const sameSide = unlocked.filter((p) => !segmentCrossesStreet(pos(p), cPos, streets));
+      const pool = sameSide.length ? sameSide : unlocked;
+      const nearest = pool.reduce((best, p) => {
+        const dP = Math.hypot(pos(p).x - cPos.x, pos(p).z - cPos.z);
+        const dB = Math.hypot(pos(best).x - cPos.x, pos(best).z - cPos.z);
+        return dP < dB ? p : best;
+      });
+
+      // Telusuri rantai tiang dari ODP sumber ke tiang terdekat rumah
+      const byId = new Map(unlocked.map((p) => [p.id, p]));
+      const chain: string[] = [nearest.id];
+      let cur: Pole | undefined = nearest;
+      const visited = new Set<string>([nearest.id]);
+      while (cur && !cur.hasOdp && cur.connectedFromPoleId) {
+        const parentPole = byId.get(cur.connectedFromPoleId);
+        if (!parentPole || visited.has(parentPole.id)) break;
+        visited.add(parentPole.id);
+        chain.unshift(parentPole.id);
+        cur = parentPole;
+      }
+      return chain;
+    },
+    [game.poles, streets],
+  );
+
   if (loading) {
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-[#5EA7C4] text-[#0B1E22]">
@@ -1002,36 +1033,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   const perf = performanceOf(game);
 
 
-  const buildAutoTidyPath = useCallback(
-    (c: Customer): string[] => {
-      const unlocked = game.poles.filter((p) => p.unlocked);
-      if (!unlocked.length) return [];
-      const cPos = pos(c);
-      // Pilih tiang terbuka terdekat di sisi jalan yang sama dengan rumah pelanggan
-      const sameSide = unlocked.filter((p) => !segmentCrossesStreet(pos(p), cPos, streets));
-      const pool = sameSide.length ? sameSide : unlocked;
-      const nearest = pool.reduce((best, p) => {
-        const dP = Math.hypot(pos(p).x - cPos.x, pos(p).z - cPos.z);
-        const dB = Math.hypot(pos(best).x - cPos.x, pos(best).z - cPos.z);
-        return dP < dB ? p : best;
-      });
 
-      // Telusuri rantai tiang dari ODP sumber ke tiang terdekat rumah
-      const byId = new Map(unlocked.map((p) => [p.id, p]));
-      const chain: string[] = [nearest.id];
-      let cur: Pole | undefined = nearest;
-      const visited = new Set<string>([nearest.id]);
-      while (cur && !cur.hasOdp && cur.connectedFromPoleId) {
-        const parentPole = byId.get(cur.connectedFromPoleId);
-        if (!parentPole || visited.has(parentPole.id)) break;
-        visited.add(parentPole.id);
-        chain.unshift(parentPole.id);
-        cur = parentPole;
-      }
-      return chain;
-    },
-    [game.poles, streets],
-  );
   const WeatherIcon =
     game.weather === 'cerah' ? Sun : game.weather === 'mendung' ? Cloud : CloudLightning;
 
