@@ -1,6 +1,14 @@
 export type WeatherType = 'cerah' | 'mendung' | 'hujan_badai';
 
-export type SubscriptionPlanId = 'basic_15' | 'family_30' | 'gamer_50' | 'bisnis_100';
+export type RegionId = 'kota_utama' | 'kawasan_villa';
+
+export type SubscriptionPlanId =
+  | 'basic_15'
+  | 'family_30'
+  | 'gamer_50'
+  | 'bisnis_100'
+  | 'dedicated_300'
+  | 'dedicated_1000';
 
 export interface SubscriptionPlan {
   id: SubscriptionPlanId;
@@ -10,11 +18,13 @@ export interface SubscriptionPlan {
   installFee: number;
   minReputation: number;
   description: string;
+  isB2B?: boolean;
 }
 
 export interface PoleNode {
   id: string;
   label: string;
+  regionId?: RegionId;
   x: number;
   z: number;
   hasOdp: boolean;
@@ -35,7 +45,13 @@ export type CustomerHouseStatus =
   | 'outage_device'   // Gangguan indoor (LAN digigit tikus / router ter-reset / petir)
   | 'upsell_pending'; // Pelanggan minta tambah router lantai 2 + tarik kabel LAN
 
-export type HouseSegment = 'rumah_biasa' | 'rumah_tingkat' | 'kos_kosan' | 'kafe_ruko';
+export type HouseSegment =
+  | 'rumah_biasa'
+  | 'rumah_tingkat'
+  | 'kos_kosan'
+  | 'kafe_ruko'
+  | 'villa_hotel'
+  | 'tower_bts';
 
 export type OutageReason =
   | 'kabel_tersangkut_truk'
@@ -70,7 +86,7 @@ export interface LanCrimpingTask {
   purpose: 'router_lantai_2' | 'pc_gaming' | 'perbaikan_tikus';
   cableLengthMeters: number;
   currentStep: 'strip' | 'sort' | 'trim' | 'crimp' | 'test';
-  stripScore: number; // 0-100 (< 50 = tembaga tergores, harus potong ulang)
+  stripScore: number;
   wireOrder: T568BWireColor[];
   trimAligned: boolean;
   crimped: boolean;
@@ -99,6 +115,7 @@ export interface CustomerHouse {
   id: string;
   name: string;
   addressLabel: string;
+  regionId?: RegionId;
   segment: HouseSegment;
   x: number;
   z: number;
@@ -106,9 +123,10 @@ export interface CustomerHouse {
   status: CustomerHouseStatus;
   satisfaction: number; // 0-100
   cablePathPoleIds: string[];
+  backupCablePathPoleIds?: string[];
   cableLengthMeters: number;
-  cableSagHeight: number; // aman >= 4.5m di atas jalan
-  attenuationDbm: number; // sehat: -15.0 s/d -24.5, LOS merah: < -27.0
+  cableSagHeight: number;
+  attenuationDbm: number;
   needsLanCrimping: boolean;
   lanCableReady: boolean;
   hasSecondRouter: boolean;
@@ -116,6 +134,9 @@ export interface CustomerHouse {
   wifiChannel: 1 | 6 | 11;
   outageReason: OutageReason;
   rewardBonus: number;
+  isDedicatedB2B?: boolean;
+  slaUptime?: number;
+  faultDistanceMeters?: number;
 }
 
 export interface InventoryStock {
@@ -129,16 +150,16 @@ export interface InventoryStock {
 
 export interface NocUpgrades {
   upstreamMbps: number;
-  oltLevel: number;        // 1-4
-  upsBackupLevel: number;  // 0-3
-  technicianCount: number; // 0-3
+  oltLevel: number;
+  upsBackupLevel: number;
+  technicianCount: number;
 }
 
 export interface IspCompanyProfile {
   companyName: string;
   pppoeDomain: string;
   brandColor: string;
-  reputation: number; // 0-100
+  reputation: number;
 }
 
 export interface GameNotificationLog {
@@ -161,13 +182,23 @@ export interface ShopItemSpec {
   maxLevel?: number;
 }
 
+export interface MarketingCampaignState {
+  freeInstallDaysLeft: number;
+  speedBoostDaysLeft: number;
+  rivalSharePct: number;
+  rivalName: string;
+}
+
 export interface JuraganIspSaveState {
   version: number;
   company: IspCompanyProfile | null;
   cash: number;
   day: number;
-  hour: number; // 0-23 (19-22 = jam sibuk)
+  hour: number;
   weather: WeatherType;
+  activeRegion?: RegionId;
+  villaBranchUnlocked?: boolean;
+  marketing?: MarketingCampaignState;
   poles: PoleNode[];
   customers: CustomerHouse[];
   inventory: InventoryStock;

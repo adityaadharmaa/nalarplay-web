@@ -2,23 +2,17 @@
 
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Check, Flame, RotateCcw, Scissors, Sparkles, X, Zap } from 'lucide-react';
+import { Check, Crosshair, Flame, RotateCcw, Scissors, Sparkles, X, Zap } from 'lucide-react';
 
 export interface FusionSplicingModalProps {
   customerName: string;
   currentDbm: number;
+  faultDistanceMeters?: number;
   onComplete: (newDbm: number) => void;
   onClose: () => void;
 }
 
-type SpliceStep = 'strip_clean' | 'cleave' | 'arc_splice' | 'done';
-
-const SPLICE_STEPS: { key: SpliceStep; label: string }[] = [
-  { key: 'strip_clean', label: '1. Kupas & Alkohol' },
-  { key: 'cleave', label: '2. Fiber Cleaver' },
-  { key: 'arc_splice', label: '3. ARC Splicer' },
-  { key: 'done', label: '4. Hasil OPM' },
-];
+type SpliceStep = 'otdr_scan' | 'strip_clean' | 'cleave' | 'arc_splice' | 'done';
 
 function createMatTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -56,7 +50,7 @@ function createMatTexture(): THREE.CanvasTexture {
 
   ctx.fillStyle = 'rgba(226, 252, 239, 0.72)';
   ctx.font = 'bold 22px monospace';
-  ctx.fillText('FTTH FUSION SPLICING STATION • CORE ALIGNMENT', 48, 68);
+  ctx.fillText('FTTH OTDR & FUSION SPLICING WORKBENCH', 48, 68);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.anisotropy = 4;
@@ -66,20 +60,47 @@ function createMatTexture(): THREE.CanvasTexture {
 export function FusionSplicingModal({
   customerName,
   currentDbm,
+  faultDistanceMeters,
   onComplete,
   onClose,
 }: FusionSplicingModalProps) {
+  const hasOtdrFault = typeof faultDistanceMeters === 'number' && faultDistanceMeters > 0;
+  const targetMeter = faultDistanceMeters ?? 45;
+
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const [step, setStep] = useState<SpliceStep>('strip_clean');
+  const [step, setStep] = useState<SpliceStep>(hasOtdrFault ? 'otdr_scan' : 'strip_clean');
+  const [otdrCursor, setOtdrCursor] = useState<number>(20);
   const [arcFiring, setArcFiring] = useState(false);
   const [finalDbm] = useState(() => Number(-(17.6 + Math.random() * 1.4).toFixed(1)));
-  const [hint, setHint] = useState(
-    `Redaman awal buruk (${currentDbm.toFixed(1)} dBm). Kupas jaket dropcore & usap alkohol.`,
+  const [hint, setHint] = useState(() =>
+    hasOtdrFault
+      ? `Kabel LOS merah (${currentDbm.toFixed(1)} dBm)! Geser kursor OTDR ke lonjakan pantulan titik putus.`
+      : `Redaman awal buruk (${currentDbm.toFixed(1)} dBm). Kupas jaket dropcore & usap alkohol.`,
   );
 
+  const otdrDelta = Math.abs(otdrCursor - targetMeter);
+  const otdrLocked = otdrDelta <= 3;
+
+  const stepsList: { key: SpliceStep; label: string }[] = hasOtdrFault
+    ? [
+        { key: 'otdr_scan', label: '1. Lacak OTDR' },
+        { key: 'strip_clean', label: '2. Kupas' },
+        { key: 'cleave', label: '3. Cleaver' },
+        { key: 'arc_splice', label: '4. ARC Splice' },
+        { key: 'done', label: '5. Hasil OPM' },
+      ]
+    : [
+        { key: 'strip_clean', label: '1. Kupas & Alkohol' },
+        { key: 'cleave', label: '2. Fiber Cleaver' },
+        { key: 'arc_splice', label: '3. ARC Splicer' },
+        { key: 'done', label: '4. Hasil OPM' },
+      ];
+
   const animRef = useRef({
-    step: 'strip_clean' as SpliceStep,
+    step,
     arcFiring: false,
+    otdrCursor: 20,
+    targetMeter,
     camYaw: 0,
     camPitch: 0.72,
     camDist: 7.2,
@@ -88,7 +109,8 @@ export function FusionSplicingModal({
   useEffect(() => {
     animRef.current.step = step;
     animRef.current.arcFiring = arcFiring;
-  }, [step, arcFiring]);
+    animRef.current.otdrCursor = otdrCursor;
+  }, [step, arcFiring, otdrCursor]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -117,7 +139,6 @@ export function FusionSplicingModal({
     dir.castShadow = true;
     scene.add(dir);
 
-    // Meja & Cutting Mat
     const desk = new THREE.Mesh(
       new THREE.BoxGeometry(18, 0.5, 14),
       new THREE.MeshStandardMaterial({ color: '#B8895A', roughness: 0.78 }),
@@ -134,10 +155,10 @@ export function FusionSplicingModal({
     mat.receiveShadow = true;
     scene.add(mat);
 
-    // Mesin Fusion Splicer (Kuning-Hitam khas FTTH)
+    // Mesin Fusion Splicer / OTDR Analyzer
     const splicerGroup = new THREE.Group();
     const body = new THREE.Mesh(
-      new THREE.BoxGeometry(2.5, 0.95, 2.0),
+      new THREE.BoxGeometry(2.6, 0.95, 2.0),
       new THREE.MeshStandardMaterial({ color: '#EAB308', roughness: 0.38 }),
     );
     body.position.y = 0.5;
@@ -151,21 +172,19 @@ export function FusionSplicingModal({
     darkDeck.position.set(0, 1.0, -0.15);
     splicerGroup.add(darkDeck);
 
-    // Layar Mikroskop Splicer
     const screenCanvas = document.createElement('canvas');
     screenCanvas.width = 256;
     screenCanvas.height = 128;
     const sCtx = screenCanvas.getContext('2d')!;
     const screenTex = new THREE.CanvasTexture(screenCanvas);
     const screenMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.45, 0.72),
+      new THREE.PlaneGeometry(1.55, 0.78),
       new THREE.MeshBasicMaterial({ map: screenTex }),
     );
-    screenMesh.position.set(0, 1.03, 0.52);
+    screenMesh.position.set(0, 1.05, 0.52);
     screenMesh.rotation.x = -0.95;
     splicerGroup.add(screenMesh);
 
-    // Tutup pelindung angin (Wind Protector Lid)
     const lidPivot = new THREE.Group();
     lidPivot.position.set(0, 1.06, -0.75);
     const lidMesh = new THREE.Mesh(
@@ -176,7 +195,6 @@ export function FusionSplicingModal({
     lidPivot.add(lidMesh);
     splicerGroup.add(lidPivot);
 
-    // Cahaya busur listrik ARC
     const arcLight = new THREE.PointLight('#38BDF8', 0, 5);
     arcLight.position.set(0, 1.18, -0.15);
     splicerGroup.add(arcLight);
@@ -192,7 +210,6 @@ export function FusionSplicingModal({
     splicerGroup.position.set(0, 0.03, -0.35);
     scene.add(splicerGroup);
 
-    // Kabel Dropcore Kiri & Pigtail Kanan
     const cableMat = new THREE.MeshStandardMaterial({ color: '#0F172A', roughness: 0.5 });
     const glassMat = new THREE.MeshStandardMaterial({
       color: '#38BDF8',
@@ -220,7 +237,6 @@ export function FusionSplicingModal({
     rightCore.position.set(0.62, 1.08, -0.5);
     scene.add(rightCore);
 
-    // Precision Fiber Cleaver di depan kiri meja
     const cleaverGroup = new THREE.Group();
     const cleaverBase = new THREE.Mesh(
       new THREE.BoxGeometry(1.3, 0.28, 1.1),
@@ -236,7 +252,6 @@ export function FusionSplicingModal({
     cleaverGroup.position.set(-2.5, 0.03, 1.45);
     scene.add(cleaverGroup);
 
-    // Botol Alkohol & OPM di kanan meja
     const bottle = new THREE.Mesh(
       new THREE.CylinderGeometry(0.32, 0.32, 0.9, 16),
       new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.3 }),
@@ -244,7 +259,6 @@ export function FusionSplicingModal({
     bottle.position.set(2.8, 0.48, 1.35);
     scene.add(bottle);
 
-    // Drag camera
     let isDragging = false;
     let prevX = 0;
     let prevY = 0;
@@ -289,39 +303,65 @@ export function FusionSplicingModal({
       rafId = requestAnimationFrame(animate);
       const st = animRef.current;
 
-      // Update layar mikroskop splicer
       sCtx.fillStyle = '#041214';
       sCtx.fillRect(0, 0, 256, 128);
       sCtx.strokeStyle = 'rgba(100, 247, 184, 0.25)';
       sCtx.strokeRect(8, 8, 240, 112);
 
-      const gap = st.step === 'done' ? 0 : st.step === 'arc_splice' ? 6 : 26;
-      const yOffset = st.step === 'strip_clean' ? 14 : st.step === 'cleave' ? 5 : 0;
-      sCtx.fillStyle = '#38BDF8';
-      sCtx.fillRect(24, 56 - yOffset, 104 - gap, 14);
-      sCtx.fillRect(128 + gap, 56 + yOffset, 104 - gap, 14);
+      if (st.step === 'otdr_scan') {
+        // Grafik pantulan laser OTDR 1550nm
+        const faultX = 24 + (st.targetMeter / 120) * 204;
+        const cursorX = 24 + (st.otdrCursor / 120) * 204;
 
-      sCtx.fillStyle = st.step === 'done' ? '#4ADE80' : '#FBBF24';
-      sCtx.font = 'bold 15px monospace';
-      sCtx.fillText(
-        st.step === 'done'
-          ? `LOSS: 0.02 dB | ${finalDbm} dBm`
-          : st.arcFiring
-            ? 'ARC DISCHARGE...'
-            : 'X/Y CORE ALIGNMENT',
-        22,
-        28,
-      );
+        sCtx.strokeStyle = '#38BDF8';
+        sCtx.lineWidth = 2.5;
+        sCtx.beginPath();
+        sCtx.moveTo(24, 42);
+        sCtx.lineTo(faultX - 4, 52);
+        sCtx.lineTo(faultX, 24);
+        sCtx.lineTo(faultX + 5, 108);
+        sCtx.lineTo(228, 112);
+        sCtx.stroke();
+
+        // Garis kursor pemain
+        const locked = Math.abs(st.otdrCursor - st.targetMeter) <= 3;
+        sCtx.strokeStyle = locked ? '#4ADE80' : '#FACC15';
+        sCtx.lineWidth = 2;
+        sCtx.beginPath();
+        sCtx.moveTo(cursorX, 16);
+        sCtx.lineTo(cursorX, 114);
+        sCtx.stroke();
+
+        sCtx.fillStyle = locked ? '#4ADE80' : '#FBBF24';
+        sCtx.font = 'bold 13px monospace';
+        sCtx.fillText(`OTDR 1550nm • KURSOR: ${st.otdrCursor}m`, 18, 22);
+      } else {
+        const gap = st.step === 'done' ? 0 : st.step === 'arc_splice' ? 6 : 26;
+        const yOffset = st.step === 'strip_clean' ? 14 : st.step === 'cleave' ? 5 : 0;
+        sCtx.fillStyle = '#38BDF8';
+        sCtx.fillRect(24, 56 - yOffset, 104 - gap, 14);
+        sCtx.fillRect(128 + gap, 56 + yOffset, 104 - gap, 14);
+
+        sCtx.fillStyle = st.step === 'done' ? '#4ADE80' : '#FBBF24';
+        sCtx.font = 'bold 15px monospace';
+        sCtx.fillText(
+          st.step === 'done'
+            ? `LOSS: 0.02 dB | ${finalDbm} dBm`
+            : st.arcFiring
+              ? 'ARC DISCHARGE...'
+              : 'X/Y CORE ALIGNMENT',
+          22,
+          28,
+        );
+      }
       screenTex.needsUpdate = true;
 
-      // Tutup lid saat arc firing
       const targetLidRot = st.arcFiring ? 0 : -1.15;
       lidPivot.rotation.x += (targetLidRot - lidPivot.rotation.x) * 0.18;
 
       arcCore.visible = st.arcFiring;
       arcLight.intensity = st.arcFiring ? 4.5 + Math.random() * 2 : 0;
 
-      // Posisi inti serat bertemu saat selesai
       const coreX = st.step === 'done' ? 0.56 : 0.68;
       leftCore.position.x += (-coreX - leftCore.position.x) * 0.14;
       rightCore.position.x += (coreX - rightCore.position.x) * 0.14;
@@ -366,12 +406,13 @@ export function FusionSplicingModal({
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#162426] text-white select-none">
-      {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0B1E22] px-3.5 py-2.5 pt-[max(0.65rem,env(safe-area-inset-top))]">
         <div>
           <div className="flex items-center gap-1.5 text-xs font-black text-[#FACC15]">
             <Flame size={14} />
-            <span>MEJA KERJA 3D • FUSION SPLICING</span>
+            <span>
+              {hasOtdrFault ? 'MEJA KERJA 3D • OTDR & SPLICING' : 'MEJA KERJA 3D • FUSION SPLICING'}
+            </span>
           </div>
           <div className="text-[11px] font-semibold text-slate-300">
             {customerName} • Redaman Awal: {currentDbm.toFixed(1)} dBm
@@ -387,10 +428,13 @@ export function FusionSplicingModal({
         </button>
       </div>
 
-      {/* Stepper */}
-      <div className="grid grid-cols-4 gap-1 bg-[#0F262B] px-3 py-2">
-        {SPLICE_STEPS.map((s, idx) => {
-          const activeIdx = SPLICE_STEPS.findIndex((x) => x.key === step);
+      <div
+        className={`grid gap-1 bg-[#0F262B] px-3 py-2 ${
+          stepsList.length === 5 ? 'grid-cols-5' : 'grid-cols-4'
+        }`}
+      >
+        {stepsList.map((s, idx) => {
+          const activeIdx = stepsList.findIndex((x) => x.key === step);
           const done = idx < activeIdx;
           const active = idx === activeIdx;
           return (
@@ -410,13 +454,14 @@ export function FusionSplicingModal({
         })}
       </div>
 
-      {/* Viewport 3D */}
       <div className="relative flex-1 overflow-hidden">
         <div ref={mountRef} className="h-full w-full touch-none" />
 
         <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-2">
           <div className="rounded-xl border border-white/15 bg-[#0B1E22]/85 px-3 py-2 text-[11px] backdrop-blur-sm">
             <div className="font-black text-[#FACC15]">
+              {step === 'otdr_scan' &&
+                `OTDR Locator • Kursor ${otdrCursor}m ${otdrLocked ? '(TITIK PUTUS TERKUNCI!)' : ''}`}
               {step === 'strip_clean' && 'Fiber Stripper & Alkohol 99%'}
               {step === 'cleave' && 'Precision Fiber Cleaver'}
               {step === 'arc_splice' && 'Fusion Splicer • Siap Tembak ARC'}
@@ -439,8 +484,51 @@ export function FusionSplicingModal({
         </div>
       </div>
 
-      {/* Tombol Aksi Bawah */}
-      <div className="border-t border-white/10 bg-[#0B1E22] p-3.5 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div className="space-y-2.5 border-t border-white/10 bg-[#0B1E22] p-3.5 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {step === 'otdr_scan' && (
+          <>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOtdrCursor((v) => Math.max(5, v - 1))}
+                className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-black"
+              >
+                -1m
+              </button>
+              <input
+                type="range"
+                min={5}
+                max={120}
+                step={1}
+                value={otdrCursor}
+                onChange={(e) => setOtdrCursor(+e.target.value)}
+                className="flex-1 accent-[#FACC15]"
+              />
+              <button
+                type="button"
+                onClick={() => setOtdrCursor((v) => Math.min(120, v + 1))}
+                className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-black"
+              >
+                +1m
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={!otdrLocked}
+              onClick={() => {
+                setStep('strip_clean');
+                setHint(`Titik putus ditemukan di meter ke-${targetMeter}! Kupas jaket & bersihkan serat.`);
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#64F7B8] py-3.5 text-sm font-black text-[#0B1E22] active:scale-95 disabled:opacity-40"
+            >
+              <Crosshair size={17} />
+              {otdrLocked
+                ? `Kunci Lokasi Putus (${otdrCursor}m) & Lanjut Kupas`
+                : `Paskan Kursor ke Lonjakan Grafik (${otdrCursor}m)`}
+            </button>
+          </>
+        )}
+
         {step === 'strip_clean' && (
           <button
             type="button"

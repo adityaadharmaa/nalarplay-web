@@ -7,11 +7,13 @@ import type {
   CustomerHouse,
   WeatherType,
   IspCompanyProfile,
+  RegionId,
 } from './types';
 import { NOC_COORDINATES } from './constants';
 
 export interface IspWorld3DCanvasProps {
   company: IspCompanyProfile | null;
+  regionId?: RegionId;
   poles: PoleNode[];
   customers: CustomerHouse[];
   weather: WeatherType;
@@ -142,7 +144,6 @@ function cable(
   );
 }
 
-/** Visual gantungan S-Clamp & gulungan cadangan kabel di tiang */
 function buildPoleHanger(parent: THREE.Object3D, p: PoleNode, color: number) {
   const { x, z } = xz(p);
   const clampBand = new THREE.Mesh(
@@ -169,7 +170,7 @@ function signTexture(text: string) {
   const g = c.getContext('2d')!;
   g.fillStyle = '#0b2233';
   g.fillRect(0, 0, 512, 128);
-  g.font = 'bold 52px sans-serif';
+  g.font = 'bold 46px sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.shadowColor = '#22e5ff';
@@ -198,7 +199,6 @@ function buildNoc(world: THREE.Group, name: string, anims: Anim[]) {
     1.84,
   );
 
-  // Rak server menyala
   box(g, 0.9, 1.7, 0.5, mat(0x1f2937), 1.7, 0.85, 2.1);
   for (let i = 0; i < 10; i++) {
     const led = box(
@@ -214,7 +214,6 @@ function buildNoc(world: THREE.Group, name: string, anims: Anim[]) {
     anims.push((t) => (led.visible = Math.sin(t * 5 + i * 1.7) > -0.5));
   }
 
-  // Menara pemancar
   const steel = mat(0xd9dde3);
   [-0.4, 0.4].forEach((x) =>
     [-0.4, 0.4].forEach((z) => {
@@ -232,8 +231,7 @@ function buildNoc(world: THREE.Group, name: string, anims: Anim[]) {
   for (let y = 4.6; y < 8; y += 1.1) {
     box(g, 0.55, 0.06, 0.55, mat(0xdc2626), -1.5, y, 0);
   }
-  add(g, new THREE.SphereGeometry(0.35, 12, 8), steel, -1.5, 7.4, 0.4).scale.z =
-    0.3;
+  add(g, new THREE.SphereGeometry(0.35, 12, 8), steel, -1.5, 7.4, 0.4).scale.z = 0.3;
   const tip = add(
     g,
     new THREE.SphereGeometry(0.14, 8, 8),
@@ -258,12 +256,21 @@ function buildPole(world: THREE.Group, p: PoleNode) {
     box(g, 0.1, 0.18, 0.1, mat(0xe5e7eb), o, POLE_H - 0.05, 0),
   );
 
-  // Dudukan klem gantung kabel pada setiap tiang
   box(g, 0.34, 0.14, 0.34, mat(0x334155), 0, 4.6, 0);
 
   if (p.hasOdp) {
-    box(g, 0.55, 0.75, 0.3, mat(0x111827), 0, 3.6, 0.3);
-    box(g, 0.3, 0.1, 0.04, mat(0x22d3ee, 1), 0, 3.75, 0.47);
+    const isUpgraded = (p.odpCapacity ?? 8) >= 16;
+    box(g, isUpgraded ? 0.72 : 0.55, 0.8, 0.34, mat(0x111827), 0, 3.6, 0.3);
+    box(
+      g,
+      0.36,
+      0.12,
+      0.04,
+      mat(isUpgraded ? 0xfacc15 : 0x22d3ee, 1),
+      0,
+      3.75,
+      0.49,
+    );
   }
   if (!p.unlocked) {
     box(g, 0.45, 0.45, 0.45, mat(0xf59e0b, 0.3), 0, 1.8, 0);
@@ -284,6 +291,8 @@ function houseSize(segment: string) {
   if (segment === 'rumah_tingkat') return { w: 2.6, h: 3.4, d: 2.6 };
   if (segment === 'kos_kosan') return { w: 4.2, h: 3, d: 2.4 };
   if (segment === 'kafe_ruko') return { w: 3.4, h: 2.6, d: 2.8 };
+  if (segment === 'villa_hotel') return { w: 4.6, h: 3.2, d: 3.2 };
+  if (segment === 'tower_bts') return { w: 2.4, h: 6.2, d: 2.4 };
   return { w: 2.6, h: 1.8, d: 2.4 };
 }
 
@@ -312,13 +321,48 @@ function buildHouse(
   g.userData.pick = { type: 'customer', id: c.id } satisfies Pick;
   world.add(g);
 
+  if (segment === 'tower_bts') {
+    // Shelter BTS + Menara Lattice Tinggi
+    box(g, 2.2, 1.6, 2.0, mat(0xe2e8f0), 0, 0.8, 0.5);
+    box(g, 2.35, 0.16, 2.15, mat(0x0f766e), 0, 1.68, 0.5);
+    const steel = mat(0xf8fafc);
+    [-0.45, 0.45].forEach((ox) =>
+      [-0.45, 0.45].forEach((oz) => {
+        const leg = add(
+          g,
+          new THREE.CylinderGeometry(0.06, 0.09, 5.4, 6),
+          steel,
+          ox,
+          4.3,
+          -0.4 + oz,
+        );
+        leg.rotation.set(-oz * 0.07, 0, ox * 0.07);
+      }),
+    );
+    for (let y = 2.6; y <= 6.5; y += 1.3) {
+      box(g, 0.9, 0.08, 0.9, mat(0xef4444), 0, y, -0.4);
+    }
+    const beacon = add(
+      g,
+      new THREE.SphereGeometry(0.24, 10, 10),
+      mat(STATUS[c.status]?.[0] ?? 0x3b82f6, 1.4),
+      0,
+      7.3,
+      -0.4,
+    );
+    anims.push((t) => {
+      beacon.scale.setScalar(1 + Math.sin(t * 4) * 0.25);
+    });
+    return;
+  }
+
   const walls = [0xfde7c2, 0xcfe8dc, 0xf6cdbd, 0xd6def5];
-  box(g, w, h, d, mat(walls[i % 4]), 0, h / 2, 0);
+  box(g, w, h, d, mat(segment === 'villa_hotel' ? 0xfef3c7 : walls[i % 4]), 0, h / 2, 0);
 
   const glass = mat(0x3b6478, 0.35);
   const floors = h > 2.8 ? 2 : 1;
   for (let f = 0; f < floors; f++) {
-    const cols = segment === 'kos_kosan' ? 4 : 2;
+    const cols = segment === 'kos_kosan' || segment === 'villa_hotel' ? 4 : 2;
     for (let k = 0; k < cols; k++) {
       box(
         g,
@@ -333,7 +377,20 @@ function buildHouse(
     }
   }
 
-  if (segment === 'rumah_biasa' || segment === 'rumah_tingkat') {
+  if (segment === 'villa_hotel') {
+    const roof = add(
+      g,
+      new THREE.ConeGeometry(0.78, 1.2, 4),
+      mat(0xb45309),
+      0,
+      h + 0.6,
+      0,
+    );
+    roof.rotation.y = Math.PI / 4;
+    roof.scale.set(w, 1, d);
+    // Kolam renang biru di halaman villa
+    box(g, 2.4, 0.12, 1.2, mat(0x38bdf8, 0.45), 0, 0.08, d / 2 + 1.05);
+  } else if (segment === 'rumah_biasa' || segment === 'rumah_tingkat') {
     const roof = add(
       g,
       new THREE.ConeGeometry(0.75, 1.1, 4),
@@ -411,14 +468,7 @@ function backboneLinks(poles: PoleNode[]) {
         return;
       }
     }
-    const r = rec(p);
-    const ids = r.connectedPoleIds ?? r.connections ?? r.neighbors;
-    if (Array.isArray(ids)) {
-      ids.forEach((id) => {
-        const q = byId.get(String(id));
-        if (q) link(p, q);
-      });
-    } else if (i > 0) {
+    if (i > 0) {
       const a = xz(p);
       const dist = (q: PoleNode) => Math.hypot(xz(q).x - a.x, xz(q).z - a.z);
       link(
@@ -456,7 +506,6 @@ function buildStreets(world: THREE.Group, streets: { rx: number; rz: number }, o
     box(world, 0.35, 0.15, 0.45, mat(0xffd98a, 1), v, 3.5, rz + 1.7);
   }
 
-  // Pepohonan di lahan kosong
   for (let i = 0; i < 70; i++) {
     const x = ((i * 37) % 83) - 41;
     const z = ((i * 53) % 79) - 39;
@@ -482,6 +531,7 @@ function buildStreets(world: THREE.Group, streets: { rx: number; rz: number }, o
 export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
   const {
     company,
+    regionId = 'kota_utama',
     poles,
     customers,
     weather,
@@ -499,6 +549,7 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
   const ctx = useRef<{
     world: THREE.Group;
     overlay: THREE.Group;
+    groundMat: THREE.MeshStandardMaterial;
     anims: Anim[];
     weather: string;
   } | null>(null);
@@ -532,10 +583,11 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     scene.add(hemi, sun);
 
     const env = new THREE.Group();
+    const groundMat = mat(0x6fae54);
     const ground = add(
       env,
       new THREE.PlaneGeometry(240, 240),
-      mat(0x6fae54),
+      groundMat,
       0,
       -0.05,
       0,
@@ -570,12 +622,12 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     const c = {
       world,
       overlay,
+      groundMat,
       anims: [] as Anim[],
       weather: propsRef.current.weather as string,
     };
     ctx.current = c;
 
-    // Kamera orbit
     const target = V(NOC_COORDINATES.x, 1, NOC_COORDINATES.z);
     const view = { r: 38, theta: 0.6, phi: 0.9 };
     const cur = { ...view, t: target.clone() };
@@ -784,6 +836,7 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     if (!c) return;
     disposeTree(c.world);
     c.anims = [];
+    c.groundMat.color.setHex(regionId === 'kawasan_villa' ? 0x5ea864 : 0x6fae54);
 
     const occupied = [
       NOC_COORDINATES,
@@ -793,7 +846,11 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     const streets = getStreetAxes(occupied);
 
     buildStreets(c.world, streets, occupied);
-    buildNoc(c.world, company?.companyName ?? 'Juragan ISP', c.anims);
+    const nocTitle =
+      regionId === 'kawasan_villa'
+        ? `${company?.companyName ?? 'Juragan ISP'} • VILLA`
+        : (company?.companyName ?? 'Juragan ISP');
+    buildNoc(c.world, nocTitle, c.anims);
     poles.forEach((p) => buildPole(c.world, p));
     customers.forEach((h, i) => buildHouse(c.world, h, i, c.anims));
 
@@ -811,7 +868,6 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
 
     const byId = new Map(poles.map((p) => [p.id, p]));
     customers.forEach((h) => {
-      // Sembunyikan kabel lama pelanggan saat sedang dirapikan agar pratinjau jalur baru jelas
       if (cablingModeActive && h.id === selectedCustomerId) return;
 
       const poleObjs = (h.cablePathPoleIds ?? []).flatMap((id) => {
@@ -823,7 +879,7 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
       const pts = poleObjs.map((p) => top(p, 4.6));
       const size = houseSize(h.segment as string);
       const housePt = xz(h);
-      const end = V(housePt.x, size.h * 0.95, housePt.z);
+      const end = V(housePt.x, Math.min(4.8, size.h * 0.9), housePt.z);
       const status = h.status as string;
       const lastPole = poleObjs[poleObjs.length - 1];
       const crossesRoad = segmentCrossesStreet(xz(lastPole), housePt, streets);
@@ -846,16 +902,25 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
           1,
         );
       } else if (crossesRoad) {
-        // Tandai kabel yang masih melintang di atas jalan raya dengan warna oranye peringatan
         cable(c.world, [...pts, end], 0xf97316, 0.05, 1.1, 0.85);
       } else {
-        const working = ['cabling', 'opm_check', 'mikrotik_setup'].includes(
-          status,
-        );
+        const working = ['cabling', 'opm_check', 'mikrotik_setup'].includes(status);
         cable(c.world, [...pts, end], working ? 0xfacc15 : 0x0ea5e9, 0.04, 0.75);
       }
+
+      // Render jalur cadangan (Dual-Homing B2B Backup Fiber) berwarna ungu
+      const backupObjs = (h.backupCablePathPoleIds ?? []).flatMap((id) => {
+        const p = byId.get(id);
+        return p ? [p] : [];
+      });
+      if (backupObjs.length) {
+        const bPts = backupObjs.map((p) => top(p, 4.35));
+        const bEnd = V(housePt.x + 0.35, Math.min(4.5, size.h * 0.85), housePt.z + 0.25);
+        backupObjs.forEach((p) => buildPoleHanger(c.world, p, 0xc084fc));
+        cable(c.world, [...bPts, bEnd], 0xc084fc, 0.038, 0.85, 0.55);
+      }
     });
-  }, [company?.companyName, poles, customers, cablingModeActive, selectedCustomerId]);
+  }, [company?.companyName, regionId, poles, customers, cablingModeActive, selectedCustomerId]);
 
   useEffect(() => {
     if (!cablingModeActive) setHover(null);
@@ -896,7 +961,6 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
 
     if (!cablingModeActive) return;
 
-    // Sorot semua tiang terbuka agar pemain mudah mengetuk untuk menggantung kabel
     poles.forEach((p) => {
       if (!p.unlocked) return;
       const inPath = draftPolePath.includes(p.id);
