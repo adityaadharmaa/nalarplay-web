@@ -733,6 +733,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   const [diamondsDisplay, setDiamondsDisplay] = useState<number>(0);
   const [expansionTab, setExpansionTab] = useState<'wallet' | 'noc' | 'b2b' | 'wireless' | null>(null);
   const rewarding = useRef(false);
+  const didInitialLoadRef = useRef(false);
   const { autoSaveStatus, forceSaveNow, markSyncedTimestamp } = useJuraganAutoSave<Game>({
     slug: SLUG,
     localKey: LOCAL_KEY,
@@ -777,6 +778,8 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   }, [portalCoins]);
 
   useEffect(() => {
+    if (didInitialLoadRef.current) return;
+    didInitialLoadRef.current = true;
     let alive = true;
     (async () => {
       let cloudSaved: Partial<Game> | undefined;
@@ -2083,7 +2086,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                 className="inline-flex items-center gap-1 rounded-full border border-[#0B1E22] bg-amber-100 px-2 py-0.5 text-[10px] font-black text-[#0B1E22]"
               >
                 <Coins size={11} className="text-amber-600" />
-                {coinsDisplay.toLocaleString('id-ID')} • 💎{diamondsDisplay}
+                Ekspansi • {coinsDisplay.toLocaleString('id-ID')} • 💎{diamondsDisplay}
               </button>
             </div>
           </div>

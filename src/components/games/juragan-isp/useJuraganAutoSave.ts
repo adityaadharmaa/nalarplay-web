@@ -183,12 +183,15 @@ export function useJuraganAutoSave<T extends { company: unknown; updatedAt?: num
     };
   }, [loading, flushToCloud]);
 
+  const forceSaveNow = useCallback(() => flushToCloud(false), [flushToCloud]);
+  const markSyncedTimestamp = useCallback((ts: number) => {
+    lastSyncedUpdatedAtRef.current = Math.max(lastSyncedUpdatedAtRef.current, ts);
+    setAutoSaveStatus('saved');
+  }, []);
+
   return {
     autoSaveStatus,
-    forceSaveNow: () => flushToCloud(false),
-    markSyncedTimestamp: (ts: number) => {
-      lastSyncedUpdatedAtRef.current = Math.max(lastSyncedUpdatedAtRef.current, ts);
-      setAutoSaveStatus('saved');
-    },
+    forceSaveNow,
+    markSyncedTimestamp,
   };
 }
