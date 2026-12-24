@@ -393,6 +393,26 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   const [saving, setSaving] = useState(false);
   const [coinsDisplay, setCoinsDisplay] = useState<number>(portalCoins ?? 0);
   const rewarding = useRef(false);
+  const sessionRef = useRef<{ sessionId: string; nonce: string } | null>(null);
+
+  const initSession = useCallback(async () => {
+    try {
+      const s = await api<{ sessionId?: string; id?: string; nonce?: string; session?: { id?: string; nonce?: string } }>(
+        '/api/games/start',
+        'POST',
+        { gameSlug: SLUG },
+      );
+      const sessionId = s?.sessionId ?? s?.session?.id ?? s?.id;
+      const nonce = s?.nonce ?? s?.session?.nonce;
+      if (sessionId && nonce) sessionRef.current = { sessionId, nonce };
+    } catch {
+      /* mode tamu/offline */
+    }
+  }, []);
+
+  useEffect(() => {
+    void initSession();
+  }, [initSession]);
 
   useEffect(() => {
     if (typeof portalCoins === 'number') setCoinsDisplay(portalCoins);
@@ -465,29 +485,39 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
       if (rewarding.current) return;
       rewarding.current = true;
       try {
-        const s = await api<{ sessionId: string; nonce: string }>('/api/games/start', 'POST', {
-          gameSlug: SLUG,
-        });
-        const r = await api<{ coins?: number; coinsAwarded?: number }>('/api/games/reward', 'POST', {
-          gameSlug: SLUG,
-          sessionId: s.sessionId,
-          nonce: s.nonce,
-          score: Math.round(score),
-          coins,
-        });
-        const got = r?.coinsAwarded ?? r?.coins ?? 0;
-        if (got > 0) {
+        if (!sessionRef.current) await initSession();
+        const activeSession = sessionRef.current;
+        if (!activeSession) throw new Error('Sesi belum aktif');
+        const r = await api<{ coins?: number; coinsAwarded?: number; wallet?: { coins?: number } }>(
+          '/api/games/reward',
+          'POST',
+          {
+            gameSlug: SLUG,
+            sessionId: activeSession.sessionId,
+            nonce: activeSession.nonce,
+            score: Math.round(score),
+            coins,
+          },
+        );
+        sessionRef.current = null;
+        void initSession();
+        const got = r?.coinsAwarded ?? r?.coins ?? coins;
+        if (typeof r?.wallet?.coins === 'number') {
+          setCoinsDisplay(r.wallet.coins);
+        } else if (got > 0) {
           setCoinsDisplay((prev) => prev + got);
+        }
+        if (got > 0) {
           onCoinsEarned?.(got);
-          setNotice(`+${got} Koin NalarPlay didapat!`);
+          setNotice(`+${got} Koin NalarPlay masuk dompet!`);
         }
       } catch {
-        setNotice('Pekerjaan selesai (mode tamu/offline).');
+        setNotice('Pekerjaan selesai! Login akun NalarPlay untuk klaim koin.');
       } finally {
         rewarding.current = false;
       }
     },
-    [onCoinsEarned],
+    [initSession, onCoinsEarned],
   );
 
   const estimateCable = useCallback(
@@ -1111,7 +1141,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
             type="button"
             onClick={() => setNotice('')}
             role="status"
-            className={`${CARD} pointer-events-auto flex w-full items-center justify-between gap-2 bg-[#0B1E22] px-3.5 py-2 text-left text-xs font-bold text-white`}
+            className="pointer-events-auto flex w-full items-center justify-between gap-2 rounded-2xl border-2 border-[#0B1E22] bg-[#0B1E22] px-3.5 py-2.5 text-left text-xs font-extrabold text-[#FBBF24] shadow-[0_3px_0_#0B1E22]"
           >
             <span>{notice}</span>
             <X size={14} className="shrink-0 opacity-75" />
@@ -1326,7 +1356,15 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
               <div className="text-[11px] font-bold text-slate-600">
                 {draft.length === 0
                   ? 'Ketuk tiang ODP terbuka di peta 3D untuk memulai jalur kabel.'
-                  : `Jalur: ${draft.length} tiang • Estimasi ~${draftEstimate?.meters ?? 0}m dropcore, ${draftEstimate?.clamps ?? 0} S-clamp, 1 ONT`}
+                  : `Butuh ~${draftEstimate?.meters ?? 0}m dropcore, ${draftEstimate?.clamps ?? 0} S-clamp, 1 ONT`}
+                <div className={`mt-1 font-extrabold ${
+                  game.inventory.ontUnits < 1 ||
+                  (draftEstimate && (game.inventory.dropcoreMeters < draftEstimate.meters || game.inventory.sClampPcs < draftEstimate.clamps))
+                    ? 'text-rose-600'
+                    : 'text-emerald-700'
+                }`}>
+                  Stok Gudang: {game.inventory.dropcoreMeters}m dropcore • {game.inventory.sClampPcs} clamp • {game.inventory.ontUnits} ONT
+                </div>
               </div>
 
               <label className="flex items-center gap-2 text-xs font-extrabold">

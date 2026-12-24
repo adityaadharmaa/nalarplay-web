@@ -427,12 +427,13 @@ export default function NalarPlayPortal() {
   if (activeGame?.slug === 'juragan-isp') {
     return (
       <JuraganIspGame
+        portalCoins={activeCoins}
         onBack={() => {
           localStorage.removeItem('nalarplay_persist_game');
           setActiveGame(null);
         }}
         onCoinsEarned={(coins) => {
-          setCoinsOverride(activeCoins + coins);
+          setCoinsOverride((prev) => (prev ?? activeCoins) + coins);
         }}
       />
     );
