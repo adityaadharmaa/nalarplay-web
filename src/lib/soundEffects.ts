@@ -62,3 +62,5 @@ class SoundEngine {
 }
 
 export const sfx = new SoundEngine();
+
+export * from './juraganSfx';

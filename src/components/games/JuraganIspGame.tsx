@@ -101,6 +101,7 @@ import {
   calculateCacheSavingsRatio,
   processB2BWeeklyPayouts,
 } from './juragan-isp/isp-expansion-engine';
+import SfxToggle from './juragan-isp/SfxToggle';
 
 type XY = { x: number; z: number };
 type Positioned = { x?: number; z?: number; position?: { x?: number; z?: number } };
@@ -2092,7 +2093,9 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   };
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#5EA7C4] select-none">
+    <>
+      <SfxToggle />
+      <div className="fixed inset-0 overflow-hidden bg-[#5EA7C4] select-none">
       {/* 1. KANVAS 3D LAYAR PENUH */}
       <div className="absolute inset-0">
         {!jobId && !splicingId && !splicingBackbone && (
@@ -3489,6 +3492,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
         />
       )}
     </div>
+    </>
   );
 }
 
