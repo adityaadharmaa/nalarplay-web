@@ -2,7 +2,13 @@ export type WeatherType = 'cerah' | 'mendung' | 'hujan_badai';
 
 export type RegionId = 'kota_utama' | 'kawasan_villa';
 
-export type PoleOwnership = 'sewa' | 'mandiri';
+export type PoleOwnership = 'sewa' | 'mandiri' | 'ducting_hdpe';
+
+export type SplitterRatio = '1:8' | '1:16';
+
+export type IspLicenseTier = 'reseller_kemitraan' | 'isp_lokal' | 'jartaplok_nasional';
+
+export type FleetLiveryId = 'default' | 'cyber_mint' | 'royal_gold' | 'crimson_turbo';
 
 export type TechnicianRole = 'jointer' | 'mikrotik' | 'maintenance';
 
@@ -34,6 +40,7 @@ export interface PoleNode {
   label: string;
   regionId?: RegionId;
   poleType?: PoleOwnership;
+  splitterRatio?: SplitterRatio;
   x: number;
   z: number;
   hasOdp: boolean;
@@ -158,6 +165,7 @@ export interface InventoryStock {
   ontUnits: number;
   wifiRouters: number;
   sClampPcs: number;
+  hdpePipeMeters?: number;
 }
 
 export interface NocUpgrades {
@@ -216,8 +224,75 @@ export interface BackboneCutEvent {
   causeLabel: string;
 }
 
+export interface WirelessPtpLink {
+  id: string;
+  name: string;
+  frequency: '5GHz' | '60GHz';
+  channel: number;
+  hasLineOfSight: boolean;
+  interferencePct: number;
+  capacityMbps: number;
+  weeklyRevenue: number;
+  x: number;
+  z: number;
+}
+
+export interface B2BContract {
+  id: string;
+  clientName: string;
+  category: 'coworking' | 'hotel' | 'event_festival';
+  bandwidthMbps: number;
+  weeklyPayout: number;
+  requiredUptimePct: number;
+  currentUptimePct: number;
+  daysLeft: number;
+}
+
+export interface PeeringPartner {
+  id: string;
+  partnerIspName: string;
+  backupCapacityMbps: number;
+  weeklyFee: number;
+  active: boolean;
+}
+
+export interface WeeklyChallengeState {
+  id: string;
+  title: string;
+  description: string;
+  targetOnlineCount: number;
+  rewardCoins: number;
+  completed: boolean;
+}
+
+export interface DdosAttackState {
+  active: boolean;
+  targetIp: string;
+  trafficGbps: number;
+  mitigatedWithBlackhole: boolean;
+}
+
+export interface ExpansionState {
+  licenseTier: IspLicenseTier;
+  hasGoogleGlobalCache: boolean;
+  hasSteamCache: boolean;
+  ddosAttack: DdosAttackState | null;
+  wirelessLinks: WirelessPtpLink[];
+  b2bContracts: B2BContract[];
+  peeringPartners: PeeringPartner[];
+  weeklyChallenge: WeeklyChallengeState;
+  marketPriceMultiplier: number;
+  hdpePermitUnlocked: boolean;
+  vipNocPassDaysLeft: number;
+  olt100gUnlocked: boolean;
+  fleetLivery: FleetLiveryId;
+  unlockedLiveries: FleetLiveryId[];
+  uptime30Days: number;
+}
+
 export interface JuraganIspSaveState {
   version: number;
+  updatedAt?: number;
   company: IspCompanyProfile | null;
   cash: number;
   day: number;
@@ -231,6 +306,7 @@ export interface JuraganIspSaveState {
   bgpBackupActive?: boolean;
   technicians?: TechnicianUnit[];
   fleetTier?: FleetTier;
+  expansion?: ExpansionState;
   poles: PoleNode[];
   customers: CustomerHouse[];
   inventory: InventoryStock;

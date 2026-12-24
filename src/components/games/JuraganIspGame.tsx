@@ -31,7 +31,12 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
 import type {
+  B2BContract,
   BackboneCutEvent,
+  ExpansionState,
+  FleetLiveryId,
+  IspLicenseTier,
+  WirelessPtpLink,
   CustomerAddonId,
   CustomerHouse,
   FleetTier,
@@ -51,6 +56,11 @@ import type {
 } from './juragan-isp/types';
 import {
   ADDON_SPECS,
+  GGC_CACHE_COST,
+  HDPE_DUCT_COST,
+  LICENSE_SPECS,
+  STEAM_CACHE_COST,
+  createInitialExpansionState,
   BGP_BACKUP_COST,
   FLEET_PICKUP_COST,
   INITIAL_MARKETING,
@@ -81,6 +91,16 @@ import {
 import { LanCrimpingModal } from './juragan-isp/LanCrimpingModal';
 import { FusionSplicingModal } from './juragan-isp/FusionSplicingModal';
 import { MikrotikSetupModal } from './juragan-isp/MikrotikSetupModal';
+import { IspExpansionModal } from './juragan-isp/IspExpansionModal';
+import {
+  readLocalEnvelope,
+  useJuraganAutoSave,
+  writeLocalEnvelope,
+} from './juragan-isp/useJuraganAutoSave';
+import {
+  calculateCacheSavingsRatio,
+  processB2BWeeklyPayouts,
+} from './juragan-isp/isp-expansion-engine';
 
 type XY = { x: number; z: number };
 type Positioned = { x?: number; z?: number; position?: { x?: number; z?: number } };
@@ -146,6 +166,7 @@ type CompanyState = {
 };
 
 type Game = {
+  updatedAt?: number;
   company: CompanyState | null;
   cash: number;
   reputation: number;
@@ -160,6 +181,7 @@ type Game = {
   bgpBackupActive: boolean;
   technicians: TechnicianUnit[];
   fleetTier: FleetTier;
+  expansion: ExpansionState;
   upstreamMbps: number;
   hasTechnician: boolean;
   inventory: Inventory;
@@ -230,6 +252,7 @@ function normalize(raw: unknown): Game {
 
   return {
     ...r,
+    updatedAt: Number(r.updatedAt ?? Date.now()),
     company,
     cash: r.cash ?? 2500000,
     reputation: r.reputation ?? 75,
@@ -247,6 +270,10 @@ function normalize(raw: unknown): Game {
     bgpBackupActive: Boolean(r.bgpBackupActive),
     technicians,
     fleetTier: r.fleetTier ?? 'motor',
+    expansion: {
+      ...createInitialExpansionState(),
+      ...(r.expansion ?? {}),
+    },
     upstreamMbps: r.upstreamMbps ?? r.noc?.upstreamMbps ?? 200,
     hasTechnician: technicians.length > 0,
     inventory: {
@@ -308,12 +335,21 @@ function attenuation(meters: number) {
 }
 
 function performanceOf(g: Game) {
+  const cacheRatio = calculateCacheSavingsRatio(
+    Boolean(g.expansion?.hasGoogleGlobalCache),
+    Boolean(g.expansion?.hasSteamCache),
+  );
+  const ddosActive = Boolean(
+    g.expansion?.ddosAttack?.active && !g.expansion?.ddosAttack?.mitigatedWithBlackhole,
+  );
   const r = calculateNetworkPerformance(
     g.customers as unknown as CustomerHouse[],
     g.upstreamMbps,
     g.hour,
     g.bgpDegraded,
     g.bgpBackupActive,
+    cacheRatio,
+    ddosActive,
   );
   return {
     pingMs: r.avgPingMs,
@@ -379,8 +415,32 @@ function tick(prev: Game): Game {
         0,
       );
       const bgpCost = g.bgpBackupActive ? 75000 : 0;
-      const totalCost = g.upstreamMbps * 600 + poleRentCost + salaryCost + bgpCost;
-      g.cash += income - totalCost;
+      const b2bResult = processB2BWeeklyPayouts(
+        g.expansion.b2bContracts,
+        !g.backboneCut && !g.bgpDegraded,
+        g.expansion.vipNocPassDaysLeft > 0,
+      );
+      const wirelessIncome = g.expansion.wirelessLinks.reduce(
+        (sum, w) => sum + (w.interferencePct > 45 ? Math.round(w.weeklyRevenue * 0.5) : w.weeklyRevenue),
+        0,
+      );
+      const peeringCost = g.expansion.peeringPartners
+        .filter((p) => p.active)
+        .reduce((sum, p) => sum + p.weeklyFee, 0);
+      const rentDiscount = g.expansion.vipNocPassDaysLeft > 0 ? 0.8 : 1.0;
+      const totalCost =
+        g.upstreamMbps * 600 +
+        Math.round(poleRentCost * rentDiscount) +
+        salaryCost +
+        bgpCost +
+        peeringCost;
+      g.expansion = {
+        ...g.expansion,
+        b2bContracts: b2bResult.updatedContracts,
+        vipNocPassDaysLeft: Math.max(0, g.expansion.vipNocPassDaysLeft - 7),
+        marketPriceMultiplier: Number((0.85 + Math.random() * 0.45).toFixed(2)),
+      };
+      g.cash += income + b2bResult.netIncome + wirelessIncome - totalCost;
       g = addLog(
         g,
         `Tagihan hari ${g.day}: masuk ${rupiah(income)}, biaya ${rupiah(totalCost)} (sewa ${rentedPolesCount} tiang & gaji kru)`,
@@ -487,11 +547,31 @@ function tick(prev: Game): Game {
         faultDistanceMeters: faultDist,
         causeLabel: Math.random() < 0.5 ? 'Galian Ekskavator Jalan' : 'Pohon Tumbang Timpa Backbone',
       };
-      g = addLog(
-        g,
-        `🚨 DARURAT BACKBONE CUT (${g.backboneCut.causeLabel}) di segmen ${targetPole.label}! Segera lacak OTDR!`,
-      );
+      const activePeer = g.expansion.peeringPartners.find((p) => p.active);
+      if (activePeer) {
+        g.backboneCut = null;
+        g = addLog(
+          g,
+          `🤝 Peering Auto-Failover (${activePeer.partnerIspName}): Jalur backbone utama putus namun trafik dialihkan otomatis!`,
+        );
+      } else {
+        g = addLog(
+          g,
+          `🚨 DARURAT BACKBONE CUT (${g.backboneCut.causeLabel}) di segmen ${targetPole.label}! Segera lacak OTDR!`,
+        );
+      }
     }
+  } else if (!g.expansion.ddosAttack?.active && active.length >= 3 && Math.random() < 0.009) {
+    g.expansion = {
+      ...g.expansion,
+      ddosAttack: {
+        active: true,
+        targetIp: '103.188.42.19',
+        trafficGbps: 4.8,
+        mitigatedWithBlackhole: false,
+      },
+    };
+    g = addLog(g, '🛡️ SERANGAN DDoS 4.8 Gbps terdeteksi di NOC! Buka menu Ekspansi -> NOC untuk mitigasi!');
   } else if (!g.bgpDegraded && active.length >= 2 && Math.random() < 0.014) {
     g.bgpDegraded = true;
     g = addLog(g, '⚠️ BGP Routing Flap di Upstream! Ping melonjak +185ms, aktifkan Backup OpenIXP.');
@@ -617,7 +697,17 @@ const CTA_BASE =
   'w-full rounded-2xl border-2 border-[#0B1E22] py-3.5 text-sm font-black uppercase tracking-wide shadow-[0_4px_0_#0B1E22] transition-transform active:translate-y-0.5 active:shadow-[0_1px_0_#0B1E22] disabled:opacity-45';
 
 export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIspGameProps) {
-  const [game, setGame] = useState<Game>(() => buildInitialState());
+  const [game, setGameState] = useState<Game>(() => buildInitialState());
+  const setGame = useCallback((updater: Game | ((prev: Game) => Game)) => {
+    setGameState((prev) => {
+      const nextRaw = typeof updater === 'function' ? (updater as (p: Game) => Game)(prev) : updater;
+      const stamped: Game = { ...nextRaw, updatedAt: Date.now() };
+      if (stamped.company) {
+        writeLocalEnvelope(LOCAL_KEY, stamped, stamped.updatedAt);
+      }
+      return stamped;
+    });
+  }, []);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState('');
   const [color, setColor] = useState('#64F7B8');
@@ -640,7 +730,16 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [coinsDisplay, setCoinsDisplay] = useState<number>(portalCoins ?? 0);
+  const [diamondsDisplay, setDiamondsDisplay] = useState<number>(0);
+  const [expansionTab, setExpansionTab] = useState<'wallet' | 'noc' | 'b2b' | 'wireless' | null>(null);
   const rewarding = useRef(false);
+  const { autoSaveStatus, forceSaveNow, markSyncedTimestamp } = useJuraganAutoSave<Game>({
+    slug: SLUG,
+    localKey: LOCAL_KEY,
+    gameState: game,
+    loading,
+    debounceMs: 20000,
+  });
   const sessionRef = useRef<{ sessionId: string; nonce: string } | null>(null);
 
   const initSession = useCallback(async () => {
@@ -680,37 +779,41 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   useEffect(() => {
     let alive = true;
     (async () => {
-      let saved: Partial<Game> | undefined;
+      let cloudSaved: Partial<Game> | undefined;
+      let cloudUpdatedAt = 0;
       try {
-        const r = await api<{ saveData?: Game; state?: Game }>(SAVE_URL);
-        saved = r?.saveData ?? r?.state;
+        const r = await api<{ saveData?: Game; state?: Game; updatedAt?: number }>(SAVE_URL);
+        cloudSaved = r?.saveData ?? r?.state;
+        cloudUpdatedAt = Number(cloudSaved?.updatedAt ?? r?.updatedAt ?? 0);
       } catch {
         /* mode tamu/offline */
       }
-      if (!saved?.company) {
-        try {
-          saved = JSON.parse(localStorage.getItem(LOCAL_KEY) ?? 'null') ?? undefined;
-        } catch {
-          /* abaikan */
+
+      const localEnv = readLocalEnvelope<Partial<Game>>(LOCAL_KEY);
+      const localSaved = localEnv?.state;
+      const localUpdatedAt = Number(localEnv?.updatedAt ?? localSaved?.updatedAt ?? 0);
+
+      if (!alive) return;
+
+      const useLocal =
+        Boolean(localSaved?.company) && (!cloudSaved?.company || localUpdatedAt > cloudUpdatedAt);
+      const chosen = useLocal ? localSaved : cloudSaved;
+
+      if (chosen?.company) {
+        const normalized = normalize(chosen);
+        setGameState(normalized);
+        if (useLocal) {
+          void forceSaveNow();
+        } else {
+          markSyncedTimestamp(cloudUpdatedAt || Date.now());
         }
       }
-      if (!alive) return;
-      if (saved?.company) setGame(normalize(saved));
       setLoading(false);
     })();
     return () => {
       alive = false;
     };
-  }, []);
-
-  useEffect(() => {
-    if (loading || !game.company) return;
-    try {
-      localStorage.setItem(LOCAL_KEY, JSON.stringify(game));
-    } catch {
-      /* abaikan */
-    }
-  }, [game, loading]);
+  }, [forceSaveNow, markSyncedTimestamp]);
 
   useEffect(() => {
     if (loading || !game.company || !speed || jobId || splicingId || splicingBackbone) return;
@@ -1054,12 +1157,8 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
 
   const save = async () => {
     setSaving(true);
-    try {
-      await api(SAVE_URL, 'PUT', { saveData: game as unknown as JuraganIspSaveState });
-      setNotice('Progres tersimpan di cloud.');
-    } catch {
-      setNotice('Tersimpan lokal di perangkat.');
-    }
+    const ok = await forceSaveNow();
+    setNotice(ok ? 'Progres tersimpan di cloud & perangkat!' : 'Tersimpan lokal (auto-sync saat online).');
     setSaving(false);
   };
 
@@ -1881,6 +1980,9 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
             backboneCut={game.backboneCut}
             technicians={game.technicians}
             fleetTier={game.fleetTier}
+            fleetLivery={game.expansion.fleetLivery}
+            olt100gUnlocked={game.expansion.olt100gUnlocked}
+            wirelessLinks={game.expansion.wirelessLinks}
           />
         )}
       </div>
@@ -1967,9 +2069,22 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
             <div className="text-[10px] font-extrabold text-slate-500">
               {rupiahShort(weeklyNet)}/mgg
             </div>
-            <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-[#0B1E22] bg-amber-100 px-2 py-0.5 text-[10px] font-black text-[#0B1E22]">
-              <Coins size={11} className="text-amber-600" />
-              {coinsDisplay.toLocaleString('id-ID')}
+            <div className="mt-1 flex items-center justify-end gap-1">
+              <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-extrabold text-slate-600">
+                {autoSaveStatus === 'saving'
+                  ? 'Sync...'
+                  : autoSaveStatus === 'saved'
+                    ? 'Auto-Save ✓'
+                    : 'Lokal ✓'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setExpansionTab('wallet')}
+                className="inline-flex items-center gap-1 rounded-full border border-[#0B1E22] bg-amber-100 px-2 py-0.5 text-[10px] font-black text-[#0B1E22]"
+              >
+                <Coins size={11} className="text-amber-600" />
+                {coinsDisplay.toLocaleString('id-ID')} • 💎{diamondsDisplay}
+              </button>
             </div>
           </div>
         </div>
@@ -2043,6 +2158,19 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
             </button>
           )}
         </div>
+
+        {game.expansion.ddosAttack?.active && (
+          <button
+            type="button"
+            onClick={() => setExpansionTab('noc')}
+            className="pointer-events-auto flex w-full items-center justify-between gap-2 rounded-2xl border-2 border-[#0B1E22] bg-purple-700 px-3.5 py-2.5 text-left text-xs font-black text-white shadow-[0_3px_0_#0B1E22]"
+          >
+            <span>🛡️ SERANGAN DDoS ({game.expansion.ddosAttack.trafficGbps} Gbps)!</span>
+            <span className="rounded-lg bg-white px-2 py-0.5 text-[10px] text-purple-900">
+              Mitigasi NOC
+            </span>
+          </button>
+        )}
 
         {/* Banner Darurat Backbone Cut */}
         {game.backboneCut && (
@@ -3019,6 +3147,202 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
           }
           onComplete={() => setGame((g) => patch(g, job.id, { lanCableReady: true }))}
           onClose={() => setJobId(null)}
+        />
+      )}
+
+      {expansionTab && (
+        <IspExpansionModal
+          initialTab={expansionTab}
+          cash={game.cash}
+          reputation={game.reputation}
+          coinsBalance={coinsDisplay}
+          diamondsBalance={diamondsDisplay}
+          expansion={game.expansion}
+          activeOnlineCount={game.customers.filter((c) => c.status === 'active').length}
+          avgAttenuationDbm={
+            game.customers.filter((c) => c.status === 'active').reduce((s, c) => s + (c.attenuationDbm ?? -18.5), 0) /
+            Math.max(1, game.customers.filter((c) => c.status === 'active').length)
+          }
+          onWalletUpdated={(c, d) => {
+            setCoinsDisplay(c);
+            setDiamondsDisplay(d);
+          }}
+          onApplyPerk={(itemId) => {
+            setGame((prev) => {
+              let next = { ...prev };
+              if (itemId === 'express_restock') {
+                next.inventory = {
+                  ...next.inventory,
+                  dropcoreMeters: next.inventory.dropcoreMeters + 400,
+                  sClampPcs: next.inventory.sClampPcs + 30,
+                  ontUnits: next.inventory.ontUnits + 3,
+                  routerUnits: next.inventory.routerUnits + 2,
+                  rj45Pcs: next.inventory.rj45Pcs + 20,
+                  lanCableMeters: next.inventory.lanCableMeters + 100,
+                };
+              } else if (itemId === 'freelance_tech_24h') {
+                next.backboneCut = null;
+                next.customers = next.customers.map((c) =>
+                  c.status.startsWith('outage') || c.isRogueOnt
+                    ? { ...c, status: 'active', attenuationDbm: -18.2, lanCableReady: true, isRogueOnt: false, isolatedOnOdp: false }
+                    : c,
+                );
+              } else if (itemId === 'viral_campaign') {
+                next.reputation = clamp(next.reputation + 4);
+                next.marketing = { ...next.marketing, rivalSharePct: Math.max(5, next.marketing.rivalSharePct - 5) };
+              } else if (itemId === 'fleet_livery_pack') {
+                next.expansion = {
+                  ...next.expansion,
+                  unlockedLiveries: ['default', 'cyber_mint', 'royal_gold', 'crimson_turbo'],
+                  fleetLivery: 'cyber_mint',
+                };
+              } else if (itemId === 'vip_noc_pass_30d') {
+                next.expansion = { ...next.expansion, vipNocPassDaysLeft: next.expansion.vipNocPassDaysLeft + 30 };
+              } else if (itemId === 'instant_hdpe_permit') {
+                next.expansion = { ...next.expansion, hdpePermitUnlocked: true };
+              } else if (itemId === 'olt_100g_upgrade') {
+                next.upstreamMbps += 500;
+                next.expansion = { ...next.expansion, olt100gUnlocked: true };
+              } else if (itemId === 'bgp_rescue_token') {
+                next.backboneCut = null;
+                next.bgpDegraded = false;
+                next.bgpBackupActive = false;
+                next.reputation = clamp(next.reputation + 5);
+                next.expansion = { ...next.expansion, ddosAttack: null };
+              }
+              return addLog(next, `💎 Aktivasi Benefit NalarPlay: ${itemId}`);
+            });
+          }}
+          onUpgradeLicense={(nextTier: IspLicenseTier) => {
+            const spec = LICENSE_SPECS[nextTier];
+            setGame((prev) =>
+              addLog(
+                {
+                  ...prev,
+                  cash: prev.cash - spec.upgradeCost,
+                  expansion: { ...prev.expansion, licenseTier: nextTier },
+                },
+                `🏛️ Legalitas perusahaan naik menjadi ${spec.label}!`,
+              ),
+            );
+          }}
+          onBuyCacheServer={(type) => {
+            const cost = type === 'ggc' ? GGC_CACHE_COST : STEAM_CACHE_COST;
+            setGame((prev) =>
+              addLog(
+                {
+                  ...prev,
+                  cash: prev.cash - cost,
+                  expansion: {
+                    ...prev.expansion,
+                    hasGoogleGlobalCache: type === 'ggc' ? true : prev.expansion.hasGoogleGlobalCache,
+                    hasSteamCache: type === 'steam' ? true : prev.expansion.hasSteamCache,
+                  },
+                },
+                `🖥️ Memasang ${type === 'ggc' ? 'Google Global Cache' : 'Steam Cache'} di NOC!`,
+              ),
+            );
+          }}
+          onMitigateDdos={(method) => {
+            setGame((prev) =>
+              addLog(
+                {
+                  ...prev,
+                  reputation: clamp(prev.reputation + 1),
+                  expansion: { ...prev.expansion, ddosAttack: null },
+                },
+                `🛡️ Serangan DDoS berhasil diredam via ${method === 'blackhole' ? 'BGP Blackhole' : 'Firewall Filter'}!`,
+              ),
+            );
+          }}
+          onSignB2BContract={(contract: B2BContract) => {
+            setGame((prev) =>
+              addLog(
+                {
+                  ...prev,
+                  expansion: {
+                    ...prev.expansion,
+                    b2bContracts: [...prev.expansion.b2bContracts, contract],
+                  },
+                },
+                `🏢 Kontrak SLA B2B ditandatangani: ${contract.clientName}!`,
+              ),
+            );
+          }}
+          onTogglePeering={(partnerId) => {
+            setGame((prev) => ({
+              ...prev,
+              expansion: {
+                ...prev.expansion,
+                peeringPartners: prev.expansion.peeringPartners.map((p) =>
+                  p.id === partnerId ? { ...p, active: !p.active } : p,
+                ),
+              },
+            }));
+          }}
+          onDeployWirelessLink={(link: WirelessPtpLink) => {
+            const cost = link.frequency === '60GHz' ? 1250000 : 750000;
+            setGame((prev) =>
+              addLog(
+                {
+                  ...prev,
+                  cash: prev.cash - cost,
+                  expansion: {
+                    ...prev.expansion,
+                    wirelessLinks: [...prev.expansion.wirelessLinks, link],
+                  },
+                },
+                `📡 Mendirikan ${link.name}!`,
+              ),
+            );
+          }}
+          onTuneWirelessChannel={(linkId) => {
+            setGame((prev) => ({
+              ...prev,
+              expansion: {
+                ...prev.expansion,
+                wirelessLinks: prev.expansion.wirelessLinks.map((w) =>
+                  w.id === linkId ? { ...w, channel: w.channel + 4, interferencePct: 8 } : w,
+                ),
+              },
+            }));
+            setNotice('Frekuensi radio digeser! Interferensi turun ke 8%.');
+          }}
+          onSelectLivery={(livery: FleetLiveryId) => {
+            setGame((prev) => ({
+              ...prev,
+              expansion: { ...prev.expansion, fleetLivery: livery },
+            }));
+          }}
+          onUnlockHdpeCash={() => {
+            setGame((prev) =>
+              addLog(
+                {
+                  ...prev,
+                  cash: prev.cash - HDPE_DUCT_COST,
+                  expansion: { ...prev.expansion, hdpePermitUnlocked: true },
+                },
+                '🚧 Izin Galian Ducting HDPE Bawah Tanah resmi terbit!',
+              ),
+            );
+          }}
+          onClaimWeeklyChallenge={() => {
+            const reward = game.expansion.weeklyChallenge.rewardCoins;
+            setGame((prev) =>
+              addLog(
+                {
+                  ...prev,
+                  expansion: {
+                    ...prev.expansion,
+                    weeklyChallenge: { ...prev.expansion.weeklyChallenge, completed: true },
+                  },
+                },
+                `🏆 Tantangan Mingguan selesai! +${reward} Koin NalarPlay.`,
+              ),
+            );
+            void claimReward(reward, game.reputation + 5);
+          }}
+          onClose={() => setExpansionTab(null)}
         />
       )}
 

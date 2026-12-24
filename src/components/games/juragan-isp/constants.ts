@@ -1,11 +1,16 @@
 import {
+  B2BContract,
   CustomerAddonId,
   CustomerHouse,
+  ExpansionState,
+  FleetLiveryId,
   HouseSegment,
   InventoryStock,
+  IspLicenseTier,
   JuraganIspSaveState,
   MarketingCampaignState,
   NocUpgrades,
+  PeeringPartner,
   PoleNode,
   RegionId,
   ShopItemSpec,
@@ -14,16 +19,214 @@ import {
   T568BWireColor,
   TechnicianRole,
   WireColorSpec,
+  WirelessPtpLink,
 } from './types';
 
 export const NOC_COORDINATES = { x: 0, z: 0 };
 export const VILLA_UNLOCK_COST = 6500000;
 export const NEW_POLE_COST = 550000;
+export const HDPE_DUCT_COST = 950000;
 export const ODP_UPGRADE_COST = 400000;
 export const POLE_RENT_WEEKLY = 25000;
 export const POLE_BUYOUT_COST = 350000;
 export const FLEET_PICKUP_COST = 1800000;
 export const BGP_BACKUP_COST = 150000;
+export const GGC_CACHE_COST = 1400000;
+export const STEAM_CACHE_COST = 1100000;
+
+export const LICENSE_SPECS: Record<
+  IspLicenseTier,
+  {
+    tier: IspLicenseTier;
+    label: string;
+    upgradeCost: number;
+    minReputation: number;
+    maxUpstreamMbps: number;
+    maxB2BSlots: number;
+    description: string;
+  }
+> = {
+  reseller_kemitraan: {
+    tier: 'reseller_kemitraan',
+    label: 'Reseller Kemitraan RT/RW',
+    upgradeCost: 0,
+    minReputation: 0,
+    maxUpstreamMbps: 500,
+    maxB2BSlots: 1,
+    description: 'Skala awal kemitraan lokal. Kapasitas maksimal 500 Mbps & 1 kontrak B2B.',
+  },
+  isp_lokal: {
+    tier: 'isp_lokal',
+    label: 'ISP Lokal Berizin Kominfo',
+    upgradeCost: 3500000,
+    minReputation: 70,
+    maxUpstreamMbps: 2000,
+    maxB2BSlots: 3,
+    description: 'Akses IP Public BGP sendiri, upstream hingga 2 Gbps & 3 slot kontrak B2B.',
+  },
+  jartaplok_nasional: {
+    tier: 'jartaplok_nasional',
+    label: 'Jartaplok Fiber Nasional',
+    upgradeCost: 9000000,
+    minReputation: 88,
+    maxUpstreamMbps: 10000,
+    maxB2BSlots: 6,
+    description: 'Izin jaringan tetap tertutup penuh, peering IXP langsung & 6 slot kontrak B2B.',
+  },
+};
+
+export interface NalarPlayPerkSpec {
+  id: string;
+  currency: 'coin' | 'diamond';
+  cost: number;
+  name: string;
+  badge: string;
+  description: string;
+}
+
+export const NALARPLAY_ISP_PERKS: NalarPlayPerkSpec[] = [
+  {
+    id: 'express_restock',
+    currency: 'coin',
+    cost: 150,
+    name: 'Express Material Logistics',
+    badge: 'Instan Gudang',
+    description: 'Kirim paket penuh (+400m Dropcore, +30 S-Clamp, +3 ONT, +2 Router, +20 RJ45, +100m UTP) seketika.',
+  },
+  {
+    id: 'freelance_tech_24h',
+    currency: 'coin',
+    cost: 200,
+    name: 'Tim Teknisi Kontraktor Kilat',
+    badge: 'Pulihkan Semua',
+    description: 'Langsung memulihkan semua gangguan kabel, ONT, Rogue ONT & Backbone Cut di peta.',
+  },
+  {
+    id: 'viral_campaign',
+    currency: 'coin',
+    cost: 120,
+    name: 'Kampanye Brosur & Viral Area',
+    badge: '+2 Prospek',
+    description: 'Datangkan 2 prospek baru sekaligus, +4% reputasi & tekan pangsa rival -5%.',
+  },
+  {
+    id: 'fleet_livery_pack',
+    currency: 'coin',
+    cost: 300,
+    name: 'Paket Livery Armada 3D Pro',
+    badge: 'Kosmetik 3D',
+    description: 'Buka semua livery kendaraan teknisi 3D (Cyber Mint, Royal Gold, Crimson Turbo).',
+  },
+  {
+    id: 'vip_noc_pass_30d',
+    currency: 'diamond',
+    cost: 50,
+    name: 'VIP NOC Operations Pass (30 Hari)',
+    badge: '+2 Slot B2B',
+    description: '+2 slot kontrak B2B bersamaan, diskon sewa tiang 20%, & toleransi respon SLA +25%.',
+  },
+  {
+    id: 'instant_hdpe_permit',
+    currency: 'diamond',
+    cost: 20,
+    name: 'Izin Boring HDPE Bawah Tanah',
+    badge: 'Anti Badai',
+    description: 'Buka konstruksi jalur tanam bawah tanah (HDPE Ducting) + gratis 200m pipa HDPE.',
+  },
+  {
+    id: 'olt_100g_upgrade',
+    currency: 'diamond',
+    cost: 35,
+    name: 'Rak OLT 100G-EPON 3D Permanen',
+    badge: '+500M Gratis',
+    description: 'Rak server bercahaya eksklusif di gedung NOC 3D + bonus +500 Mbps upstream permanen.',
+  },
+  {
+    id: 'bgp_rescue_token',
+    currency: 'diamond',
+    cost: 15,
+    name: 'Emergency BGP & DDoS Rescue',
+    badge: 'Anti Krisis',
+    description: 'Hentikan serangan DDoS, BGP Flap & Backbone Cut seketika tanpa penalti + +5% reputasi.',
+  },
+];
+
+export const AVAILABLE_B2B_CONTRACTS: B2BContract[] = [
+  {
+    id: 'b2b-cowork-1',
+    clientName: 'Jimbaran Creative Coworking',
+    category: 'coworking',
+    bandwidthMbps: 150,
+    weeklyPayout: 1450000,
+    requiredUptimePct: 99.5,
+    currentUptimePct: 100,
+    daysLeft: 28,
+  },
+  {
+    id: 'b2b-hotel-1',
+    clientName: 'Uluwatu Cliff Boutique Hotel',
+    category: 'hotel',
+    bandwidthMbps: 300,
+    weeklyPayout: 2850000,
+    requiredUptimePct: 99.8,
+    currentUptimePct: 100,
+    daysLeft: 42,
+  },
+  {
+    id: 'b2b-event-1',
+    clientName: 'Festival Musik Pantai (Bandwidth on Demand)',
+    category: 'event_festival',
+    bandwidthMbps: 500,
+    weeklyPayout: 3600000,
+    requiredUptimePct: 99.9,
+    currentUptimePct: 100,
+    daysLeft: 14,
+  },
+];
+
+export const INITIAL_PEERING_PARTNERS: PeeringPartner[] = [
+  {
+    id: 'peer-balifiber',
+    partnerIspName: 'BaliRing IXP Peering',
+    backupCapacityMbps: 500,
+    weeklyFee: 175000,
+    active: false,
+  },
+  {
+    id: 'peer-nusantara',
+    partnerIspName: 'Nusantara Transit Backup',
+    backupCapacityMbps: 1000,
+    weeklyFee: 320000,
+    active: false,
+  },
+];
+
+export const INITIAL_WIRELESS_LINKS: WirelessPtpLink[] = [
+  {
+    id: 'ptp-bukit-1',
+    name: 'PtP Bukit Pecatu (5 GHz)',
+    frequency: '5GHz',
+    channel: 149,
+    hasLineOfSight: true,
+    interferencePct: 18,
+    capacityMbps: 120,
+    weeklyRevenue: 650000,
+    x: -24,
+    z: 18,
+  },
+  {
+    id: 'ptp-tanjung-2',
+    name: 'PtP Tanjung Benoa (60 GHz)',
+    frequency: '60GHz',
+    channel: 2,
+    hasLineOfSight: true,
+    interferencePct: 12,
+    capacityMbps: 450,
+    weeklyRevenue: 1350000,
+    x: 24,
+    z: 18,
+  },
+];
 
 export const TECHNICIAN_SPECS: Record<
   TechnicianRole,
@@ -255,6 +458,7 @@ export const INITIAL_POLES: PoleNode[] = [
     label: 'Tiang Utama NOC #1 (ODP-01)',
     regionId: 'kota_utama',
     poleType: 'mandiri',
+    splitterRatio: '1:8',
     x: 0,
     z: -8,
     hasOdp: true,
@@ -283,6 +487,7 @@ export const INITIAL_POLES: PoleNode[] = [
     label: 'Tiang Pertigaan #3 (ODP-02)',
     regionId: 'kota_utama',
     poleType: 'sewa',
+    splitterRatio: '1:8',
     x: -28,
     z: -8,
     hasOdp: true,
@@ -311,6 +516,7 @@ export const INITIAL_POLES: PoleNode[] = [
     label: 'Tiang Sudut Timur #5 (ODP-03)',
     regionId: 'kota_utama',
     poleType: 'sewa',
+    splitterRatio: '1:8',
     x: 28,
     z: -8,
     hasOdp: true,
@@ -325,6 +531,7 @@ export const INITIAL_POLES: PoleNode[] = [
     label: 'Tiang Gang Anggrek #6 (ODP-04)',
     regionId: 'kota_utama',
     poleType: 'sewa',
+    splitterRatio: '1:8',
     x: -28,
     z: -24,
     hasOdp: true,
@@ -339,6 +546,7 @@ export const INITIAL_POLES: PoleNode[] = [
     label: 'Tiang Area Kos Mahasiswa #7 (ODP-05)',
     regionId: 'kota_utama',
     poleType: 'sewa',
+    splitterRatio: '1:16',
     x: 28,
     z: -24,
     hasOdp: true,
@@ -356,6 +564,7 @@ export const VILLA_INITIAL_POLES: PoleNode[] = [
     label: 'POP Villa Utama #V1 (ODP-V1)',
     regionId: 'kawasan_villa',
     poleType: 'mandiri',
+    splitterRatio: '1:8',
     x: 0,
     z: -8,
     hasOdp: true,
@@ -370,6 +579,7 @@ export const VILLA_INITIAL_POLES: PoleNode[] = [
     label: 'Tiang Bukit Uluwatu #V2 (ODP-V2)',
     regionId: 'kawasan_villa',
     poleType: 'sewa',
+    splitterRatio: '1:8',
     x: -18,
     z: -8,
     hasOdp: true,
@@ -384,6 +594,7 @@ export const VILLA_INITIAL_POLES: PoleNode[] = [
     label: 'Tiang Resort Pantai #V3 (ODP-V3)',
     regionId: 'kawasan_villa',
     poleType: 'sewa',
+    splitterRatio: '1:8',
     x: 18,
     z: -8,
     hasOdp: true,
@@ -398,6 +609,7 @@ export const VILLA_INITIAL_POLES: PoleNode[] = [
     label: 'Tiang Tower Bukit #V4 (ODP-V4)',
     regionId: 'kawasan_villa',
     poleType: 'sewa',
+    splitterRatio: '1:16',
     x: 26,
     z: -24,
     hasOdp: true,
@@ -647,6 +859,7 @@ export const INITIAL_INVENTORY: InventoryStock = {
   ontUnits: 3,
   wifiRouters: 2,
   sClampPcs: 20,
+  hdpePipeMeters: 0,
 };
 
 export const INITIAL_NOC: NocUpgrades = {
@@ -663,9 +876,37 @@ export const INITIAL_MARKETING: MarketingCampaignState = {
   rivalName: 'KilatNet',
 };
 
+export function createInitialExpansionState(): ExpansionState {
+  return {
+    licenseTier: 'reseller_kemitraan',
+    hasGoogleGlobalCache: false,
+    hasSteamCache: false,
+    ddosAttack: null,
+    wirelessLinks: [],
+    b2bContracts: [],
+    peeringPartners: INITIAL_PEERING_PARTNERS.map((p) => ({ ...p })),
+    weeklyChallenge: {
+      id: 'chal-uptime-4',
+      title: 'Tantangan Minggu Ini: Ekspansi Cepat',
+      description: 'Aktifkan minimal 4 pelanggan ONLINE dengan redaman sehat.',
+      targetOnlineCount: 4,
+      rewardCoins: 100,
+      completed: false,
+    },
+    marketPriceMultiplier: 1.0,
+    hdpePermitUnlocked: false,
+    vipNocPassDaysLeft: 0,
+    olt100gUnlocked: false,
+    fleetLivery: 'default',
+    unlockedLiveries: ['default'],
+    uptime30Days: 99.9,
+  };
+}
+
 export function createInitialSaveState(): JuraganIspSaveState {
   return {
-    version: 3,
+    version: 4,
+    updatedAt: Date.now(),
     company: null,
     cash: 2500000,
     day: 1,
@@ -679,6 +920,7 @@ export function createInitialSaveState(): JuraganIspSaveState {
     bgpBackupActive: false,
     technicians: [],
     fleetTier: 'motor',
+    expansion: createInitialExpansionState(),
     poles: INITIAL_POLES.map((p) => ({ ...p })),
     customers: INITIAL_CUSTOMERS.map((c) => ({ ...c })),
     inventory: { ...INITIAL_INVENTORY },
@@ -841,6 +1083,8 @@ export function calculateNetworkPerformance(
   hour: number,
   bgpDegraded = false,
   bgpBackupActive = false,
+  cacheSavingsRatio = 0,
+  ddosActive = false,
 ): {
   activeCount: number;
   totalSubscribedMbps: number;
@@ -860,14 +1104,16 @@ export function calculateNetworkPerformance(
     return sum + baseSpeed + addonSpeed;
   }, 0);
   const isPeakHour = hour >= 19 && hour <= 22;
-  const concurrency = isPeakHour ? 0.72 : 0.35;
-  const effectiveDemandMbps = Math.round(totalSubscribedMbps * concurrency);
+  const rawConcurrency = isPeakHour ? 0.72 : 0.35;
+  const effectiveConcurrency = rawConcurrency * Math.max(0.45, 1 - cacheSavingsRatio);
+  const effectiveDemandMbps = Math.round(totalSubscribedMbps * effectiveConcurrency);
   const loadRatio =
     upstreamMbps > 0 ? Math.round((effectiveDemandMbps / upstreamMbps) * 100) / 100 : 1;
-  const isCongested = loadRatio > 1.05;
+  const isCongested = loadRatio > 1.05 || ddosActive;
   const bgpPenalty = bgpDegraded ? (bgpBackupActive ? 14 : 185) : 0;
+  const ddosPenalty = ddosActive ? 290 : 0;
   const basePing = isCongested
-    ? Math.min(450, Math.round(14 + (loadRatio - 1) * 180))
+    ? Math.min(450, Math.round(14 + Math.max(0, loadRatio - 1) * 180))
     : Math.round(9 + loadRatio * 12);
 
   return {
@@ -876,7 +1122,7 @@ export function calculateNetworkPerformance(
     effectiveDemandMbps,
     isPeakHour,
     loadRatio,
-    avgPingMs: basePing + bgpPenalty,
+    avgPingMs: basePing + bgpPenalty + ddosPenalty,
     isCongested,
   };
 }

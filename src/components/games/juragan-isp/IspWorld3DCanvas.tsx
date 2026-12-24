@@ -32,6 +32,9 @@ export interface IspWorld3DCanvasProps {
   backboneCut?: BackboneCutEvent | null;
   technicians?: TechnicianUnit[];
   fleetTier?: FleetTier;
+  fleetLivery?: 'default' | 'cyber_mint' | 'royal_gold' | 'crimson_turbo';
+  olt100gUnlocked?: boolean;
+  wirelessLinks?: Array<{ id: string; x: number; z: number; frequency: string }>;
 }
 
 export type XZ = { x: number; z: number };
@@ -333,6 +336,7 @@ function buildTechnicianCrew(
   world: THREE.Group,
   technicians: TechnicianUnit[],
   fleetTier: FleetTier,
+  fleetLivery: "default" | "cyber_mint" | "royal_gold" | "crimson_turbo" = "default",
   targets: XZ[],
   anims: Anim[],
 ) {
@@ -342,8 +346,17 @@ function buildTechnicianCrew(
     g.position.set(home.x, 0, home.z);
     world.add(g);
 
+    const liveryColor =
+      fleetLivery === 'cyber_mint'
+        ? 0x64f7b8
+        : fleetLivery === 'royal_gold'
+          ? 0xfacc15
+          : fleetLivery === 'crimson_turbo'
+            ? 0xf43f5e
+            : null;
     const roleColor =
-      tech.role === 'jointer' ? 0xf59e0b : tech.role === 'mikrotik' ? 0x38bdf8 : 0x10b981;
+      liveryColor ??
+      (tech.role === 'jointer' ? 0xf59e0b : tech.role === 'mikrotik' ? 0x38bdf8 : 0x10b981);
 
     if (fleetTier === 'pickup') {
       // Mobil Pick-Up Tangga Hidrolik
@@ -649,6 +662,9 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     backboneCut = null,
     technicians = [],
     fleetTier = 'motor',
+    fleetLivery = 'default',
+    olt100gUnlocked = false,
+    wirelessLinks = [],
   } = props;
 
   const hostRef = useRef<HTMLDivElement>(null);
@@ -1104,8 +1120,31 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
           targetCoords.push(xz(cust));
         }
       });
-      buildTechnicianCrew(c.world, technicians, fleetTier, targetCoords, c.anims);
+      buildTechnicianCrew(c.world, technicians, fleetTier, fleetLivery, targetCoords, c.anims);
     }
+
+    if (olt100gUnlocked) {
+      const rackGlow = box(c.world, 1.1, 2.1, 0.65, mat(0x22d3ee, 1.1), NOC_COORDINATES.x + 2.5, 1.05, NOC_COORDINATES.z + 1.9);
+      c.anims.push((t) => {
+        rackGlow.scale.y = 0.96 + Math.sin(t * 4) * 0.04;
+      });
+    }
+
+    wirelessLinks.forEach((wl) => {
+      const wg = new THREE.Group();
+      wg.position.set(wl.x, 0, wl.z);
+      box(wg, 0.5, 6.2, 0.5, mat(0xe2e8f0), 0, 3.1, 0);
+      add(wg, new THREE.SphereGeometry(0.45, 10, 8), mat(0x38bdf8, 0.9), 0, 6.3, 0);
+      c.world.add(wg);
+      cable(
+        c.world,
+        [V(NOC_COORDINATES.x - 1.5, 7.6, NOC_COORDINATES.z), V(wl.x, 6.3, wl.z)],
+        0x38bdf8,
+        0.03,
+        0.1,
+        0.85,
+      );
+    });
   }, [
     company?.companyName,
     regionId,
@@ -1116,6 +1155,9 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     backboneCut,
     technicians,
     fleetTier,
+    fleetLivery,
+    olt100gUnlocked,
+    wirelessLinks,
   ]);
 
   useEffect(() => {
