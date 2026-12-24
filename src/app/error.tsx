@@ -2,6 +2,18 @@
 
 import { useEffect } from 'react';
 
+function reloadPreservingGame() {
+  if (typeof window === 'undefined') return;
+  const savedSlug = window.localStorage.getItem('nalarplay_persist_game');
+  if (savedSlug) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('game', savedSlug);
+    window.location.replace(url.toString());
+    return;
+  }
+  reloadPreservingGame();
+}
+
 export default function GlobalPortalError({
   error,
   reset,
@@ -20,7 +32,7 @@ export default function GlobalPortalError({
       const retried = window.sessionStorage.getItem('nalarplay_chunk_retry');
       if (!retried) {
         window.sessionStorage.setItem('nalarplay_chunk_retry', '1');
-        window.location.reload();
+        reloadPreservingGame();
       }
     }
   }, [error]);
@@ -43,7 +55,7 @@ export default function GlobalPortalError({
             onClick={() => {
               if (typeof window !== 'undefined') {
                 window.sessionStorage.removeItem('nalarplay_chunk_retry');
-                window.location.reload();
+                reloadPreservingGame();
               } else {
                 reset();
               }

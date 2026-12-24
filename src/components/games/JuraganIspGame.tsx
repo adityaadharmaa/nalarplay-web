@@ -419,6 +419,16 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   }, [initSession]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem('nalarplay_persist_game', SLUG);
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('game') !== SLUG) {
+      url.searchParams.set('game', SLUG);
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, []);
+
+  useEffect(() => {
     if (typeof portalCoins === 'number') setCoinsDisplay(portalCoins);
   }, [portalCoins]);
 

@@ -358,19 +358,59 @@ export default function NalarPlayPortal() {
     setActiveGame(null);
   };
 
+  const [restoringGame, setRestoringGame] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(
+      new URLSearchParams(window.location.search).get('game') ||
+        window.localStorage.getItem('nalarplay_persist_game'),
+    );
+  });
+
   useEffect(() => {
-    if (loading || restoredGameRef.current || activeGame || !games.length) return;
+    if (loading || restoredGameRef.current || activeGame) return;
     if (typeof window === 'undefined') return;
     const savedSlug =
       new URLSearchParams(window.location.search).get('game') ||
       window.localStorage.getItem('nalarplay_persist_game');
-    if (!savedSlug) return;
-    const target = games.find((g) => g.slug === savedSlug && g.status === 'published');
+    if (!savedSlug) {
+      setRestoringGame(false);
+      return;
+    }
+    const fallbackMap: Record<string, GameItem> = {
+      'juragan-isp': {
+        id: 'juragan-isp',
+        slug: 'juragan-isp',
+        title: 'Juragan ISP: Fiber Tycoon 3D',
+        description: '',
+        category: 'Simulasi Bisnis',
+        status: 'published',
+      } as GameItem,
+      'juragan-ojol': {
+        id: 'juragan-ojol',
+        slug: 'juragan-ojol',
+        title: 'Juragan Ojol & Rental',
+        description: '',
+        category: 'Simulasi Bisnis',
+        status: 'published',
+      } as GameItem,
+      'nalar-space': {
+        id: 'nalar-space',
+        slug: 'nalar-space',
+        title: 'NalarSpace: Orbital Agency',
+        description: '',
+        category: 'Simulasi Bisnis',
+        status: 'published',
+      } as GameItem,
+    };
+    const target =
+      games.find((g) => g.slug === savedSlug && g.status === 'published') ??
+      fallbackMap[savedSlug];
     restoredGameRef.current = true;
     if (target) {
-      void handleOpenGame(target);
+      void handleOpenGame(target).finally(() => setRestoringGame(false));
     } else {
       window.localStorage.removeItem('nalarplay_persist_game');
+      setRestoringGame(false);
     }
   }, [loading, games, activeGame]);
 
@@ -383,7 +423,7 @@ export default function NalarPlayPortal() {
     return matchCat && matchSearch;
   });
 
-  if (loading) {
+  if (loading || (restoringGame && !activeGame)) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
         <img
