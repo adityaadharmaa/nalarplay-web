@@ -1,3 +1,4 @@
+import { playCrimpClick, playLanTesterBeep, playWireSortTick } from '@/lib/juraganSfx';
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';

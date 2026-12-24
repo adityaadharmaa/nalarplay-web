@@ -102,6 +102,14 @@ import {
   processB2BWeeklyPayouts,
 } from './juragan-isp/isp-expansion-engine';
 import SfxToggle from './juragan-isp/SfxToggle';
+import {
+  playCableSnap,
+  playCashRegister,
+  playEmergencyAlarm,
+  playFusionSplice,
+  playOpmOtdrScan,
+  playPolePlant,
+} from '@/lib/juraganSfx';
 
 type XY = { x: number; z: number };
 type Positioned = { x?: number; z?: number; position?: { x?: number; z?: number } };
@@ -184,6 +192,8 @@ type Game = {
   fleetTier: FleetTier;
   expansion: ExpansionState;
   upstreamMbps: number;
+  oltLevel?: number;
+  upsBackupLevel?: number;
   hasTechnician: boolean;
   inventory: Inventory;
   poles: Pole[];
@@ -276,6 +286,8 @@ function normalize(raw: unknown): Game {
       ...(r.expansion ?? {}),
     },
     upstreamMbps: r.upstreamMbps ?? r.noc?.upstreamMbps ?? 200,
+    oltLevel: r.oltLevel ?? 0,
+    upsBackupLevel: r.upsBackupLevel ?? 0,
     hasTechnician: technicians.length > 0,
     inventory: {
       dropcoreMeters: 300,
@@ -560,6 +572,8 @@ function tick(prev: Game): Game {
           g,
           `🚨 DARURAT BACKBONE CUT (${g.backboneCut.causeLabel}) di segmen ${targetPole.label}! Segera lacak OTDR!`,
         );
+        playEmergencyAlarm(); if (false) addLog(g, ''
+        );
       }
     }
   } else if (!g.expansion.ddosAttack?.active && active.length >= 3 && Math.random() < 0.009) {
@@ -572,16 +586,20 @@ function tick(prev: Game): Game {
         mitigatedWithBlackhole: false,
       },
     };
+    playEmergencyAlarm();
     g = addLog(g, '🛡️ SERANGAN DDoS 4.8 Gbps terdeteksi di NOC! Buka menu Ekspansi -> NOC untuk mitigasi!');
   } else if (!g.bgpDegraded && active.length >= 2 && Math.random() < 0.014) {
     g.bgpDegraded = true;
+    playEmergencyAlarm();
     g = addLog(g, '⚠️ BGP Routing Flap di Upstream! Ping melonjak +185ms, aktifkan Backup OpenIXP.');
   }
 
   // 6. Gangguan individual, Rogue ONT & Auto-Failover B2B
   const target = active[Math.floor(Math.random() * active.length)];
   const hasMaintTech = g.technicians.some((t) => t.role === 'maintenance');
-  const baseRisk = g.weather === 'hujan_badai' ? 0.11 : g.weather === 'mendung' ? 0.035 : 0.014;
+  const upsLevel = Math.min(3, g.upsBackupLevel ?? 0);
+  const stormMitigation = g.weather === 'hujan_badai' ? 1 - upsLevel * 0.25 : 1;
+  const baseRisk = (g.weather === 'hujan_badai' ? 0.11 : g.weather === 'mendung' ? 0.035 : 0.014) * stormMitigation;
   const risk = hasMaintTech ? baseRisk * 0.5 : baseRisk;
 
   if (target && Math.random() < risk) {
@@ -598,6 +616,8 @@ function tick(prev: Game): Game {
       g = addLog(
         g,
         `☢️ ROGUE ONT di ${target.name}! Laser ONT bocor membutakan 1 ODP. Buka menu Tiang -> Inspeksi Port!`,
+      );
+      playEmergencyAlarm(); if (false) addLog(g, ''
       );
     } else if (roll < 0.65) {
       const hasBackup = (target.backupCablePathPoleIds?.length ?? 0) > 0;
@@ -771,7 +791,7 @@ function tick(prev: Game): Game {
           if (targetCust) {
             g = patch(g, targetCust.id, {
               status: 'active',
-              attenuationDbm: healthy(),
+              attenuationDbm: Math.min(-14.5, healthy() + (g.oltLevel ?? 0) * 0.8),
               lanCableReady: true,
               isRogueOnt: false,
               isolatedOnOdp: false,
@@ -1540,6 +1560,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
       ),
     );
     setJobId(null);
+    playCashRegister();
     void claimReward(job.isDedicatedB2B ? 45 : install ? 25 : upsell ? 20 : 10, game.reputation + 3);
   };
 
@@ -1556,7 +1577,15 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     };
 
     if (/upstream|bandwidth/.test(key)) next.upstreamMbps += item.quantity ?? 250;
-    else if (/dropcore/.test(key)) add('dropcoreMeters', 250);
+    else if (/olt/.test(key)) {
+      const curOlt = next.oltLevel ?? 0;
+      if (curOlt >= 4) return setNotice('Modul OLT Laser sudah level maksimal (Lv.4).');
+      next.oltLevel = curOlt + 1;
+    } else if (/ups|petir/.test(key)) {
+      const curUps = next.upsBackupLevel ?? 0;
+      if (curUps >= 3) return setNotice('Baterai UPS & Anti-Petir NOC sudah level maksimal (Lv.3).');
+      next.upsBackupLevel = curUps + 1;
+    } else if (/dropcore/.test(key)) add('dropcoreMeters', 250);
     else if (/clamp/.test(key)) add('sClampPcs', 20);
     else if (/\b(ont|onu)\b/.test(key.replace(/[_-]/g, ' '))) add('ontUnits', 2);
     else if (/rj45|konektor|connector/.test(key)) add('rj45Pcs', 20);
@@ -1564,6 +1593,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     else if (/lan|utp/.test(key)) add('lanCableMeters', 100);
     else return setNotice('Barang ini belum dikenali sistem stok.');
 
+    playCashRegister();
     setGame(addLog(next, `Beli ${item.name}`));
     setNotice(`Berhasil membeli ${item.name}`);
   };
@@ -2008,6 +2038,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     }
 
     if (c.status === 'opm_check' || c.status === 'outage_cable') {
+      playOpmOtdrScan();
       if (dbm < -24.5) {
         return (
           <button

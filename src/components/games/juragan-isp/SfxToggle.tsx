@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
-import { isSfxMuted, subscribeSfxMuted, toggleSfxMuted } from '@/lib/juraganSfx';
+import { isSfxMuted, subscribeSfxMuted, toggleSfxMuted, unlockSfx } from '@/lib/juraganSfx';
 
 export default function SfxToggle() {
   const muted = useSyncExternalStore(subscribeSfxMuted, isSfxMuted, () => false);
@@ -11,12 +11,16 @@ export default function SfxToggle() {
   return (
     <button
       type="button"
-      onClick={() => toggleSfxMuted()}
+      onClick={() => {
+        unlockSfx();
+        toggleSfxMuted();
+      }}
       aria-label={muted ? 'Nyalakan suara' : 'Matikan suara'}
       aria-pressed={muted}
-      className="fixed right-3 top-16 z-[60] flex h-9 w-9 items-center justify-center rounded-full border border-[#64F7B8]/40 bg-[#051214]/90 text-[#64F7B8] active:scale-95"
+      title={muted ? 'Suara Mati' : 'Suara Aktif'}
+      className="fixed right-3 top-[158px] z-30 flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#0B1E22] bg-white/95 text-[#0B1E22] shadow-[0_3px_0_#0B1E22] active:translate-y-0.5 active:shadow-[0_1px_0_#0B1E22]"
     >
-      <Icon size={18} />
+      <Icon size={17} />
     </button>
   );
 }

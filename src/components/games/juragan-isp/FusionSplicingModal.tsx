@@ -1,3 +1,4 @@
+import { playFusionSplice, playOpmOtdrScan } from '@/lib/juraganSfx';
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
@@ -399,7 +400,7 @@ export function FusionSplicingModal({
     }
     setTimeout(() => {
       setArcFiring(false);
-      setStep('done');
+      playFusionSplice(); setStep('done');
       setHint(`Sambungan inti sempurna! Redaman OPM turun ke ${finalDbm.toFixed(1)} dBm (IDEAL).`);
     }, 1200);
   };
@@ -516,7 +517,7 @@ export function FusionSplicingModal({
               type="button"
               disabled={!otdrLocked}
               onClick={() => {
-                setStep('strip_clean');
+                playOpmOtdrScan(); setStep('strip_clean');
                 setHint(`Titik putus ditemukan di meter ke-${targetMeter}! Kupas jaket & bersihkan serat.`);
               }}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#64F7B8] py-3.5 text-sm font-black text-[#0B1E22] active:scale-95 disabled:opacity-40"
