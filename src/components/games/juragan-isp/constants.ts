@@ -1,4 +1,5 @@
 import {
+  CustomerAddonId,
   CustomerHouse,
   HouseSegment,
   InventoryStock,
@@ -11,6 +12,7 @@ import {
   SubscriptionPlan,
   SubscriptionPlanId,
   T568BWireColor,
+  TechnicianRole,
   WireColorSpec,
 } from './types';
 
@@ -18,6 +20,75 @@ export const NOC_COORDINATES = { x: 0, z: 0 };
 export const VILLA_UNLOCK_COST = 6500000;
 export const NEW_POLE_COST = 550000;
 export const ODP_UPGRADE_COST = 400000;
+export const POLE_RENT_WEEKLY = 25000;
+export const POLE_BUYOUT_COST = 350000;
+export const FLEET_PICKUP_COST = 1800000;
+export const BGP_BACKUP_COST = 150000;
+
+export const TECHNICIAN_SPECS: Record<
+  TechnicianRole,
+  {
+    role: TechnicianRole;
+    defaultName: string;
+    title: string;
+    hireCost: number;
+    weeklySalary: number;
+    description: string;
+  }
+> = {
+  jointer: {
+    role: 'jointer',
+    defaultName: 'Bli Komang Jointer',
+    title: 'Spesialis Jointer Splicer',
+    hireCost: 900000,
+    weeklySalary: 200000,
+    description: 'Otomatis menyambung kabel dropcore putus & membantu perbaikan backbone.',
+  },
+  mikrotik: {
+    role: 'mikrotik',
+    defaultName: 'Mas Agus NetEng',
+    title: 'Admin MikroTik & ONT',
+    hireCost: 950000,
+    weeklySalary: 220000,
+    description: 'Otomatis mengatasi gangguan router/LAN & isolasi Rogue ONT pelanggan.',
+  },
+  maintenance: {
+    role: 'maintenance',
+    defaultName: 'Pak Ketut Patroli',
+    title: 'Tim Preventive & Kabel',
+    hireCost: 850000,
+    weeklySalary: 180000,
+    description: 'Menekan risiko gangguan badai 50% & menjaga redaman optik tetap stabil.',
+  },
+};
+
+export const ADDON_SPECS: Record<
+  CustomerAddonId,
+  {
+    id: CustomerAddonId;
+    name: string;
+    shortLabel: string;
+    weeklyPrice: number;
+    extraBandwidthMbps: number;
+    requiresRouter?: boolean;
+  }
+> = {
+  static_ip: {
+    id: 'static_ip',
+    name: 'IP Public Static /29',
+    shortLabel: '+ IP Static',
+    weeklyPrice: 150000,
+    extraBandwidthMbps: 5,
+  },
+  cctv_mesh: {
+    id: 'cctv_mesh',
+    name: 'CCTV Cloud & Mesh Wi-Fi',
+    shortLabel: '+ CCTV & Mesh',
+    weeklyPrice: 120000,
+    extraBandwidthMbps: 15,
+    requiresRouter: true,
+  },
+};
 
 export const SUBSCRIPTION_PLANS: Record<SubscriptionPlanId, SubscriptionPlan> = {
   basic_15: {
@@ -141,7 +212,7 @@ export const SHOP_CATALOG: ShopItemSpec[] = [
     id: 'dev_router_2',
     category: 'device',
     name: 'Router Wi-Fi Dual-Band / AP (2 Unit)',
-    description: 'Untuk tambahan Wi-Fi lantai 2 atau mode Access Point Bridge.',
+    description: 'Untuk tambahan Wi-Fi lantai 2, Mesh Wi-Fi, atau AP Bridge.',
     price: 340000,
     stockKey: 'wifiRouters',
     stockAmount: 2,
@@ -176,16 +247,6 @@ export const SHOP_CATALOG: ShopItemSpec[] = [
     nocIncrement: 1,
     maxLevel: 3,
   },
-  {
-    id: 'noc_tech',
-    category: 'noc',
-    name: 'Rekrut Teknisi Lapangan NPC (+1)',
-    description: 'Otomatis memperbaiki gangguan ringan pelanggan secara berkala.',
-    price: 900000,
-    nocUpgradeKey: 'technicianCount',
-    nocIncrement: 1,
-    maxLevel: 3,
-  },
 ];
 
 export const INITIAL_POLES: PoleNode[] = [
@@ -193,6 +254,7 @@ export const INITIAL_POLES: PoleNode[] = [
     id: 'pole-01',
     label: 'Tiang Utama NOC #1 (ODP-01)',
     regionId: 'kota_utama',
+    poleType: 'mandiri',
     x: 0,
     z: -8,
     hasOdp: true,
@@ -206,6 +268,7 @@ export const INITIAL_POLES: PoleNode[] = [
     id: 'pole-02',
     label: 'Tiang Jalan Melati #2',
     regionId: 'kota_utama',
+    poleType: 'sewa',
     x: -14,
     z: -8,
     hasOdp: false,
@@ -219,6 +282,7 @@ export const INITIAL_POLES: PoleNode[] = [
     id: 'pole-03',
     label: 'Tiang Pertigaan #3 (ODP-02)',
     regionId: 'kota_utama',
+    poleType: 'sewa',
     x: -28,
     z: -8,
     hasOdp: true,
@@ -232,6 +296,7 @@ export const INITIAL_POLES: PoleNode[] = [
     id: 'pole-04',
     label: 'Tiang Blok Timur #4',
     regionId: 'kota_utama',
+    poleType: 'sewa',
     x: 14,
     z: -8,
     hasOdp: false,
@@ -245,6 +310,7 @@ export const INITIAL_POLES: PoleNode[] = [
     id: 'pole-05',
     label: 'Tiang Sudut Timur #5 (ODP-03)',
     regionId: 'kota_utama',
+    poleType: 'sewa',
     x: 28,
     z: -8,
     hasOdp: true,
@@ -258,6 +324,7 @@ export const INITIAL_POLES: PoleNode[] = [
     id: 'pole-06',
     label: 'Tiang Gang Anggrek #6 (ODP-04)',
     regionId: 'kota_utama',
+    poleType: 'sewa',
     x: -28,
     z: -24,
     hasOdp: true,
@@ -271,6 +338,7 @@ export const INITIAL_POLES: PoleNode[] = [
     id: 'pole-07',
     label: 'Tiang Area Kos Mahasiswa #7 (ODP-05)',
     regionId: 'kota_utama',
+    poleType: 'sewa',
     x: 28,
     z: -24,
     hasOdp: true,
@@ -287,6 +355,7 @@ export const VILLA_INITIAL_POLES: PoleNode[] = [
     id: 'vpole-01',
     label: 'POP Villa Utama #V1 (ODP-V1)',
     regionId: 'kawasan_villa',
+    poleType: 'mandiri',
     x: 0,
     z: -8,
     hasOdp: true,
@@ -300,6 +369,7 @@ export const VILLA_INITIAL_POLES: PoleNode[] = [
     id: 'vpole-02',
     label: 'Tiang Bukit Uluwatu #V2 (ODP-V2)',
     regionId: 'kawasan_villa',
+    poleType: 'sewa',
     x: -18,
     z: -8,
     hasOdp: true,
@@ -313,6 +383,7 @@ export const VILLA_INITIAL_POLES: PoleNode[] = [
     id: 'vpole-03',
     label: 'Tiang Resort Pantai #V3 (ODP-V3)',
     regionId: 'kawasan_villa',
+    poleType: 'sewa',
     x: 18,
     z: -8,
     hasOdp: true,
@@ -326,6 +397,7 @@ export const VILLA_INITIAL_POLES: PoleNode[] = [
     id: 'vpole-04',
     label: 'Tiang Tower Bukit #V4 (ODP-V4)',
     regionId: 'kawasan_villa',
+    poleType: 'sewa',
     x: 26,
     z: -24,
     hasOdp: true,
@@ -360,6 +432,7 @@ export const INITIAL_CUSTOMERS: CustomerHouse[] = [
     wifiChannel: 1,
     outageReason: null,
     rewardBonus: 50000,
+    addons: [],
   },
   {
     id: 'cust-02',
@@ -383,6 +456,7 @@ export const INITIAL_CUSTOMERS: CustomerHouse[] = [
     wifiChannel: 6,
     outageReason: null,
     rewardBonus: 85000,
+    addons: [],
   },
   {
     id: 'cust-03',
@@ -406,6 +480,7 @@ export const INITIAL_CUSTOMERS: CustomerHouse[] = [
     wifiChannel: 11,
     outageReason: null,
     rewardBonus: 120000,
+    addons: [],
   },
   {
     id: 'cust-04',
@@ -429,6 +504,7 @@ export const INITIAL_CUSTOMERS: CustomerHouse[] = [
     wifiChannel: 1,
     outageReason: null,
     rewardBonus: 180000,
+    addons: [],
   },
   {
     id: 'cust-05',
@@ -452,6 +528,7 @@ export const INITIAL_CUSTOMERS: CustomerHouse[] = [
     wifiChannel: 6,
     outageReason: null,
     rewardBonus: 75000,
+    addons: [],
   },
   {
     id: 'cust-06',
@@ -475,6 +552,7 @@ export const INITIAL_CUSTOMERS: CustomerHouse[] = [
     wifiChannel: 11,
     outageReason: null,
     rewardBonus: 250000,
+    addons: [],
   },
 ];
 
@@ -504,6 +582,7 @@ export const VILLA_INITIAL_CUSTOMERS: CustomerHouse[] = [
     rewardBonus: 450000,
     isDedicatedB2B: true,
     slaUptime: 100,
+    addons: [],
   },
   {
     id: 'vcust-02',
@@ -530,6 +609,7 @@ export const VILLA_INITIAL_CUSTOMERS: CustomerHouse[] = [
     rewardBonus: 550000,
     isDedicatedB2B: true,
     slaUptime: 100,
+    addons: [],
   },
   {
     id: 'vcust-03',
@@ -556,6 +636,7 @@ export const VILLA_INITIAL_CUSTOMERS: CustomerHouse[] = [
     rewardBonus: 900000,
     isDedicatedB2B: true,
     slaUptime: 100,
+    addons: [],
   },
 ];
 
@@ -584,7 +665,7 @@ export const INITIAL_MARKETING: MarketingCampaignState = {
 
 export function createInitialSaveState(): JuraganIspSaveState {
   return {
-    version: 2,
+    version: 3,
     company: null,
     cash: 2500000,
     day: 1,
@@ -593,6 +674,11 @@ export function createInitialSaveState(): JuraganIspSaveState {
     activeRegion: 'kota_utama',
     villaBranchUnlocked: false,
     marketing: { ...INITIAL_MARKETING },
+    backboneCut: null,
+    bgpDegraded: false,
+    bgpBackupActive: false,
+    technicians: [],
+    fleetTier: 'motor',
     poles: INITIAL_POLES.map((p) => ({ ...p })),
     customers: INITIAL_CUSTOMERS.map((c) => ({ ...c })),
     inventory: { ...INITIAL_INVENTORY },
@@ -639,7 +725,6 @@ export function generateDynamicProspect(
   const anchorPole = unlockedPoles[indexSeed % unlockedPoles.length];
   const sameRegionCusts = existingCustomers.filter((c) => (c.regionId ?? 'kota_utama') === regionId);
 
-  // Cari titik lahan kosong di sekitar tiang (z <= -13 atau z >= 6 agar tidak menimpa jalan raya)
   const offsets = [
     { dx: -5, dz: -7 },
     { dx: 5, dz: -7 },
@@ -696,6 +781,7 @@ export function generateDynamicProspect(
     rewardBonus: template.isB2B ? 450000 : 95000,
     isDedicatedB2B: Boolean(template.isB2B),
     slaUptime: 100,
+    addons: [],
   };
 }
 
@@ -753,6 +839,8 @@ export function calculateNetworkPerformance(
   customers: CustomerHouse[],
   upstreamMbps: number,
   hour: number,
+  bgpDegraded = false,
+  bgpBackupActive = false,
 ): {
   activeCount: number;
   totalSubscribedMbps: number;
@@ -763,17 +851,22 @@ export function calculateNetworkPerformance(
   isCongested: boolean;
 } {
   const activeCustomers = customers.filter((c) => c.status === 'active');
-  const totalSubscribedMbps = activeCustomers.reduce(
-    (sum, c) => sum + (SUBSCRIPTION_PLANS[c.planId]?.speedMbps ?? 30),
-    0,
-  );
+  const totalSubscribedMbps = activeCustomers.reduce((sum, c) => {
+    const baseSpeed = SUBSCRIPTION_PLANS[c.planId]?.speedMbps ?? 30;
+    const addonSpeed = (c.addons ?? []).reduce(
+      (aSum, aid) => aSum + (ADDON_SPECS[aid]?.extraBandwidthMbps ?? 0),
+      0,
+    );
+    return sum + baseSpeed + addonSpeed;
+  }, 0);
   const isPeakHour = hour >= 19 && hour <= 22;
   const concurrency = isPeakHour ? 0.72 : 0.35;
   const effectiveDemandMbps = Math.round(totalSubscribedMbps * concurrency);
   const loadRatio =
     upstreamMbps > 0 ? Math.round((effectiveDemandMbps / upstreamMbps) * 100) / 100 : 1;
   const isCongested = loadRatio > 1.05;
-  const avgPingMs = isCongested
+  const bgpPenalty = bgpDegraded ? (bgpBackupActive ? 14 : 185) : 0;
+  const basePing = isCongested
     ? Math.min(450, Math.round(14 + (loadRatio - 1) * 180))
     : Math.round(9 + loadRatio * 12);
 
@@ -783,7 +876,7 @@ export function calculateNetworkPerformance(
     effectiveDemandMbps,
     isPeakHour,
     loadRatio,
-    avgPingMs,
+    avgPingMs: basePing + bgpPenalty,
     isCongested,
   };
 }

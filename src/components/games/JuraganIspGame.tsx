@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Building2,
   Cable,
@@ -16,10 +17,13 @@ import {
   Plus,
   RadioTower,
   Save,
+  ShieldAlert,
   ShieldCheck,
   Store,
   Sun,
   Ticket,
+  Truck,
+  UserCheck,
   Wand2,
   Wifi,
   X,
@@ -27,25 +31,37 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
 import type {
+  BackboneCutEvent,
+  CustomerAddonId,
   CustomerHouse,
+  FleetTier,
   IspCompanyProfile,
   JuraganIspSaveState,
   LanCrimpingTask,
   MarketingCampaignState,
   MikrotikConfigTask,
   PoleNode,
+  PoleOwnership,
   RegionId,
   ShopItemSpec,
   SubscriptionPlanId,
+  TechnicianRole,
+  TechnicianUnit,
   WeatherType,
 } from './juragan-isp/types';
 import {
+  ADDON_SPECS,
+  BGP_BACKUP_COST,
+  FLEET_PICKUP_COST,
   INITIAL_MARKETING,
   NEW_POLE_COST,
   NOC_COORDINATES,
   ODP_UPGRADE_COST,
+  POLE_BUYOUT_COST,
+  POLE_RENT_WEEKLY,
   SHOP_CATALOG,
   SUBSCRIPTION_PLANS,
+  TECHNICIAN_SPECS,
   VILLA_INITIAL_CUSTOMERS,
   VILLA_INITIAL_POLES,
   VILLA_UNLOCK_COST,
@@ -85,6 +101,7 @@ type Customer = Positioned & {
   cablePathPoleIds?: string[];
   backupCablePathPoleIds?: string[];
   sagHeight?: number;
+  cableSagHeight?: number;
   hasSecondRouter?: boolean;
   mainWifiChannel?: 1 | 6 | 11;
   pppoeUser?: string;
@@ -92,6 +109,9 @@ type Customer = Positioned & {
   isDedicatedB2B?: boolean;
   slaUptime?: number;
   faultDistanceMeters?: number;
+  addons?: CustomerAddonId[];
+  isRogueOnt?: boolean;
+  isolatedOnOdp?: boolean;
 };
 
 type Pole = Positioned & {
@@ -99,6 +119,7 @@ type Pole = Positioned & {
   name?: string;
   label?: string;
   regionId?: RegionId;
+  poleType?: PoleOwnership;
   isUnlocked?: boolean;
   unlocked?: boolean;
   hasOdp?: boolean;
@@ -134,6 +155,11 @@ type Game = {
   activeRegion: RegionId;
   villaBranchUnlocked: boolean;
   marketing: MarketingCampaignState;
+  backboneCut: BackboneCutEvent | null;
+  bgpDegraded: boolean;
+  bgpBackupActive: boolean;
+  technicians: TechnicianUnit[];
+  fleetTier: FleetTier;
   upstreamMbps: number;
   hasTechnician: boolean;
   inventory: Inventory;
@@ -167,7 +193,15 @@ const toList = <T,>(v: unknown): T[] =>
 const PLANS = toList<Plan>(SUBSCRIPTION_PLANS);
 const SHOP = toList<Item>(SHOP_CATALOG as unknown as ShopItemSpec[]);
 const planOf = (c: Customer) => PLANS.find((p) => p.id === c.planId) ?? PLANS[0];
-const monthly = (p?: Plan) => p?.monthlyFee ?? p?.monthlyPrice ?? p?.price ?? 150000;
+const monthlyBase = (p?: Plan) => p?.monthlyFee ?? p?.monthlyPrice ?? p?.price ?? 150000;
+const customerWeeklyRevenue = (c: Customer) => {
+  const base = monthlyBase(planOf(c));
+  const addonTotal = (c.addons ?? []).reduce(
+    (sum, id) => sum + (ADDON_SPECS[id]?.weeklyPrice ?? 0),
+    0,
+  );
+  return base + addonTotal;
+};
 const pos = (o: Positioned): XY => ({ x: o.position?.x ?? o.x ?? 0, z: o.position?.z ?? o.z ?? 0 });
 
 function normalize(raw: unknown): Game {
@@ -188,6 +222,12 @@ function normalize(raw: unknown): Game {
         }
       : null;
 
+  const technicians: TechnicianUnit[] = Array.isArray(r.technicians)
+    ? r.technicians
+    : r.hasTechnician || (r.noc?.technicianCount ?? 0) > 0
+      ? [{ id: 'tech-legacy', name: 'Bli Komang Jointer', role: 'jointer', hiredDay: 1 }]
+      : [];
+
   return {
     ...r,
     company,
@@ -202,8 +242,13 @@ function normalize(raw: unknown): Game {
       ...INITIAL_MARKETING,
       ...(r.marketing ?? {}),
     },
+    backboneCut: r.backboneCut ?? null,
+    bgpDegraded: Boolean(r.bgpDegraded),
+    bgpBackupActive: Boolean(r.bgpBackupActive),
+    technicians,
+    fleetTier: r.fleetTier ?? 'motor',
     upstreamMbps: r.upstreamMbps ?? r.noc?.upstreamMbps ?? 200,
-    hasTechnician: r.hasTechnician ?? (r.noc?.technicianCount ?? 0) > 0,
+    hasTechnician: technicians.length > 0,
     inventory: {
       dropcoreMeters: 300,
       sClampPcs: 20,
@@ -218,6 +263,7 @@ function normalize(raw: unknown): Game {
       return {
         ...p,
         regionId: p.regionId ?? 'kota_utama',
+        poleType: p.poleType ?? (i === 0 ? 'mandiri' : 'sewa'),
         odpCapacity: p.hasOdp ? (p.odpCapacity || 8) : 0,
         usedPorts: p.usedPorts ?? 0,
         unlocked: open,
@@ -229,6 +275,8 @@ function normalize(raw: unknown): Game {
       regionId: c.regionId ?? 'kota_utama',
       cablePathPoleIds: c.cablePathPoleIds ?? c.cablePath ?? [],
       backupCablePathPoleIds: c.backupCablePathPoleIds ?? [],
+      sagHeight: c.sagHeight ?? c.cableSagHeight ?? 5.2,
+      addons: c.addons ?? [],
       isDedicatedB2B:
         c.isDedicatedB2B ?? (c.planId === 'dedicated_300' || c.planId === 'dedicated_1000'),
     })),
@@ -264,6 +312,8 @@ function performanceOf(g: Game) {
     g.customers as unknown as CustomerHouse[],
     g.upstreamMbps,
     g.hour,
+    g.bgpDegraded,
+    g.bgpBackupActive,
   );
   return {
     pingMs: r.avgPingMs,
@@ -282,7 +332,7 @@ const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   mikrotik_setup: { label: 'SETUP MIKROTIK', cls: 'bg-sky-100 text-sky-900 border-sky-400' },
   upsell_pending: { label: 'UPSELL LT.2', cls: 'bg-purple-100 text-purple-900 border-purple-400' },
   outage_cable: { label: 'KABEL PUTUS (OTDR)', cls: 'bg-rose-100 text-rose-900 border-rose-400' },
-  outage_device: { label: 'GANGGUAN LAN', cls: 'bg-rose-100 text-rose-900 border-rose-400' },
+  outage_device: { label: 'GANGGUAN LAN/ONT', cls: 'bg-rose-100 text-rose-900 border-rose-400' },
 };
 
 const rupiah = (n: number) => `Rp ${Math.round(n).toLocaleString('id-ID')}`;
@@ -299,7 +349,7 @@ const isPeak = (hour: number) => hour >= 19 && hour < 22;
 
 const addLog = (g: Game, message: string): Game => ({
   ...g,
-  logs: [{ id: `${Date.now()}-${Math.random()}`, message }, ...g.logs].slice(0, 16),
+  logs: [{ id: `${Date.now()}-${Math.random()}`, message }, ...g.logs].slice(0, 18),
 });
 
 const patch = (g: Game, id: string, p: Partial<Customer>): Game => ({
@@ -317,19 +367,58 @@ function tick(prev: Game): Game {
     if (mkt.speedBoostDaysLeft > 0) mkt.speedBoostDaysLeft -= 1;
     g.marketing = mkt;
 
-    // 1. Tagihan mingguan dari seluruh wilayah aktif (Kota Utama + Cabang Villa)
+    // 1. Tagihan mingguan & sewa tiang
     if (g.day % 7 === 0) {
       const income = g.customers
-        .filter((c) => c.status === 'active')
-        .reduce((sum, c) => sum + monthly(planOf(c)), 0);
-      const cost = g.upstreamMbps * 600 + (g.hasTechnician ? 250000 : 0);
-      g.cash += income - cost;
-      g = addLog(g, `Tagihan hari ${g.day}: masuk ${rupiah(income)}, biaya ${rupiah(cost)}`);
+        .filter((c) => c.status === 'active' && !c.isolatedOnOdp)
+        .reduce((sum, c) => sum + customerWeeklyRevenue(c), 0);
+      const rentedPolesCount = g.poles.filter((p) => p.unlocked && p.poleType !== 'mandiri').length;
+      const poleRentCost = rentedPolesCount * POLE_RENT_WEEKLY;
+      const salaryCost = g.technicians.reduce(
+        (sum, t) => sum + (TECHNICIAN_SPECS[t.role]?.weeklySalary ?? 200000),
+        0,
+      );
+      const bgpCost = g.bgpBackupActive ? 75000 : 0;
+      const totalCost = g.upstreamMbps * 600 + poleRentCost + salaryCost + bgpCost;
+      g.cash += income - totalCost;
+      g = addLog(
+        g,
+        `Tagihan hari ${g.day}: masuk ${rupiah(income)}, biaya ${rupiah(totalCost)} (sewa ${rentedPolesCount} tiang & gaji kru)`,
+      );
     }
 
-    // 2. Spawn calon pelanggan dinamis jika slot antrean < 4 dan reputasi cukup
+    // 2. Razia Penertiban Kabel Dinas setiap 5 hari
+    if (g.day % 5 === 0) {
+      const violators: Customer[] = [];
+      (['kota_utama', 'kawasan_villa'] as RegionId[]).forEach((reg) => {
+        const regPoles = g.poles.filter((p) => (p.regionId ?? 'kota_utama') === reg);
+        const regCusts = g.customers.filter((c) => (c.regionId ?? 'kota_utama') === reg);
+        const regStreets = getStreetAxes([NOC_COORDINATES, ...regPoles.map(pos), ...regCusts.map(pos)]);
+        regCusts.forEach((c) => {
+          const path = c.cablePathPoleIds ?? [];
+          if (!path.length) return;
+          const lastPole = regPoles.find((p) => p.id === path[path.length - 1]);
+          if (!lastPole) return;
+          const crosses = segmentCrossesStreet(pos(lastPole), pos(c), regStreets);
+          const lowSag = (c.sagHeight ?? 5.2) < 4.7 && g.fleetTier !== 'pickup';
+          if (crosses || lowSag) violators.push(c);
+        });
+      });
+
+      if (violators.length > 0) {
+        const fine = Math.min(450000, violators.length * 150000);
+        g.cash -= fine;
+        g.reputation = clamp(g.reputation - 3);
+        g = addLog(
+          g,
+          `🚨 Razia Kabel Dinas: Denda ${rupiah(fine)} (${violators.length} kabel melintang jalan / <4.7m: ${violators[0].name})!`,
+        );
+      }
+    }
+
+    // 3. Spawn calon pelanggan dinamis
     const spawnInterval = mkt.freeInstallDaysLeft > 0 ? 1 : 2;
-    if (g.day % spawnInterval === 0 && g.reputation >= 55) {
+    if (g.day % spawnInterval === 0 && g.reputation >= 50) {
       const regions: RegionId[] = g.villaBranchUnlocked
         ? ['kota_utama', 'kawasan_villa']
         : ['kota_utama'];
@@ -360,65 +449,102 @@ function tick(prev: Game): Game {
   if (g.hour % 6 === 0) {
     const r = Math.random();
     g.weather = r < 0.6 ? 'cerah' : r < 0.85 ? 'mendung' : 'hujan_badai';
+    // BGP flap bisa pulih sendiri setelah beberapa jam jika tidak di-switch
+    if (g.bgpDegraded && Math.random() < 0.45) {
+      g.bgpDegraded = false;
+      g.bgpBackupActive = false;
+      g = addLog(g, 'Jalur BGP Upstream utama kembali normal.');
+    }
   }
 
-  // 3. Tekanan kompetitor ISP saat jam sibuk padat atau gangguan dibiarkan lama
+  // 4. Tekanan kompetitor & Backbone Cut penalti
   const perf = performanceOf(g);
   const unresolvedOutages = g.customers.filter((c) => c.status.startsWith('outage')).length;
-  if ((isPeak(g.hour) && perf.isCongested) || unresolvedOutages >= 2) {
-    g.reputation = clamp(g.reputation - 2);
+  if ((isPeak(g.hour) && perf.isCongested) || unresolvedOutages >= 2 || g.backboneCut) {
+    g.reputation = clamp(g.reputation - (g.backboneCut ? 3 : 2));
     g.marketing = {
       ...g.marketing,
-      rivalSharePct: Math.min(65, (g.marketing.rivalSharePct ?? 18) + 1),
+      rivalSharePct: Math.min(68, (g.marketing.rivalSharePct ?? 18) + 1),
     };
     g.customers = g.customers.map((c) =>
       c.status === 'active' ? { ...c, satisfaction: clamp((c.satisfaction ?? 80) - 3) } : c,
     );
-    if (g.hour === 19) {
-      g = addLog(
-        g,
-        `Ping melonjak! ${g.marketing.rivalName} merebut pangsa pasar (${g.marketing.rivalSharePct}%).`,
-      );
-    }
   }
 
-  // 4. Gangguan cuaca & Failover Otomatis jalur backup B2B
+  // 5. Event Darurat Skala Besar: Backbone Cut & BGP Flap
   const active = g.customers.filter((c) => c.status === 'active');
-  const target = active[Math.floor(Math.random() * active.length)];
-  const risk = g.weather === 'hujan_badai' ? 0.11 : g.weather === 'mendung' ? 0.035 : 0.012;
-
-  if (target && Math.random() < risk) {
-    const cable = Math.random() < 0.62;
-    const hasBackup = (target.backupCablePathPoleIds?.length ?? 0) > 0;
-    if (cable && target.isDedicatedB2B && hasBackup) {
+  if (!g.backboneCut && active.length >= 3 && Math.random() < 0.012) {
+    const candidatePoles = g.poles.filter(
+      (p) => (p.regionId ?? 'kota_utama') === g.activeRegion && p.unlocked && p.connectedFromPoleId,
+    );
+    if (candidatePoles.length > 0) {
+      const targetPole = candidatePoles[Math.floor(Math.random() * candidatePoles.length)];
+      const faultDist = 28 + Math.floor(Math.random() * 78);
+      g.backboneCut = {
+        regionId: g.activeRegion,
+        fromPoleId: targetPole.connectedFromPoleId!,
+        toPoleId: targetPole.id,
+        faultDistanceMeters: faultDist,
+        causeLabel: Math.random() < 0.5 ? 'Galian Ekskavator Jalan' : 'Pohon Tumbang Timpa Backbone',
+      };
       g = addLog(
         g,
-        `🛡️ Auto-Failover B2B: Jalur backup menjaga ${target.name} tetap ONLINE (SLA 99%)!`,
-      );
-    } else {
-      const faultMeter = 18 + Math.floor(Math.random() * 88);
-      const slaPenalty = target.isDedicatedB2B ? 5 : 0;
-      if (slaPenalty) g.reputation = clamp(g.reputation - slaPenalty);
-      g = patch(
-        g,
-        target.id,
-        cable
-          ? {
-              status: 'outage_cable',
-              attenuationDbm: -(27 + Math.random() * 4),
-              faultDistanceMeters: faultMeter,
-              slaUptime: Math.max(85, (target.slaUptime ?? 100) - 2),
-            }
-          : { status: 'outage_device', needsLanCrimping: true, lanCableReady: false },
-      );
-      g = addLog(
-        g,
-        `${target.name}: ${
-          cable ? `kabel putus (~${faultMeter}m, cek OTDR)` : 'perangkat/LAN bermasalah'
-        }`,
+        `🚨 DARURAT BACKBONE CUT (${g.backboneCut.causeLabel}) di segmen ${targetPole.label}! Segera lacak OTDR!`,
       );
     }
-  } else if (target && !target.isDedicatedB2B && !target.hasSecondRouter && Math.random() < 0.018) {
+  } else if (!g.bgpDegraded && active.length >= 2 && Math.random() < 0.014) {
+    g.bgpDegraded = true;
+    g = addLog(g, '⚠️ BGP Routing Flap di Upstream! Ping melonjak +185ms, aktifkan Backup OpenIXP.');
+  }
+
+  // 6. Gangguan individual, Rogue ONT & Auto-Failover B2B
+  const target = active[Math.floor(Math.random() * active.length)];
+  const hasMaintTech = g.technicians.some((t) => t.role === 'maintenance');
+  const baseRisk = g.weather === 'hujan_badai' ? 0.11 : g.weather === 'mendung' ? 0.035 : 0.014;
+  const risk = hasMaintTech ? baseRisk * 0.5 : baseRisk;
+
+  if (target && Math.random() < risk) {
+    const roll = Math.random();
+    if (roll < 0.16 && !target.isDedicatedB2B && target.cablePathPoleIds?.[0]) {
+      // Rogue ONT! Membutakan 1 ODP sampai port-nya diisolasi
+      g = patch(g, target.id, {
+        status: 'outage_device',
+        isRogueOnt: true,
+        isolatedOnOdp: false,
+        needsLanCrimping: false,
+        lanCableReady: true,
+      });
+      g = addLog(
+        g,
+        `☢️ ROGUE ONT di ${target.name}! Laser ONT bocor membutakan 1 ODP. Buka menu Tiang -> Inspeksi Port!`,
+      );
+    } else if (roll < 0.65) {
+      const hasBackup = (target.backupCablePathPoleIds?.length ?? 0) > 0;
+      if (target.isDedicatedB2B && hasBackup) {
+        g = addLog(
+          g,
+          `🛡️ Auto-Failover B2B: Jalur backup menjaga ${target.name} tetap ONLINE (SLA 99%)!`,
+        );
+      } else {
+        const faultMeter = 18 + Math.floor(Math.random() * 88);
+        if (target.isDedicatedB2B) g.reputation = clamp(g.reputation - 5);
+        g = patch(g, target.id, {
+          status: 'outage_cable',
+          attenuationDbm: -(27 + Math.random() * 4),
+          faultDistanceMeters: faultMeter,
+          slaUptime: Math.max(85, (target.slaUptime ?? 100) - 2),
+        });
+        g = addLog(g, `${target.name}: kabel putus (~${faultMeter}m, cek OTDR)`);
+      }
+    } else {
+      g = patch(g, target.id, {
+        status: 'outage_device',
+        needsLanCrimping: true,
+        lanCableReady: false,
+      });
+      g = addLog(g, `${target.name}: perangkat/LAN bermasalah`);
+    }
+  } else if (target && !target.isDedicatedB2B && !target.hasSecondRouter && Math.random() < 0.016) {
     g = patch(g, target.id, {
       status: 'upsell_pending',
       needsLanCrimping: true,
@@ -427,15 +553,36 @@ function tick(prev: Game): Game {
     g = addLog(g, `${target.name} minta router tambahan di lantai 2`);
   }
 
-  const broken = g.customers.find((c) => c.status.startsWith('outage'));
-  if (g.hasTechnician && broken && Math.random() < 0.35) {
-    g = patch(g, broken.id, {
-      status: 'active',
-      attenuationDbm: healthy(),
-      lanCableReady: true,
-      faultDistanceMeters: undefined,
-    });
-    g = addLog(g, `Teknisi memperbaiki jaringan ${broken.name}`);
+  // 7. Aksi otomatis kru teknisi berdasarkan spesialisasi & armada
+  if (g.technicians.length > 0) {
+    const fleetMultiplier = g.fleetTier === 'pickup' ? 1.8 : 1.0;
+    const hasJointer = g.technicians.some((t) => t.role === 'jointer');
+    const hasMikrotik = g.technicians.some((t) => t.role === 'mikrotik');
+
+    if (hasJointer && Math.random() < 0.34 * fleetMultiplier) {
+      const brokenCable = g.customers.find((c) => c.status === 'outage_cable');
+      if (brokenCable) {
+        g = patch(g, brokenCable.id, {
+          status: 'active',
+          attenuationDbm: healthy(),
+          faultDistanceMeters: undefined,
+        });
+        g = addLog(g, `🔧 Jointer Splicer menyambung kabel ${brokenCable.name}`);
+      }
+    }
+
+    if (hasMikrotik && Math.random() < 0.34 * fleetMultiplier) {
+      const brokenDev = g.customers.find((c) => c.status === 'outage_device');
+      if (brokenDev) {
+        g = patch(g, brokenDev.id, {
+          status: 'active',
+          lanCableReady: true,
+          isRogueOnt: false,
+          isolatedOnOdp: false,
+        });
+        g = addLog(g, `💻 Admin MikroTik memulihkan ONT/LAN ${brokenDev.name}`);
+      }
+    }
   }
 
   return g;
@@ -476,18 +623,20 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   const [color, setColor] = useState('#64F7B8');
   const [speed, setSpeed] = useState(1);
   const [drawer, setDrawer] = useState<'tiket' | 'tiang' | 'toko' | 'log' | null>(null);
-  const [shopTab, setShopTab] = useState<'material' | 'promo'>('material');
+  const [shopTab, setShopTab] = useState<'material' | 'kru' | 'promo'>('material');
+  const [inspectedOdpId, setInspectedOdpId] = useState<string | null>(null);
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [poleId, setPoleId] = useState<string | null>(null);
   const [cabling, setCabling] = useState(false);
-  const [placingPole, setPlacingPole] = useState(false);
-  const [draftPolePos, setDraftPolePos] = useState<XY | null>(null);
-  const [returnToCablingAfterPole, setReturnToCablingAfterPole] = useState(false);
   const [cablingTargetMode, setCablingTargetMode] = useState<'primary' | 'reroute' | 'backup'>('primary');
   const [draft, setDraft] = useState<string[]>([]);
   const [sag, setSag] = useState(5.0);
+  const [placingPole, setPlacingPole] = useState(false);
+  const [draftPolePos, setDraftPolePos] = useState<XY | null>(null);
+  const [returnToCablingAfterPole, setReturnToCablingAfterPole] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [splicingId, setSplicingId] = useState<string | null>(null);
+  const [splicingBackbone, setSplicingBackbone] = useState(false);
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [coinsDisplay, setCoinsDisplay] = useState<number>(portalCoins ?? 0);
@@ -564,10 +713,10 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   }, [game, loading]);
 
   useEffect(() => {
-    if (loading || !game.company || !speed || jobId || splicingId) return;
+    if (loading || !game.company || !speed || jobId || splicingId || splicingBackbone) return;
     const timer = setInterval(() => setGame(tick), 3000 / speed);
     return () => clearInterval(timer);
-  }, [loading, game.company, speed, jobId, splicingId]);
+  }, [loading, game.company, speed, jobId, splicingId, splicingBackbone]);
 
   const regionPoles = useMemo(
     () => game.poles.filter((p) => (p.regionId ?? 'kota_utama') === game.activeRegion),
@@ -579,7 +728,6 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     [game.customers, game.activeRegion],
   );
 
-  // Hitung port ODP terpakai secara akurat dari jalur utama + backup pelanggan di wilayah aktif
   const portUsageMap = useMemo(() => {
     const counts = new Map<string, number>();
     regionCustomers.forEach((c) => {
@@ -999,6 +1147,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
               cablePath: draft,
               cablePathPoleIds: draft,
               sagHeight: sag,
+              cableSagHeight: sag,
               attenuationDbm: attenuation(totalFromNoc) - penaltyDbm,
             },
           ),
@@ -1037,6 +1186,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
             cablePath: draft,
             cablePathPoleIds: draft,
             sagHeight: sag,
+            cableSagHeight: sag,
             attenuationDbm: attenuation(totalFromNoc) - penaltyDbm,
             needsLanCrimping: true,
             lanCableReady: false,
@@ -1068,13 +1218,12 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     const p = regionPoles.find((x) => x.id === id);
     if (!cabling) {
       if (p) {
-        const used = portUsageMap.get(p.id) ?? 0;
-        const cap = p.odpCapacity ?? 8;
-        setNotice(
-          `${p.label ?? p.name ?? p.id} • ${
-            p.unlocked ? (p.hasOdp ? `ODP ${used}/${cap} Port` : 'Tiang Gantung Terbuka') : 'Terkunci'
-          }`,
-        );
+        if (p.unlocked && p.hasOdp) {
+          setInspectedOdpId(p.id);
+          setDrawer('tiang');
+          return;
+        }
+        setNotice(`${p.label ?? p.name ?? p.id} • ${p.unlocked ? 'Tiang Transit Terbuka' : 'Terkunci'}`);
       }
       return;
     }
@@ -1108,6 +1257,9 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     ) {
       return setNotice('Butuh 1 router dan 10 m kabel LAN dari Toko.');
     }
+    if (c.isRogueOnt && game.inventory.ontUnits < 1) {
+      return setNotice('Butuh 1 unit Modem ONT baru dari Toko untuk mengganti Rogue ONT!');
+    }
     setJobId(c.id);
   };
 
@@ -1117,6 +1269,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     if (!job) return;
     const upsell = job.status === 'upsell_pending';
     const install = job.status === 'mikrotik_setup';
+    const wasRogue = Boolean(job.isRogueOnt);
     const freePromo = game.marketing.freeInstallDaysLeft > 0;
     const rawFee = install ? planOf(job)?.installFee ?? 250000 : upsell ? 350000 : 0;
     const fee = install && freePromo ? 0 : rawFee;
@@ -1132,23 +1285,24 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
               ...game.marketing,
               rivalSharePct: Math.max(5, game.marketing.rivalSharePct - 2),
             },
-            inventory: upsell
-              ? {
-                  ...inv,
-                  routerUnits: inv.routerUnits - 1,
-                  lanCableMeters: inv.lanCableMeters - 10,
-                }
-              : inv,
+            inventory: {
+              ...inv,
+              routerUnits: upsell ? inv.routerUnits - 1 : inv.routerUnits,
+              lanCableMeters: upsell ? inv.lanCableMeters - 10 : inv.lanCableMeters,
+              ontUnits: wasRogue ? Math.max(0, inv.ontUnits - 1) : inv.ontUnits,
+            },
           },
           job.id,
           {
             status: 'active',
             satisfaction: 94,
             lanCableReady: true,
+            isRogueOnt: false,
+            isolatedOnOdp: false,
             hasSecondRouter: upsell || job.hasSecondRouter,
           },
         ),
-        `${job.name} online${fee ? `, ${rupiah(fee)} masuk kas` : freePromo ? ' (Promo Gratis Pasang +5% Rep)' : ''}`,
+        `${job.name} online${fee ? `, ${rupiah(fee)} masuk kas` : wasRogue ? ' (ONT baru terpasang)' : ''}`,
       ),
     );
     setJobId(null);
@@ -1168,10 +1322,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     };
 
     if (/upstream|bandwidth/.test(key)) next.upstreamMbps += item.quantity ?? 250;
-    else if (/teknisi|technician|npc/.test(key)) {
-      if (game.hasTechnician) return setNotice('Teknisi sudah direkrut.');
-      next.hasTechnician = true;
-    } else if (/dropcore/.test(key)) add('dropcoreMeters', 250);
+    else if (/dropcore/.test(key)) add('dropcoreMeters', 250);
     else if (/clamp/.test(key)) add('sClampPcs', 20);
     else if (/\b(ont|onu)\b/.test(key.replace(/[_-]/g, ' '))) add('ontUnits', 2);
     else if (/rj45|konektor|connector/.test(key)) add('rj45Pcs', 20);
@@ -1181,6 +1332,124 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
 
     setGame(addLog(next, `Beli ${item.name}`));
     setNotice(`Berhasil membeli ${item.name}`);
+  };
+
+  const hireTechnician = (role: TechnicianRole) => {
+    const spec = TECHNICIAN_SPECS[role];
+    if (game.technicians.some((t) => t.role === role)) {
+      return setNotice(`${spec.title} sudah bergabung di timmu.`);
+    }
+    if (game.cash < spec.hireCost) {
+      return setNotice(`Kas tidak cukup (butuh ${rupiah(spec.hireCost)}).`);
+    }
+    const newTech: TechnicianUnit = {
+      id: `tech-${role}-${Date.now()}`,
+      name: spec.defaultName,
+      role,
+      hiredDay: game.day,
+    };
+    setGame(
+      addLog(
+        {
+          ...game,
+          cash: game.cash - spec.hireCost,
+          technicians: [...game.technicians, newTech],
+          hasTechnician: true,
+        },
+        `👷 Merekrut ${spec.defaultName} (${spec.title})`,
+      ),
+    );
+    setNotice(`${spec.defaultName} siap berpatroli di peta 3D!`);
+  };
+
+  const upgradeFleet = () => {
+    if (game.fleetTier === 'pickup') return;
+    if (game.cash < FLEET_PICKUP_COST) {
+      return setNotice(`Kas tidak cukup (butuh ${rupiah(FLEET_PICKUP_COST)}).`);
+    }
+    setGame(
+      addLog(
+        {
+          ...game,
+          cash: game.cash - FLEET_PICKUP_COST,
+          fleetTier: 'pickup',
+        },
+        '🚚 Armada lapangan di-upgrade ke Mobil Pick-Up Tangga Hidrolik!',
+      ),
+    );
+    setNotice('Armada Pick-Up Tangga aktif! Kecepatan perbaikan naik 1.8x.');
+  };
+
+  const isolateRoguePort = (cust: Customer) => {
+    setGame(
+      addLog(
+        patch(game, cust.id, { isolatedOnOdp: true }),
+        `🔌 Port ODP ${cust.name} di-isolate! Pelanggan lain di ODP kembali online.`,
+      ),
+    );
+    setNotice(`Port ${cust.name} diputus sementara. Lanjut ganti ONT di rumahnya!`);
+  };
+
+  const pitchAddonToCustomer = (c: Customer, addonId: CustomerAddonId) => {
+    const spec = ADDON_SPECS[addonId];
+    if ((c.addons ?? []).includes(addonId)) return;
+    if (spec.requiresRouter && game.inventory.routerUnits < 1) {
+      return setNotice('Butuh 1 unit Router Wi-Fi di gudang untuk memasang Mesh & CCTV.');
+    }
+
+    const segmentBoost =
+      addonId === 'static_ip'
+        ? ['kafe_ruko', 'kos_kosan', 'villa_hotel', 'tower_bts', 'gamer_50'].includes(c.segment ?? '')
+          ? 0.25
+          : -0.1
+        : ['rumah_tingkat', 'villa_hotel', 'kafe_ruko', 'kos_kosan'].includes(c.segment ?? '')
+          ? 0.22
+          : 0;
+    const chance = Math.min(0.95, Math.max(0.25, game.reputation / 100 + segmentBoost));
+
+    if (Math.random() > chance) {
+      setNotice(`${c.name} belum berminat ${spec.name} saat ini (naikkan reputasi ISP!).`);
+      return;
+    }
+
+    setGame(
+      addLog(
+        patch(
+          {
+            ...game,
+            reputation: clamp(game.reputation + 2),
+            inventory: spec.requiresRouter
+              ? { ...game.inventory, routerUnits: game.inventory.routerUnits - 1 }
+              : game.inventory,
+          },
+          c.id,
+          {
+            addons: [...(c.addons ?? []), addonId],
+            satisfaction: clamp((c.satisfaction ?? 88) + 4),
+          },
+        ),
+        `💼 Upsell Sukses: ${c.name} berlangganan ${spec.name} (+${rupiah(spec.weeklyPrice)}/mgg)!`,
+      ),
+    );
+    setNotice(`Deal! ${c.name} ambil ${spec.name} (+${rupiahShort(spec.weeklyPrice)}/mgg)`);
+  };
+
+  const activateBgpBackup = () => {
+    if (!game.bgpDegraded || game.bgpBackupActive) return;
+    if (game.cash < BGP_BACKUP_COST) {
+      return setNotice(`Kas tidak cukup (butuh ${rupiah(BGP_BACKUP_COST)}).`);
+    }
+    setGame(
+      addLog(
+        {
+          ...game,
+          cash: game.cash - BGP_BACKUP_COST,
+          bgpBackupActive: true,
+        },
+        '🌐 Failover BGP ke Backup OpenIXP aktif! Latency kembali normal.',
+      ),
+    );
+    setNotice('Trafik dialihkan ke Backup OpenIXP! Ping kembali stabil.');
   };
 
   const runMarketingCampaign = (type: 'banner' | 'free_install' | 'speed_boost') => {
@@ -1276,6 +1545,22 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     setNotice(`${p.label ?? p.name ?? p.id} terbuka!`);
   };
 
+  const buyoutPoleOwnership = (p: Pole) => {
+    if (p.poleType === 'mandiri') return;
+    if (game.cash < POLE_BUYOUT_COST) return setNotice(`Kas tidak cukup (butuh ${rupiah(POLE_BUYOUT_COST)}).`);
+    setGame(
+      addLog(
+        {
+          ...game,
+          cash: game.cash - POLE_BUYOUT_COST,
+          poles: game.poles.map((x) => (x.id === p.id ? { ...x, poleType: 'mandiri' } : x)),
+        },
+        `Ganti ${p.label ?? p.id} ke Tiang Besi Mandiri (Bebas Sewa Mingguan)`,
+      ),
+    );
+    setNotice('Tiang kini menjadi milik mandiri & bebas biaya sewa mingguan!');
+  };
+
   const upgradeOdpCapacity = (p: Pole) => {
     if (game.cash < ODP_UPGRADE_COST) return setNotice('Kas tidak cukup (butuh Rp 400.000).');
     setGame(
@@ -1329,7 +1614,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     setReturnToCablingAfterPole(fromCabling);
     setDraftPolePos(findSmartInitialPolePos(fromCabling ? selectedCustomer : null));
     setPlacingPole(true);
-    setNotice('Ketuk titik tanah di peta 3D untuk memilih lokasi tiang baru.');
+    setNotice('Ketuk titik tanah di peta 3D untuk memilih lokasi tiang mandiri baru.');
   };
 
   const confirmBuildNewPole = () => {
@@ -1355,8 +1640,9 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
 
     const newPole: Pole = {
       id: `pole-ext-${Date.now()}`,
-      label: `Tiang Ekspansi #${idx} (ODP)`,
+      label: `Tiang Mandiri #${idx} (ODP)`,
       regionId: game.activeRegion,
+      poleType: 'mandiri',
       x: draftPolePos.x,
       z: draftPolePos.z,
       hasOdp: true,
@@ -1439,14 +1725,21 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     regionCustomers.find((c) => c.id === customerId) ?? sortedCustomers[0] ?? null;
 
   const pendingCount = regionCustomers.filter((c) => c.status !== 'active').length;
-  const activeCount = game.customers.filter((c) => c.status === 'active').length;
   const unlockedPolesCount = regionPoles.filter((p) => p.unlocked).length;
 
   const weeklyIncome = game.customers
-    .filter((c) => c.status === 'active')
-    .reduce((sum, c) => sum + monthly(planOf(c)), 0);
-  const weeklyCost = game.upstreamMbps * 600 + (game.hasTechnician ? 250000 : 0);
+    .filter((c) => c.status === 'active' && !c.isolatedOnOdp)
+    .reduce((sum, c) => sum + customerWeeklyRevenue(c), 0);
+  const rentedPolesCount = game.poles.filter((p) => p.unlocked && p.poleType !== 'mandiri').length;
+  const weeklyPoleRent = rentedPolesCount * POLE_RENT_WEEKLY;
+  const weeklySalary = game.technicians.reduce(
+    (sum, t) => sum + (TECHNICIAN_SPECS[t.role]?.weeklySalary ?? 200000),
+    0,
+  );
+  const weeklyCost = game.upstreamMbps * 600 + weeklyPoleRent + weeklySalary + (game.bgpBackupActive ? 75000 : 0);
   const weeklyNet = weeklyIncome - weeklyCost;
+
+  const hasRogueAlert = regionCustomers.some((c) => c.isRogueOnt && !c.isolatedOnOdp);
 
   const cycleCustomer = (dir: -1 | 1) => {
     if (!sortedCustomers.length) return;
@@ -1467,6 +1760,18 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     const installFee =
       game.marketing.freeInstallDaysLeft > 0 ? 0 : (plan?.installFee ?? 250000);
     const dbm = c.attenuationDbm ?? -28;
+
+    if (c.isRogueOnt && !c.isolatedOnOdp) {
+      return (
+        <button
+          type="button"
+          className={`${CTA_BASE} bg-[#FF5A5F] text-white`}
+          onClick={() => isolateRoguePort(c)}
+        >
+          ☢️ Isolate Port ODP Rogue ONT Sekarang
+        </button>
+      );
+    }
 
     if (c.status === 'opm_check' || c.status === 'outage_cable') {
       if (dbm < -24.5) {
@@ -1508,7 +1813,8 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
           className={`${CTA_BASE} bg-[#38BDF8] text-[#0B1E22]`}
           onClick={() => startJob(c)}
         >
-          🛠️ Krimping & Setup MikroTik{bonusLabel}
+          🛠️ {c.isRogueOnt ? 'Ganti ONT Baru & Setup' : 'Krimping & Setup MikroTik'}
+          {bonusLabel}
         </button>
       );
     }
@@ -1556,7 +1862,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     <div className="fixed inset-0 overflow-hidden bg-[#5EA7C4] select-none">
       {/* 1. KANVAS 3D LAYAR PENUH */}
       <div className="absolute inset-0">
-        {!jobId && !splicingId && (
+        {!jobId && !splicingId && !splicingBackbone && (
           <IspWorld3DCanvas
             company={game.company as unknown as IspCompanyProfile}
             regionId={game.activeRegion}
@@ -1572,6 +1878,9 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
             placingPoleMode={placingPole}
             draftPolePos={draftPolePos}
             onSelectGroundPoint={(pt) => setDraftPolePos(pt)}
+            backboneCut={game.backboneCut}
+            technicians={game.technicians}
+            fleetTier={game.fleetTier}
           />
         )}
       </div>
@@ -1623,7 +1932,11 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                 style={{ width: `${Math.round(game.reputation)}%` }}
               />
             </div>
-            <span className="text-[11px] font-extrabold text-slate-600">
+            <span
+              className={`text-[11px] font-extrabold ${
+                perf.pingMs > 100 ? 'text-rose-600' : 'text-slate-600'
+              }`}
+            >
               {Math.round(perf.pingMs)} ms
             </span>
           </div>
@@ -1705,18 +2018,48 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
               : `${perf.totalSubscribedMbps}/${game.upstreamMbps}M`}
           </button>
 
+          {game.bgpDegraded ? (
+            <button
+              type="button"
+              onClick={activateBgpBackup}
+              className={`${PILL} pointer-events-auto flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-black ${
+                game.bgpBackupActive ? 'bg-emerald-200' : 'bg-rose-500 text-white'
+              }`}
+            >
+              <AlertTriangle size={12} />
+              {game.bgpBackupActive ? 'OpenIXP Aktif' : 'BGP Flap! Switch'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setShopTab('promo');
+                setDrawer('toko');
+              }}
+              className={`${PILL} pointer-events-auto flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-extrabold`}
+            >
+              <Megaphone size={12} />
+              Saingan {game.marketing.rivalSharePct}%
+            </button>
+          )}
+        </div>
+
+        {/* Banner Darurat Backbone Cut */}
+        {game.backboneCut && (
           <button
             type="button"
-            onClick={() => {
-              setShopTab('promo');
-              setDrawer('toko');
-            }}
-            className={`${PILL} pointer-events-auto flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-extrabold`}
+            onClick={() => setSplicingBackbone(true)}
+            className="pointer-events-auto flex w-full items-center justify-between gap-2 rounded-2xl border-2 border-[#0B1E22] bg-rose-600 px-3.5 py-2.5 text-left text-xs font-black text-white shadow-[0_3px_0_#0B1E22]"
           >
-            <Megaphone size={12} />
-            Saingan {game.marketing.rivalSharePct}%
+            <span className="flex items-center gap-1.5">
+              <ShieldAlert size={16} className="shrink-0" />
+              <span>BACKBONE PUTUS: {game.backboneCut.causeLabel}</span>
+            </span>
+            <span className="shrink-0 rounded-lg bg-white px-2 py-0.5 text-[10px] font-black text-rose-700">
+              Lacak OTDR
+            </span>
           </button>
-        </div>
+        )}
 
         {notice && (
           <button
@@ -1736,8 +2079,18 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
         {(
           [
             { id: 'tiket', icon: Ticket, label: 'Tiket', badge: pendingCount > 0 ? pendingCount : null },
-            { id: 'tiang', icon: RadioTower, label: 'Tiang', badge: `${unlockedPolesCount}/${regionPoles.length}` },
-            { id: 'toko', icon: Store, label: 'Toko', badge: null },
+            {
+              id: 'tiang',
+              icon: RadioTower,
+              label: 'Tiang',
+              badge: hasRogueAlert ? '!' : `${unlockedPolesCount}/${regionPoles.length}`,
+            },
+            {
+              id: 'toko',
+              icon: Store,
+              label: 'Toko',
+              badge: game.technicians.length > 0 ? `${game.technicians.length} Kru` : null,
+            },
             { id: 'log', icon: FileText, label: 'Laporan', badge: null },
           ] as const
         ).map(({ id, icon: Icon, label, badge }) => (
@@ -1750,7 +2103,11 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
             }`}
           >
             {badge !== null && (
-              <span className="absolute -left-1.5 -top-1.5 rounded-full border border-[#0B1E22] bg-[#FF9F1C] px-1.5 py-0.2 text-[9px] font-black text-[#0B1E22]">
+              <span
+                className={`absolute -left-1.5 -top-1.5 rounded-full border border-[#0B1E22] px-1.5 py-0.2 text-[9px] font-black ${
+                  badge === '!' ? 'bg-rose-500 text-white' : 'bg-[#FF9F1C] text-[#0B1E22]'
+                }`}
+              >
                 {badge}
               </span>
             )}
@@ -1764,15 +2121,15 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
       {drawer && (
         <div className="absolute inset-0 z-30 flex flex-col justify-end bg-[#0B1E22]/45 backdrop-blur-[1px]">
           <div className="flex-1" onClick={() => setDrawer(null)} aria-hidden="true" />
-          <div className="mx-auto flex max-h-[70dvh] w-full max-w-[520px] flex-col rounded-t-3xl border-t-2 border-x-2 border-[#0B1E22] bg-white text-[#0B1E22] shadow-2xl">
+          <div className="mx-auto flex max-h-[72dvh] w-full max-w-[520px] flex-col rounded-t-3xl border-t-2 border-x-2 border-[#0B1E22] bg-white text-[#0B1E22] shadow-2xl">
             <div className="flex items-center justify-between border-b-2 border-[#0B1E22]/10 px-4 py-3">
               <div className="flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-full bg-[#2EC4B6]" />
                 <h2 className="text-sm font-black uppercase tracking-wide">
                   {drawer === 'tiket' &&
                     `Pelanggan ${game.activeRegion === 'kota_utama' ? 'Kota' : 'Villa'} (${regionCustomers.length})`}
-                  {drawer === 'tiang' && `Tiang, ODP & Ekspansi (${unlockedPolesCount}/${regionPoles.length})`}
-                  {drawer === 'toko' && 'Toko Material, NOC & Marketing'}
+                  {drawer === 'tiang' && `Tiang, ODP Splitter & Kepemilikan (${unlockedPolesCount}/${regionPoles.length})`}
+                  {drawer === 'toko' && 'Toko Material, Kru Teknisi & Promo'}
                   {drawer === 'log' && 'Laporan Keuangan & Aktivitas'}
                 </h2>
               </div>
@@ -1789,10 +2146,12 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
               {drawer === 'tiket' &&
                 sortedCustomers.map((c) => {
                   const p = planOf(c);
-                  const badge = STATUS_BADGE[c.status] ?? {
-                    label: 'BUTUH KABEL',
-                    cls: 'bg-amber-100 text-amber-900 border-amber-400',
-                  };
+                  const badge = c.isRogueOnt && !c.isolatedOnOdp
+                    ? { label: 'ROGUE ONT!', cls: 'bg-rose-600 text-white border-[#0B1E22]' }
+                    : (STATUS_BADGE[c.status] ?? {
+                        label: 'BUTUH KABEL',
+                        cls: 'bg-amber-100 text-amber-900 border-amber-400',
+                      });
                   return (
                     <button
                       type="button"
@@ -1810,10 +2169,15 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                               B2B SLA
                             </span>
                           )}
+                          {(c.addons?.length ?? 0) > 0 && (
+                            <span className="shrink-0 rounded bg-teal-600 px-1.5 py-0.5 text-[9px] font-black text-white">
+                              +{c.addons!.length} Add-On
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 text-xs font-bold text-slate-600">
                           {p?.name ?? 'Paket Fiber'} ({p?.speedMbps ?? 30} Mbps) •{' '}
-                          <span className="text-emerald-700">{rupiahShort(monthly(p))}/mgg</span>
+                          <span className="text-emerald-700">{rupiahShort(customerWeeklyRevenue(c))}/mgg</span>
                         </div>
                       </div>
                       <span
@@ -1835,7 +2199,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                       className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-[#0B1E22] bg-[#64F7B8] p-2.5 text-xs font-black text-[#0B1E22] shadow-[0_2px_0_#0B1E22] disabled:opacity-40"
                     >
                       <Plus size={15} />
-                      Tanam Tiang ({rupiahShort(NEW_POLE_COST).replace('+', '')})
+                      Tanam Tiang Mandiri ({rupiahShort(NEW_POLE_COST).replace('+', '')})
                     </button>
                     <button
                       type="button"
@@ -1855,43 +2219,146 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                     const used = portUsageMap.get(p.id) ?? 0;
                     const cap = p.odpCapacity ?? 8;
                     const canUpgradeOdp = p.unlocked && p.hasOdp && cap < 16;
+                    const isMandiri = p.poleType === 'mandiri';
+                    const connectedClients = regionCustomers.filter(
+                      (c) =>
+                        c.cablePathPoleIds?.[0] === p.id ||
+                        c.backupCablePathPoleIds?.[0] === p.id,
+                    );
+                    const hasRogueHere = connectedClients.some(
+                      (c) => c.isRogueOnt && !c.isolatedOnOdp,
+                    );
+                    const isExpanded = inspectedOdpId === p.id;
+
                     return (
                       <div
                         key={p.id}
-                        className="flex items-center justify-between gap-2 rounded-2xl border-2 border-[#0B1E22] bg-white p-3 shadow-[0_2px_0_#0B1E22]"
+                        className={`space-y-2 rounded-2xl border-2 border-[#0B1E22] p-3 shadow-[0_2px_0_#0B1E22] ${
+                          hasRogueHere ? 'bg-rose-50' : 'bg-white'
+                        }`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-black">{p.label ?? p.name ?? p.id}</div>
-                          <div className="text-xs font-bold text-slate-500">
-                            {p.unlocked
-                              ? p.hasOdp
-                                ? `ODP Terpakai: ${used}/${cap} Port`
-                                : 'Tiang gantung transit kabel'
-                              : 'Perluas jangkauan area'}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 truncate text-sm font-black">
+                              <span className="truncate">{p.label ?? p.name ?? p.id}</span>
+                              {p.unlocked && (
+                                <span
+                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-black ${
+                                    isMandiri
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {isMandiri ? 'Mandiri' : 'Sewa 25rb/mgg'}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-bold text-slate-500">
+                              {p.unlocked
+                                ? p.hasOdp
+                                  ? `ODP Splitter: ${used}/${cap} Port ${hasRogueHere ? '• ⚠️ ROGUE ONT!' : ''}`
+                                  : 'Tiang gantung transit kabel'
+                                : 'Perluas jangkauan area'}
+                            </div>
                           </div>
+
+                          {!p.unlocked ? (
+                            <button
+                              type="button"
+                              disabled={game.cash < (p.unlockCost ?? 300000)}
+                              onClick={() => unlockPole(p)}
+                              className="shrink-0 rounded-xl border-2 border-[#0B1E22] bg-[#FF9F1C] px-3 py-2 text-xs font-black text-[#0B1E22] shadow-[0_2px_0_#0B1E22] disabled:opacity-40"
+                            >
+                              Buka {rupiah(p.unlockCost ?? 300000)}
+                            </button>
+                          ) : (
+                            <div className="flex shrink-0 items-center gap-1">
+                              {p.hasOdp && (
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectedOdpId(isExpanded ? null : p.id)}
+                                  className={`rounded-xl border-2 border-[#0B1E22] px-2.5 py-1.5 text-[10px] font-black ${
+                                    hasRogueHere
+                                      ? 'bg-rose-600 text-white'
+                                      : isExpanded
+                                        ? 'bg-[#0B1E22] text-white'
+                                        : 'bg-slate-100 text-[#0B1E22]'
+                                  }`}
+                                >
+                                  {isExpanded ? 'Tutup Port' : 'Port ODP'}
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        {!p.unlocked ? (
-                          <button
-                            type="button"
-                            disabled={game.cash < (p.unlockCost ?? 300000)}
-                            onClick={() => unlockPole(p)}
-                            className="shrink-0 rounded-xl border-2 border-[#0B1E22] bg-[#FF9F1C] px-3 py-2 text-xs font-black text-[#0B1E22] shadow-[0_2px_0_#0B1E22] disabled:opacity-40"
-                          >
-                            Buka {rupiah(p.unlockCost ?? 300000)}
-                          </button>
-                        ) : canUpgradeOdp ? (
-                          <button
-                            type="button"
-                            disabled={game.cash < ODP_UPGRADE_COST}
-                            onClick={() => upgradeOdpCapacity(p)}
-                            className="shrink-0 rounded-xl border-2 border-[#0B1E22] bg-sky-200 px-2.5 py-1.5 text-[11px] font-black text-[#0B1E22] disabled:opacity-40"
-                          >
-                            ODP 1:16 ({rupiahShort(ODP_UPGRADE_COST).replace('+', '')})
-                          </button>
-                        ) : (
-                          <span className="shrink-0 rounded-full border border-emerald-500 bg-emerald-100 px-3 py-1 text-xs font-black text-emerald-800">
-                            Aktif
-                          </span>
+
+                        {p.unlocked && (!isMandiri || canUpgradeOdp) && (
+                          <div className="flex flex-wrap gap-1.5 border-t border-slate-200 pt-2">
+                            {canUpgradeOdp && (
+                              <button
+                                type="button"
+                                disabled={game.cash < ODP_UPGRADE_COST}
+                                onClick={() => upgradeOdpCapacity(p)}
+                                className="rounded-lg border border-[#0B1E22] bg-sky-200 px-2.5 py-1 text-[10px] font-black text-[#0B1E22] disabled:opacity-40"
+                              >
+                                Upgrade ODP 1:16 ({rupiahShort(ODP_UPGRADE_COST).replace('+', '')})
+                              </button>
+                            )}
+                            {!isMandiri && (
+                              <button
+                                type="button"
+                                disabled={game.cash < POLE_BUYOUT_COST}
+                                onClick={() => buyoutPoleOwnership(p)}
+                                className="rounded-lg border border-[#0B1E22] bg-emerald-100 px-2.5 py-1 text-[10px] font-black text-emerald-950 disabled:opacity-40"
+                              >
+                                Beli Putus Mandiri ({rupiahShort(POLE_BUYOUT_COST).replace('+', '')})
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {isExpanded && p.hasOdp && (
+                          <div className="space-y-1.5 rounded-xl border border-[#0B1E22]/20 bg-slate-50 p-2.5 text-[11px]">
+                            <div className="font-black text-slate-700">
+                              Detail Port Splitter ({used}/{cap})
+                            </div>
+                            {connectedClients.length === 0 ? (
+                              <div className="font-semibold text-slate-500">Belum ada pelanggan terhubung di ODP ini.</div>
+                            ) : (
+                              connectedClients.map((cc, idx) => {
+                                const rogueActive = cc.isRogueOnt && !cc.isolatedOnOdp;
+                                return (
+                                  <div
+                                    key={cc.id}
+                                    className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 ${
+                                      rogueActive
+                                        ? 'border-rose-500 bg-rose-100 font-black text-rose-900'
+                                        : 'border-slate-200 bg-white font-bold'
+                                    }`}
+                                  >
+                                    <span className="truncate">
+                                      Port #{idx + 1}: {cc.name} (
+                                      {rogueActive
+                                        ? '+2.5 dBm ROGUE!'
+                                        : cc.isolatedOnOdp
+                                          ? 'ISOLATED'
+                                          : `${(cc.attenuationDbm ?? -18.5).toFixed(1)} dBm`}
+                                      )
+                                    </span>
+                                    {rogueActive && (
+                                      <button
+                                        type="button"
+                                        onClick={() => isolateRoguePort(cc)}
+                                        className="shrink-0 rounded bg-rose-600 px-2 py-0.5 text-[10px] font-black text-white"
+                                      >
+                                        Isolate Port
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
                         )}
                       </div>
                     );
@@ -1901,7 +2368,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
 
               {drawer === 'toko' && (
                 <>
-                  <div className="grid grid-cols-2 gap-1.5 rounded-2xl border-2 border-[#0B1E22] bg-slate-100 p-1 text-xs font-black">
+                  <div className="grid grid-cols-3 gap-1.5 rounded-2xl border-2 border-[#0B1E22] bg-slate-100 p-1 text-[11px] font-black">
                     <button
                       type="button"
                       onClick={() => setShopTab('material')}
@@ -1909,7 +2376,16 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                         shopTab === 'material' ? 'bg-[#0B1E22] text-white' : 'text-[#0B1E22]'
                       }`}
                     >
-                      Material & NOC
+                      Material
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShopTab('kru')}
+                      className={`rounded-xl py-2 ${
+                        shopTab === 'kru' ? 'bg-[#0B1E22] text-white' : 'text-[#0B1E22]'
+                      }`}
+                    >
+                      Kru & Armada
                     </button>
                     <button
                       type="button"
@@ -1918,11 +2394,11 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                         shopTab === 'promo' ? 'bg-[#0B1E22] text-white' : 'text-[#0B1E22]'
                       }`}
                     >
-                      Promo & Kompetitor
+                      Promo & Rival
                     </button>
                   </div>
 
-                  {shopTab === 'material' ? (
+                  {shopTab === 'material' && (
                     <>
                       <div className="grid grid-cols-3 gap-1.5 rounded-2xl border-2 border-[#0B1E22] bg-slate-100 p-2.5 text-center text-[11px] font-extrabold">
                         <div>Dropcore: {game.inventory.dropcoreMeters}m</div>
@@ -1952,7 +2428,80 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                         </div>
                       ))}
                     </>
-                  ) : (
+                  )}
+
+                  {shopTab === 'kru' && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#0B1E22] bg-amber-50 p-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 text-sm font-black">
+                            <Truck size={16} />
+                            <span>
+                              Armada:{' '}
+                              {game.fleetTier === 'pickup'
+                                ? 'Mobil Pick-Up Tangga ✓'
+                                : 'Motor Box Standar'}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-xs font-semibold text-slate-600">
+                            {game.fleetTier === 'pickup'
+                              ? 'Kru bergerak 1.8x lebih cepat & bebas denda tinggi kabel!'
+                              : 'Upgrade ke Pick-Up Tangga agar kru 1.8x lebih cepat & bebas denda tinggi kabel.'}
+                          </div>
+                        </div>
+                        {game.fleetTier !== 'pickup' && (
+                          <button
+                            type="button"
+                            disabled={game.cash < FLEET_PICKUP_COST}
+                            onClick={upgradeFleet}
+                            className="shrink-0 rounded-xl border-2 border-[#0B1E22] bg-[#FF9F1C] px-3 py-2 text-xs font-black disabled:opacity-40"
+                          >
+                            {rupiahShort(FLEET_PICKUP_COST).replace('+', '')}
+                          </button>
+                        )}
+                      </div>
+
+                      {(['jointer', 'mikrotik', 'maintenance'] as TechnicianRole[]).map((role) => {
+                        const spec = TECHNICIAN_SPECS[role];
+                        const hired = game.technicians.some((t) => t.role === role);
+                        return (
+                          <div
+                            key={role}
+                            className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#0B1E22] bg-white p-3 shadow-[0_2px_0_#0B1E22]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 text-sm font-black">
+                                <UserCheck size={15} className="text-emerald-700" />
+                                <span>{spec.defaultName}</span>
+                              </div>
+                              <div className="text-[11px] font-extrabold text-teal-700">
+                                {spec.title} • Gaji {rupiahShort(spec.weeklySalary).replace('+', '')}/mgg
+                              </div>
+                              <div className="mt-0.5 text-xs font-semibold text-slate-500">
+                                {spec.description}
+                              </div>
+                            </div>
+                            {hired ? (
+                              <span className="shrink-0 rounded-full border border-emerald-500 bg-emerald-100 px-3 py-1 text-xs font-black text-emerald-800">
+                                Aktif 3D
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={game.cash < spec.hireCost}
+                                onClick={() => hireTechnician(role)}
+                                className="shrink-0 rounded-xl border-2 border-[#0B1E22] bg-[#64F7B8] px-3 py-2 text-xs font-black disabled:opacity-40"
+                              >
+                                {rupiahShort(spec.hireCost).replace('+', '')}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {shopTab === 'promo' && (
                     <div className="space-y-2.5">
                       <div className="rounded-2xl border-2 border-[#0B1E22] bg-amber-50 p-3 text-xs">
                         <div className="flex items-center justify-between font-black">
@@ -2024,12 +2573,16 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                 <>
                   <div className="rounded-2xl border-2 border-[#0B1E22] bg-slate-50 p-3 text-xs font-bold">
                     <div className="flex justify-between">
-                      <span>Pendapatan Langganan (Semua Wilayah)</span>
+                      <span>Langganan & Add-On (Semua Wilayah)</span>
                       <span className="text-emerald-700">+{rupiah(weeklyIncome)}</span>
                     </div>
                     <div className="mt-1 flex justify-between">
-                      <span>Biaya Bandwidth & Teknisi</span>
-                      <span className="text-rose-600">-{rupiah(weeklyCost)}</span>
+                      <span>Bandwidth Upstream ({game.upstreamMbps} Mbps)</span>
+                      <span className="text-rose-600">-{rupiah(game.upstreamMbps * 600)}</span>
+                    </div>
+                    <div className="mt-1 flex justify-between">
+                      <span>Sewa Tiang ({rentedPolesCount} tiang) & Gaji Kru ({game.technicians.length})</span>
+                      <span className="text-rose-600">-{rupiah(weeklyPoleRent + weeklySalary)}</span>
                     </div>
                     <div className="mt-2 flex justify-between border-t border-slate-200 pt-1.5 font-black">
                       <span>Estimasi Laba Bersih Mingguan</span>
@@ -2068,7 +2621,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-black">
                   <RadioTower size={15} className="text-emerald-700" />
-                  <span>Pilih Lokasi Tanam Tiang ODP</span>
+                  <span>Pilih Lokasi Tanam Tiang Mandiri</span>
                 </div>
                 <span className="rounded-full border border-[#0B1E22] bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-black">
                   X:{draftPolePos.x} • Z:{draftPolePos.z}
@@ -2080,7 +2633,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                   {poleCheck.reason}
                 </div>
                 <div className="mt-0.5 text-slate-600">
-                  Ketuk area tanah hijau di peta 3D untuk menggeser tiang.
+                  Ketuk area tanah hijau di peta 3D untuk menggeser tiang (bebas sewa mingguan).
                   {distToCust !== null && selectedCustomer
                     ? ` Jarak ke ${selectedCustomer.name}: ${distToCust.toFixed(1)}m ${distToCust <= 14.5 ? '(Jangkauan Aman ✓)' : '(Masih agak jauh)'}`
                     : ''}
@@ -2117,7 +2670,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
         );
       })()}
 
-      {/* 5. KARTU MISI AKTIF + TOMBOL CTA BESAR DI BAWAH */}
+      {/* 5B. KARTU MISI AKTIF + TOMBOL CTA BESAR DI BAWAH */}
       {!drawer && !placingPole && selectedCustomer && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] space-y-2.5 p-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
           {cabling ? (
@@ -2214,7 +2767,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                       className="flex-1 accent-[#0B1E22]"
                     />
                     <span
-                      className={`w-12 text-right ${sag >= 4.5 ? 'text-emerald-700' : 'text-rose-600'}`}
+                      className={`w-12 text-right ${sag >= 4.8 ? 'text-emerald-700' : 'text-rose-600'}`}
                     >
                       {sag.toFixed(1)}m
                     </span>
@@ -2257,6 +2810,8 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                 ? checkRouteTidy(selectedCustomer, existingPoles)
                 : null;
               const hasBackup = (selectedCustomer.backupCablePathPoleIds?.length ?? 0) > 0;
+              const currentAddons = selectedCustomer.addons ?? [];
+
               return (
                 <>
                   <div className={`${CARD} pointer-events-auto space-y-2 p-3`}>
@@ -2287,7 +2842,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                           {planOf(selectedCustomer)?.name ?? 'Paket Fiber'} (
                           {planOf(selectedCustomer)?.speedMbps ?? 30} Mbps) •{' '}
                           <span className="text-emerald-700">
-                            {rupiahShort(monthly(planOf(selectedCustomer)))}/mgg
+                            {rupiahShort(customerWeeklyRevenue(selectedCustomer))}/mgg
                           </span>
                         </div>
                       </button>
@@ -2320,6 +2875,27 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                       </button>
                     </div>
 
+                    {/* Tawaran Add-On Proaktif untuk pelanggan ONLINE */}
+                    {selectedCustomer.status === 'active' && currentAddons.length < 2 && (
+                      <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200 pt-2">
+                        <span className="text-[10px] font-black text-slate-500">Tawarkan Add-On:</span>
+                        {(['static_ip', 'cctv_mesh'] as CustomerAddonId[]).map((aid) => {
+                          if (currentAddons.includes(aid)) return null;
+                          const spec = ADDON_SPECS[aid];
+                          return (
+                            <button
+                              key={aid}
+                              type="button"
+                              onClick={() => pitchAddonToCustomer(selectedCustomer, aid)}
+                              className="rounded-lg border border-[#0B1E22] bg-teal-50 px-2 py-0.5 text-[10px] font-black text-teal-900 active:scale-95"
+                            >
+                              {spec.shortLabel} ({rupiahShort(spec.weeklyPrice)}/mgg)
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     {hasCable && (
                       <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-200 pt-2 text-[11px]">
                         <span
@@ -2328,7 +2904,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                           }`}
                         >
                           {existingTidy?.tidy
-                            ? `🪢 Rapi di ${existingPoles.length} tiang`
+                            ? `🪢 Rapi di ${existingPoles.length} tiang (${(selectedCustomer.sagHeight ?? 5.2).toFixed(1)}m)`
                             : '⚠️ Kabel melintang jalan / jauh'}
                         </span>
 
@@ -2381,6 +2957,30 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
       )}
 
       {/* 6. MODAL MEJA KERJA 3D & MIKROTIK */}
+      {splicingBackbone && game.backboneCut && (
+        <FusionSplicingModal
+          customerName={`BACKBONE UTAMA (${game.backboneCut.causeLabel})`}
+          currentDbm={-34.5}
+          faultDistanceMeters={game.backboneCut.faultDistanceMeters}
+          onComplete={(newDbm) => {
+            setGame((g) =>
+              addLog(
+                {
+                  ...g,
+                  backboneCut: null,
+                  reputation: clamp(g.reputation + 4),
+                },
+                `🚨 Backbone utama berhasil di-splicing (${newDbm.toFixed(1)} dBm)! Seluruh jaringan pulih.`,
+              ),
+            );
+            setNotice('Backbone utama pulih! +4% Reputasi ISP.');
+            setSplicingBackbone(false);
+            void claimReward(35, game.reputation + 4);
+          }}
+          onClose={() => setSplicingBackbone(false)}
+        />
+      )}
+
       {splicingCustomer && (
         <FusionSplicingModal
           customerName={splicingCustomer.name}

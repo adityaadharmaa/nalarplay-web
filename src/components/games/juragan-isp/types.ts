@@ -2,6 +2,14 @@ export type WeatherType = 'cerah' | 'mendung' | 'hujan_badai';
 
 export type RegionId = 'kota_utama' | 'kawasan_villa';
 
+export type PoleOwnership = 'sewa' | 'mandiri';
+
+export type TechnicianRole = 'jointer' | 'mikrotik' | 'maintenance';
+
+export type FleetTier = 'motor' | 'pickup';
+
+export type CustomerAddonId = 'static_ip' | 'cctv_mesh';
+
 export type SubscriptionPlanId =
   | 'basic_15'
   | 'family_30'
@@ -25,6 +33,7 @@ export interface PoleNode {
   id: string;
   label: string;
   regionId?: RegionId;
+  poleType?: PoleOwnership;
   x: number;
   z: number;
   hasOdp: boolean;
@@ -36,14 +45,14 @@ export interface PoleNode {
 }
 
 export type CustomerHouseStatus =
-  | 'available'       // Calon pelanggan baru meminta pasang
-  | 'cabling'         // Sedang proses tarik kabel dari tiang ke rumah
-  | 'opm_check'       // Kabel terpasang, perlu cek redaman OPM / splicing
-  | 'mikrotik_setup'  // Perlu krimping LAN (jika butuh) & setup MikroTik/Router
-  | 'active'          // Online & membayar tagihan bulanan
-  | 'outage_cable'    // Gangguan kabel tiang / redaman LOS merah
-  | 'outage_device'   // Gangguan indoor (LAN digigit tikus / router ter-reset / petir)
-  | 'upsell_pending'; // Pelanggan minta tambah router lantai 2 + tarik kabel LAN
+  | 'available'
+  | 'cabling'
+  | 'opm_check'
+  | 'mikrotik_setup'
+  | 'active'
+  | 'outage_cable'
+  | 'outage_device'
+  | 'upsell_pending';
 
 export type HouseSegment =
   | 'rumah_biasa'
@@ -121,7 +130,7 @@ export interface CustomerHouse {
   z: number;
   planId: SubscriptionPlanId;
   status: CustomerHouseStatus;
-  satisfaction: number; // 0-100
+  satisfaction: number;
   cablePathPoleIds: string[];
   backupCablePathPoleIds?: string[];
   cableLengthMeters: number;
@@ -137,6 +146,9 @@ export interface CustomerHouse {
   isDedicatedB2B?: boolean;
   slaUptime?: number;
   faultDistanceMeters?: number;
+  addons?: CustomerAddonId[];
+  isRogueOnt?: boolean;
+  isolatedOnOdp?: boolean;
 }
 
 export interface InventoryStock {
@@ -189,6 +201,21 @@ export interface MarketingCampaignState {
   rivalName: string;
 }
 
+export interface TechnicianUnit {
+  id: string;
+  name: string;
+  role: TechnicianRole;
+  hiredDay: number;
+}
+
+export interface BackboneCutEvent {
+  regionId: RegionId;
+  fromPoleId: string;
+  toPoleId: string;
+  faultDistanceMeters: number;
+  causeLabel: string;
+}
+
 export interface JuraganIspSaveState {
   version: number;
   company: IspCompanyProfile | null;
@@ -199,6 +226,11 @@ export interface JuraganIspSaveState {
   activeRegion?: RegionId;
   villaBranchUnlocked?: boolean;
   marketing?: MarketingCampaignState;
+  backboneCut?: BackboneCutEvent | null;
+  bgpDegraded?: boolean;
+  bgpBackupActive?: boolean;
+  technicians?: TechnicianUnit[];
+  fleetTier?: FleetTier;
   poles: PoleNode[];
   customers: CustomerHouse[];
   inventory: InventoryStock;

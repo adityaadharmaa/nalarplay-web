@@ -3,11 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type {
-  PoleNode,
+  BackboneCutEvent,
   CustomerHouse,
-  WeatherType,
+  FleetTier,
   IspCompanyProfile,
+  PoleNode,
   RegionId,
+  TechnicianUnit,
+  WeatherType,
 } from './types';
 import { NOC_COORDINATES } from './constants';
 
@@ -26,6 +29,9 @@ export interface IspWorld3DCanvasProps {
   placingPoleMode?: boolean;
   draftPolePos?: XZ | null;
   onSelectGroundPoint?: (pt: XZ) => void;
+  backboneCut?: BackboneCutEvent | null;
+  technicians?: TechnicianUnit[];
+  fleetTier?: FleetTier;
 }
 
 export type XZ = { x: number; z: number };
@@ -270,34 +276,43 @@ function buildNoc(world: THREE.Group, name: string, anims: Anim[]) {
   anims.push((t) => (tip.visible = t % 1.4 < 0.7));
 }
 
-function buildPole(world: THREE.Group, p: PoleNode) {
+function buildPole(world: THREE.Group, p: PoleNode, hasRogueOnt: boolean, anims: Anim[]) {
   const g = new THREE.Group();
   const { x, z } = xz(p);
   g.position.set(x, 0, z);
   g.userData.pick = { type: 'pole', id: p.id } satisfies Pick;
 
-  const body = mat(p.unlocked ? 0x9ca3af : 0x5b4b6b);
+  const isMandiri = p.poleType === 'mandiri';
+  const bodyColor = !p.unlocked ? 0x5b4b6b : isMandiri ? 0x475569 : 0x9ca3af;
+  const body = mat(bodyColor);
   add(g, new THREE.CylinderGeometry(0.13, 0.2, POLE_H, 8), body, 0, POLE_H / 2, 0);
   box(g, 1.4, 0.12, 0.14, body, 0, POLE_H - 0.2, 0);
   [-0.6, 0.6].forEach((o) =>
     box(g, 0.1, 0.18, 0.1, mat(0xe5e7eb), o, POLE_H - 0.05, 0),
   );
 
+  // Sabuk identitas Tiang Mandiri (hijau) vs Tiang Sewa (kuning)
+  box(g, 0.36, 0.16, 0.36, mat(isMandiri ? 0x10b981 : 0xf59e0b, 0.25), 0, 2.4, 0);
   box(g, 0.34, 0.14, 0.34, mat(0x334155), 0, 4.6, 0);
 
   if (p.hasOdp) {
     const isUpgraded = (p.odpCapacity ?? 8) >= 16;
     box(g, isUpgraded ? 0.72 : 0.55, 0.8, 0.34, mat(0x111827), 0, 3.6, 0.3);
-    box(
+    const led = box(
       g,
       0.36,
       0.12,
       0.04,
-      mat(isUpgraded ? 0xfacc15 : 0x22d3ee, 1),
+      mat(hasRogueOnt ? 0xef4444 : isUpgraded ? 0xfacc15 : 0x22d3ee, 1.1),
       0,
       3.75,
       0.49,
     );
+    if (hasRogueOnt) {
+      anims.push((t) => {
+        led.visible = Math.sin(t * 14) > 0;
+      });
+    }
   }
   if (!p.unlocked) {
     box(g, 0.45, 0.45, 0.45, mat(0xf59e0b, 0.3), 0, 1.8, 0);
@@ -312,6 +327,68 @@ function buildPole(world: THREE.Group, p: PoleNode) {
     0,
   );
   world.add(g);
+}
+
+function buildTechnicianCrew(
+  world: THREE.Group,
+  technicians: TechnicianUnit[],
+  fleetTier: FleetTier,
+  targets: XZ[],
+  anims: Anim[],
+) {
+  technicians.forEach((tech, idx) => {
+    const g = new THREE.Group();
+    const home = { x: NOC_COORDINATES.x + 3.8 + idx * 1.55, z: NOC_COORDINATES.z + 2.4 };
+    g.position.set(home.x, 0, home.z);
+    world.add(g);
+
+    const roleColor =
+      tech.role === 'jointer' ? 0xf59e0b : tech.role === 'mikrotik' ? 0x38bdf8 : 0x10b981;
+
+    if (fleetTier === 'pickup') {
+      // Mobil Pick-Up Tangga Hidrolik
+      box(g, 1.15, 0.65, 2.2, mat(0xf8fafc), 0, 0.48, 0);
+      box(g, 1.1, 0.55, 0.95, mat(roleColor), 0, 0.98, 0.45);
+      // Tangga fiberglass di atas bak
+      box(g, 0.52, 0.14, 2.45, mat(0xfacc15, 0.3), 0, 1.38, -0.1);
+      // Roda
+      [-0.56, 0.56].forEach((wx) =>
+        [-0.7, 0.7].forEach((wz) => {
+          const w = add(g, new THREE.CylinderGeometry(0.24, 0.24, 0.16, 10), mat(0x111827), wx, 0.24, wz);
+          w.rotation.z = Math.PI / 2;
+        }),
+      );
+      const beacon = add(g, new THREE.SphereGeometry(0.11, 8, 8), mat(0xff9f1c, 1.4), 0, 1.35, 0.55);
+      anims.push((t) => {
+        beacon.visible = Math.sin(t * 9 + idx) > 0;
+      });
+    } else {
+      // Motor Box Teknisi Lapangan
+      box(g, 0.42, 0.45, 1.25, mat(roleColor), 0, 0.42, 0);
+      box(g, 0.48, 0.44, 0.48, mat(0x1e293b), 0, 0.76, -0.35);
+      // Kepala helm teknisi
+      add(g, new THREE.SphereGeometry(0.2, 10, 10), mat(0xfacc15), 0, 1.15, 0.15);
+      [-0.45, 0.45].forEach((wz) => {
+        const w = add(g, new THREE.CylinderGeometry(0.2, 0.2, 0.12, 10), mat(0x111827), 0, 0.2, wz);
+        w.rotation.z = Math.PI / 2;
+      });
+    }
+
+    const activeTarget = targets[idx % Math.max(1, targets.length)];
+    if (activeTarget) {
+      anims.push((t) => {
+        const phase = (Math.sin(t * (fleetTier === 'pickup' ? 0.7 : 0.45) + idx * 1.9) + 1) * 0.5;
+        const nx = home.x + (activeTarget.x - home.x) * phase;
+        const nz = home.z + (activeTarget.z - home.z) * phase;
+        const dx = nx - g.position.x;
+        const dz = nz - g.position.z;
+        if (Math.hypot(dx, dz) > 0.01) {
+          g.rotation.y = Math.atan2(dx, dz);
+        }
+        g.position.set(nx, 0, nz);
+      });
+    }
+  });
 }
 
 function houseSize(segment: string) {
@@ -338,6 +415,7 @@ function buildHouse(
   world: THREE.Group,
   c: CustomerHouse,
   i: number,
+  isBlindedByOdp: boolean,
   anims: Anim[],
 ) {
   const segment = c.segment as string;
@@ -349,7 +427,6 @@ function buildHouse(
   world.add(g);
 
   if (segment === 'tower_bts') {
-    // Shelter BTS + Menara Lattice Tinggi
     box(g, 2.2, 1.6, 2.0, mat(0xe2e8f0), 0, 0.8, 0.5);
     box(g, 2.35, 0.16, 2.15, mat(0x0f766e), 0, 1.68, 0.5);
     const steel = mat(0xf8fafc);
@@ -372,7 +449,7 @@ function buildHouse(
     const beacon = add(
       g,
       new THREE.SphereGeometry(0.24, 10, 10),
-      mat(STATUS[c.status]?.[0] ?? 0x3b82f6, 1.4),
+      mat(isBlindedByOdp ? 0xef4444 : (STATUS[c.status]?.[0] ?? 0x3b82f6), 1.4),
       0,
       7.3,
       -0.4,
@@ -415,7 +492,6 @@ function buildHouse(
     );
     roof.rotation.y = Math.PI / 4;
     roof.scale.set(w, 1, d);
-    // Kolam renang biru di halaman villa
     box(g, 2.4, 0.12, 1.2, mat(0x38bdf8, 0.45), 0, 0.08, d / 2 + 1.05);
   } else if (segment === 'rumah_biasa' || segment === 'rumah_tingkat') {
     const roof = add(
@@ -464,7 +540,9 @@ function buildHouse(
     }
   }
 
-  const [color, speed] = STATUS[c.status as string] ?? STATUS.available;
+  const [color, speed] = isBlindedByOdp
+    ? [0xef4444, 10]
+    : (STATUS[c.status as string] ?? STATUS.available);
   const beacon = add(
     g,
     new THREE.OctahedronGeometry(0.38),
@@ -568,6 +646,9 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     draftPolePath,
     placingPoleMode = false,
     draftPolePos = null,
+    backboneCut = null,
+    technicians = [],
+    fleetTier = 'motor',
   } = props;
 
   const hostRef = useRef<HTMLDivElement>(null);
@@ -891,17 +972,56 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
     ];
     const streets = getStreetAxes(occupied);
 
+    // Cari ODP yang sedang dibutakan oleh Rogue ONT
+    const blindedOdpIds = new Set<string>();
+    customers.forEach((h) => {
+      if (h.isRogueOnt && !h.isolatedOnOdp && h.cablePathPoleIds?.[0]) {
+        blindedOdpIds.add(h.cablePathPoleIds[0]);
+      }
+    });
+
     buildStreets(c.world, streets, occupied);
     const nocTitle =
       regionId === 'kawasan_villa'
         ? `${company?.companyName ?? 'Juragan ISP'} • VILLA`
         : (company?.companyName ?? 'Juragan ISP');
     buildNoc(c.world, nocTitle, c.anims);
-    poles.forEach((p) => buildPole(c.world, p));
-    customers.forEach((h, i) => buildHouse(c.world, h, i, c.anims));
+    poles.forEach((p) => buildPole(c.world, p, blindedOdpIds.has(p.id), c.anims));
+    customers.forEach((h, i) => {
+      const rootOdp = h.cablePathPoleIds?.[0];
+      const blinded = Boolean(rootOdp && blindedOdpIds.has(rootOdp) && !h.isolatedOnOdp);
+      buildHouse(c.world, h, i, blinded, c.anims);
+    });
 
     const top = (p: PoleNode, y = POLE_H - 0.1) => V(xz(p).x, y, xz(p).z);
-    backboneLinks(poles).forEach(([a, b]) =>
+    backboneLinks(poles).forEach(([a, b]) => {
+      const isSevered =
+        backboneCut &&
+        backboneCut.regionId === regionId &&
+        ((backboneCut.fromPoleId === a.id && backboneCut.toPoleId === b.id) ||
+          (backboneCut.fromPoleId === b.id && backboneCut.toPoleId === a.id));
+
+      if (isSevered) {
+        const pa = top(a);
+        const pb = top(b);
+        const mid = pa.clone().lerp(pb, 0.5);
+        cable(c.world, [pa, V(mid.x - 0.6, 0.25, mid.z)], 0xef4444, 0.08, 1.4, 1.1);
+        cable(c.world, [pb, V(mid.x + 0.6, 0.25, mid.z + 0.5)], 0xef4444, 0.08, 1.4, 1.1);
+        const alertGem = add(
+          c.world,
+          new THREE.OctahedronGeometry(0.55),
+          mat(0xef4444, 1.3),
+          mid.x,
+          2.6,
+          mid.z,
+        );
+        c.anims.push((t) => {
+          alertGem.rotation.y = t * 2.5;
+          alertGem.visible = Math.sin(t * 10) > -0.3;
+        });
+        return;
+      }
+
       cable(
         c.world,
         [top(a), top(b)],
@@ -909,8 +1029,8 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
         0.06,
         0.7,
         0.05,
-      ),
-    );
+      );
+    });
 
     const byId = new Map(poles.map((p) => [p.id, p]));
     customers.forEach((h) => {
@@ -954,7 +1074,6 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
         cable(c.world, [...pts, end], working ? 0xfacc15 : 0x0ea5e9, 0.04, 0.75);
       }
 
-      // Render jalur cadangan (Dual-Homing B2B Backup Fiber) berwarna ungu
       const backupObjs = (h.backupCablePathPoleIds ?? []).flatMap((id) => {
         const p = byId.get(id);
         return p ? [p] : [];
@@ -966,7 +1085,38 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
         cable(c.world, [...bPts, bEnd], 0xc084fc, 0.038, 0.85, 0.55);
       }
     });
-  }, [company?.companyName, regionId, poles, customers, cablingModeActive, selectedCustomerId]);
+
+    // Render kru teknisi 3D & armada kendaraan
+    if (technicians.length > 0) {
+      const targetCoords: XZ[] = [];
+      if (backboneCut && backboneCut.regionId === regionId) {
+        const pa = poles.find((p) => p.id === backboneCut.fromPoleId);
+        const pb = poles.find((p) => p.id === backboneCut.toPoleId);
+        if (pa && pb) {
+          targetCoords.push({
+            x: (xz(pa).x + xz(pb).x) / 2,
+            z: (xz(pa).z + xz(pb).z) / 2,
+          });
+        }
+      }
+      customers.forEach((cust) => {
+        if (cust.status.startsWith('outage') || cust.isRogueOnt) {
+          targetCoords.push(xz(cust));
+        }
+      });
+      buildTechnicianCrew(c.world, technicians, fleetTier, targetCoords, c.anims);
+    }
+  }, [
+    company?.companyName,
+    regionId,
+    poles,
+    customers,
+    cablingModeActive,
+    selectedCustomerId,
+    backboneCut,
+    technicians,
+    fleetTier,
+  ]);
 
   useEffect(() => {
     if (!cablingModeActive) setHover(null);
