@@ -1,9 +1,24 @@
-import { playCrimpClick, playLanTesterBeep, playWireSortTick } from '@/lib/juraganSfx';
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Check, HelpCircle, RotateCcw, Scissors, Sparkles, Wifi, Wrench, X, Zap } from 'lucide-react';
+import {
+  Check,
+  HelpCircle,
+  RotateCcw,
+  Scissors,
+  Sparkles,
+  Wifi,
+  Wrench,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  playCableSnap,
+  playCrimpClick,
+  playLanTesterBeep,
+  playWireSortTick,
+} from '@/lib/juraganSfx';
 import type { LanCrimpingTask, T568BWireColor } from './types';
 
 export interface LanCrimpingModalProps {
@@ -55,16 +70,14 @@ function createCuttingMatTexture(): THREE.CanvasTexture {
   canvas.height = 1024;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#195E48';
+  ctx.fillStyle = '#185A45';
   ctx.fillRect(0, 0, 1024, 1024);
 
-  // Border frame
-  ctx.strokeStyle = 'rgba(226, 252, 239, 0.75)';
+  ctx.strokeStyle = 'rgba(226, 252, 239, 0.72)';
   ctx.lineWidth = 6;
   ctx.strokeRect(36, 36, 952, 952);
 
-  // Sub-grid
-  ctx.strokeStyle = 'rgba(226, 252, 239, 0.14)';
+  ctx.strokeStyle = 'rgba(226, 252, 239, 0.13)';
   ctx.lineWidth = 1.5;
   for (let p = 36; p <= 988; p += 28) {
     ctx.beginPath();
@@ -78,8 +91,7 @@ function createCuttingMatTexture(): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  // Major grid
-  ctx.strokeStyle = 'rgba(226, 252, 239, 0.42)';
+  ctx.strokeStyle = 'rgba(226, 252, 239, 0.38)';
   ctx.lineWidth = 2.5;
   for (let p = 36; p <= 988; p += 112) {
     ctx.beginPath();
@@ -93,24 +105,86 @@ function createCuttingMatTexture(): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  // Angle guide lines in center
-  ctx.save();
-  ctx.translate(512, 560);
-  ctx.strokeStyle = 'rgba(226, 252, 239, 0.28)';
-  ctx.setLineDash([10, 8]);
-  [-60, -45, -30, 30, 45, 60].forEach((deg) => {
-    const rad = (deg * Math.PI) / 180;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.sin(rad) * 320, -Math.cos(rad) * 320);
-    ctx.stroke();
-  });
-  ctx.restore();
+  // Garis penggaris potong 1.3 cm di tengah matras
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
+  ctx.setLineDash([12, 8]);
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(220, 385);
+  ctx.lineTo(804, 385);
+  ctx.stroke();
+  ctx.setLineDash([]);
 
-  // Labels
+  ctx.fillStyle = 'rgba(250, 204, 21, 0.85)';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText('BATAS POTONG RATA 1.3 CM', 540, 374);
+
   ctx.fillStyle = 'rgba(226, 252, 239, 0.72)';
-  ctx.font = 'bold 22px monospace';
-  ctx.fillText('NALARPLAY WORKBENCH • T568B CUTTING MAT (CM)', 54, 72);
+  ctx.font = 'bold 21px monospace';
+  ctx.fillText('NALARPLAY WORKBENCH • T568B CUTTING MAT', 54, 72);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createPhoneGuideTexture(currentWires: T568BWireColor[]): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 360;
+  canvas.height = 580;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#091518';
+  ctx.fillRect(0, 0, 360, 580);
+
+  // Header layar HP
+  ctx.fillStyle = '#112A30';
+  ctx.fillRect(16, 18, 328, 66);
+  ctx.fillStyle = '#64F7B8';
+  ctx.font = 'bold 24px sans-serif';
+  ctx.fillText('DIAGRAM T568B', 32, 52);
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '600 15px sans-serif';
+  ctx.fillText('Pin 1 (Kiri) → Pin 8 (Kanan)', 32, 74);
+
+  // Ilustrasi kepala RJ45 & 8 pin kuningan
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(46, 102, 268, 72);
+  for (let i = 0; i < 8; i++) {
+    const px = 62 + i * 31;
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(px, 110, 18, 36);
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(String(i + 1), px + 4, 164);
+  }
+
+  // Daftar 8 warna standar T568B + status kecocokan live
+  T568B_WIRES.forEach((w, idx) => {
+    const y = 194 + idx * 45;
+    const isMatched = currentWires[idx] === w.id;
+
+    ctx.fillStyle = isMatched ? 'rgba(16, 185, 129, 0.24)' : 'rgba(255, 255, 255, 0.06)';
+    ctx.fillRect(18, y, 324, 38);
+
+    // Strip warna kabel
+    ctx.fillStyle = w.primary;
+    ctx.fillRect(28, y + 7, 36, 24);
+    if (w.stripe) {
+      ctx.fillStyle = w.stripe;
+      ctx.fillRect(28, y + 14, 36, 10);
+    }
+
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText(`${idx + 1}. ${w.label}`, 76, y + 25);
+
+    if (isMatched) {
+      ctx.fillStyle = '#64F7B8';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText('✓', 314, y + 25);
+    }
+  });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.anisotropy = 4;
@@ -127,11 +201,11 @@ function createWireTexture(meta: WireMeta): THREE.CanvasTexture {
 
   if (meta.stripe) {
     ctx.fillStyle = meta.stripe;
-    for (let y = -64; y < 320; y += 36) {
+    for (let y = -64; y < 320; y += 34) {
       ctx.beginPath();
       ctx.moveTo(0, y);
-      ctx.lineTo(64, y + 24);
-      ctx.lineTo(64, y + 40);
+      ctx.lineTo(64, y + 22);
+      ctx.lineTo(64, y + 38);
       ctx.lineTo(0, y + 16);
       ctx.closePath();
       ctx.fill();
@@ -169,18 +243,20 @@ export function LanCrimpingModal({
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [showGuide, setShowGuide] = useState(false);
   const [testerLitCount, setTesterLitCount] = useState(0);
-  const [hint, setHint] = useState('Ketuk tombol Kupas Jaket untuk mengupas pelindung kabel UTP.');
+  const [hint, setHint] = useState('Ketuk tombol Kupas Jaket untuk mengupas selubung kabel UTP.');
 
-  // Ref state untuk loop animasi Three.js tanpa re-mount scene
   const animState = useRef({
     step: 'strip' as StepKey,
-    wires: wires,
+    wires,
     selectedSlot: null as number | null,
-    actionPulse: 0,
+    stripProgress: 0,
+    trimProgress: 0,
+    crimpProgress: 0,
+    shake: 0,
     testerLit: 0,
     camYaw: 0,
-    camPitch: 0.78,
-    camDist: 7.4,
+    camPitch: 1.32,
+    camDist: 7.2,
   });
 
   useEffect(() => {
@@ -204,17 +280,16 @@ export function LanCrimpingModal({
     }
   };
 
-  // Setup Three.js 3D Workbench Scene
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#27383B');
-    scene.fog = new THREE.Fog('#27383B', 14, 28);
+    scene.background = new THREE.Color('#1E2D30');
+    scene.fog = new THREE.Fog('#1E2D30', 15, 30);
 
     const camera = new THREE.PerspectiveCamera(
-      42,
+      40,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.1,
       50,
@@ -227,74 +302,105 @@ export function LanCrimpingModal({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
-    // Lighting
-    const hemi = new THREE.HemisphereLight('#FFFBEB', '#1E293B', 0.95);
+    // Pencahayaan studio top-down ala video referensi
+    const hemi = new THREE.HemisphereLight('#FFFBEB', '#0F172A', 1.05);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight('#FFF7ED', 1.35);
-    keyLight.position.set(4.5, 8.5, 5);
+    const keyLight = new THREE.DirectionalLight('#FFF7ED', 1.4);
+    keyLight.position.set(3.5, 9.5, 4.5);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
     scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight('#64F7B8', 0.45);
-    rimLight.position.set(-5, 4, -4);
+    rimLight.position.set(-4.5, 5, -4);
     scene.add(rimLight);
 
     // Meja Kayu & Cutting Mat
-    const deskGeo = new THREE.BoxGeometry(18, 0.5, 14);
-    const deskMat = new THREE.MeshStandardMaterial({ color: '#B8895A', roughness: 0.78 });
-    const desk = new THREE.Mesh(deskGeo, deskMat);
+    const desk = new THREE.Mesh(
+      new THREE.BoxGeometry(18, 0.5, 14),
+      new THREE.MeshStandardMaterial({ color: '#B8895A', roughness: 0.78 }),
+    );
     desk.position.y = -0.28;
     desk.receiveShadow = true;
     scene.add(desk);
 
     const matTex = createCuttingMatTexture();
-    const matGeo = new THREE.BoxGeometry(9.2, 0.06, 7.6);
-    const matMaterial = new THREE.MeshStandardMaterial({ map: matTex, roughness: 0.55 });
-    const cuttingMat = new THREE.Mesh(matGeo, matMaterial);
-    cuttingMat.position.y = 0;
+    const cuttingMat = new THREE.Mesh(
+      new THREE.BoxGeometry(9.2, 0.06, 7.6),
+      new THREE.MeshStandardMaterial({ map: matTex, roughness: 0.55 }),
+    );
     cuttingMat.receiveShadow = true;
     scene.add(cuttingMat);
 
-    // Properti dekoratif di pinggir meja (gulungan kabel, konektor cadangan)
-    const spoolGroup = new THREE.Group();
-    const spoolFlange = new THREE.CylinderGeometry(0.95, 0.95, 0.06, 24);
-    const woodMat = new THREE.MeshStandardMaterial({ color: '#D6B288', roughness: 0.7 });
-    const topFlange = new THREE.Mesh(spoolFlange, woodMat);
-    topFlange.position.y = 0.75;
-    const botFlange = new THREE.Mesh(spoolFlange, woodMat);
-    botFlange.position.y = 0.06;
-    const coilMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.76, 0.76, 0.65, 24),
-      new THREE.MeshStandardMaterial({ color: '#0284C7', roughness: 0.45 }),
+    // 1. Smartphone Panduan T568B di kiri atas meja kerja (seperti di video)
+    const phoneGroup = new THREE.Group();
+    const phoneBody = new THREE.Mesh(
+      new THREE.BoxGeometry(1.75, 0.1, 2.75),
+      new THREE.MeshStandardMaterial({ color: '#0F172A', metalness: 0.6, roughness: 0.3 }),
     );
-    coilMesh.position.y = 0.4;
-    spoolGroup.add(topFlange, botFlange, coilMesh);
-    spoolGroup.position.set(-3.3, 0.03, -2.2);
-    scene.add(spoolGroup);
+    phoneBody.castShadow = true;
+    phoneGroup.add(phoneBody);
 
-    // Batang utama Kabel UTP Biru
-    const jacketMain = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.26, 0.26, 3.2, 20),
-      new THREE.MeshStandardMaterial({ color: '#0284C7', roughness: 0.4 }),
-    );
+    let phoneTex = createPhoneGuideTexture(animState.current.wires);
+    const phoneScreenMat = new THREE.MeshBasicMaterial({ map: phoneTex });
+    const phoneScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2.56), phoneScreenMat);
+    phoneScreen.rotation.x = -Math.PI / 2;
+    phoneScreen.position.y = 0.055;
+    phoneGroup.add(phoneScreen);
+    phoneGroup.position.set(-2.55, 0.08, -1.75);
+    phoneGroup.rotation.y = 0.08;
+    scene.add(phoneGroup);
+
+    // 2. Tumpukan Konektor RJ45 Transparan di kanan bawah meja (seperti di video)
+    const pileCoords: [number, number, number][] = [
+      [2.25, 1.35, 0.45],
+      [2.85, 1.75, -0.35],
+      [1.95, 2.05, 1.15],
+      [2.65, 2.35, 0.18],
+      [3.15, 1.15, -0.85],
+    ];
+    const sparePlugMat = new THREE.MeshStandardMaterial({
+      color: '#E0F2FE',
+      transparent: true,
+      opacity: 0.62,
+      roughness: 0.15,
+    });
+    const copperMat = new THREE.MeshStandardMaterial({
+      color: '#F59E0B',
+      metalness: 0.88,
+      roughness: 0.22,
+    });
+    pileCoords.forEach(([px, pz, rot]) => {
+      const mini = new THREE.Group();
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.24, 0.78), sparePlugMat);
+      b.castShadow = true;
+      const g = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.2), copperMat);
+      g.position.set(0, 0.1, -0.22);
+      mini.add(b, g);
+      mini.position.set(px, 0.15, pz);
+      mini.rotation.y = rot;
+      scene.add(mini);
+    });
+
+    // 3. Batang Utama Kabel UTP Cat6 + Selubung Jaket yang Dikupas
+    const jacketMat = new THREE.MeshStandardMaterial({ color: '#0284C7', roughness: 0.38 });
+    const jacketMain = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 3.1, 20), jacketMat);
     jacketMain.rotation.x = Math.PI / 2;
-    jacketMain.position.set(0, 0.28, 2.1);
+    jacketMain.position.set(0, 0.28, 2.05);
     jacketMain.castShadow = true;
     scene.add(jacketMain);
 
-    // Potongan jaket yang dikupas (akan terlepas saat tahap strip)
     const strippedSleeve = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.265, 0.265, 1.5, 20),
-      new THREE.MeshStandardMaterial({ color: '#0369A1', roughness: 0.4 }),
+      new THREE.CylinderGeometry(0.268, 0.268, 1.55, 20),
+      new THREE.MeshStandardMaterial({ color: '#0369A1', roughness: 0.38 }),
     );
     strippedSleeve.rotation.x = Math.PI / 2;
-    strippedSleeve.position.set(0, 0.28, -0.2);
+    strippedSleeve.position.set(0, 0.28, -0.25);
     strippedSleeve.castShadow = true;
     scene.add(strippedSleeve);
 
-    // 8 Kawat Tembaga Individual (Interaktif di 3D)
+    // 4. 8 Kawat Tembaga Individual + Potongan Ujung Kawat (terbang saat dipotong rata)
     const wireTextures: Record<T568BWireColor, THREE.CanvasTexture> = {} as Record<
       T568BWireColor,
       THREE.CanvasTexture
@@ -305,19 +411,22 @@ export function LanCrimpingModal({
 
     const wireMeshes: THREE.Mesh[] = [];
     const wireTipMeshes: THREE.Mesh[] = [];
-    const copperMat = new THREE.MeshStandardMaterial({
-      color: '#F59E0B',
-      metalness: 0.85,
-      roughness: 0.25,
-    });
-
-    const jitterLengths = [1.85, 2.05, 1.75, 2.15, 1.9, 2.1, 1.8, 2.0];
+    const tipFlyOffsets = [
+      { vx: -0.9, vz: -1.4, rot: 1.6 },
+      { vx: -0.4, vz: -1.8, rot: -1.2 },
+      { vx: 0.2, vz: -1.6, rot: 2.1 },
+      { vx: 0.8, vz: -1.9, rot: -1.8 },
+      { vx: -0.7, vz: -1.3, rot: 1.4 },
+      { vx: 0.5, vz: -1.5, rot: -2.0 },
+      { vx: -0.2, vz: -1.7, rot: 1.9 },
+      { vx: 1.0, vz: -1.3, rot: -1.5 },
+    ];
 
     for (let i = 0; i < 8; i++) {
-      const geo = new THREE.CylinderGeometry(0.042, 0.042, 1.8, 12);
+      const geo = new THREE.CylinderGeometry(0.044, 0.044, 1.75, 12);
       const mat = new THREE.MeshStandardMaterial({
         map: wireTextures[wires[i]],
-        roughness: 0.35,
+        roughness: 0.32,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.rotation.x = Math.PI / 2;
@@ -326,73 +435,83 @@ export function LanCrimpingModal({
       scene.add(mesh);
       wireMeshes.push(mesh);
 
-      // Potongan ujung kawat berlebih (jatuh saat tahap trim)
-      const tipGeo = new THREE.CylinderGeometry(0.038, 0.038, 0.45, 10);
-      const tipMesh = new THREE.Mesh(tipGeo, copperMat);
+      const tipGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.48, 10);
+      const tipMat = new THREE.MeshStandardMaterial({
+        map: wireTextures[wires[i]],
+        roughness: 0.35,
+      });
+      const tipMesh = new THREE.Mesh(tipGeo, tipMat);
       tipMesh.rotation.x = Math.PI / 2;
-      tipMesh.userData = { jitter: jitterLengths[i] };
       scene.add(tipMesh);
       wireTipMeshes.push(tipMesh);
     }
 
-    // Konektor RJ45 Transparan + 8 Pin Kuningan
+    // 5. Konektor RJ45 Transparan Aktif + 8 Pin Kuningan Bergerak
     const rj45Group = new THREE.Group();
     const plugBody = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, 0.36, 1.15),
+      new THREE.BoxGeometry(0.96, 0.36, 1.18),
       new THREE.MeshStandardMaterial({
         color: '#E0F2FE',
         transparent: true,
-        opacity: 0.58,
-        roughness: 0.15,
+        opacity: 0.54,
+        roughness: 0.12,
       }),
     );
     plugBody.castShadow = true;
     rj45Group.add(plugBody);
 
     const clipLatch = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.12, 0.7),
-      new THREE.MeshStandardMaterial({ color: '#BAE6FD', transparent: true, opacity: 0.7 }),
+      new THREE.BoxGeometry(0.32, 0.12, 0.72),
+      new THREE.MeshStandardMaterial({ color: '#BAE6FD', transparent: true, opacity: 0.72 }),
     );
     clipLatch.position.set(0, 0.22, 0.15);
     rj45Group.add(clipLatch);
 
     const pinMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < 8; i++) {
-      const pin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.32), copperMat);
-      pin.position.set((i - 3.5) * 0.1, 0.16, -0.32);
+      const pin = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.14, 0.34), copperMat);
+      pin.position.set((i - 3.5) * 0.1, 0.18, -0.32);
       rj45Group.add(pin);
       pinMeshes.push(pin);
     }
-    rj45Group.position.set(0, 0.26, -2.5);
+    rj45Group.position.set(2.25, 0.22, 1.35);
     scene.add(rj45Group);
 
-    // Tang Alat Kerja 3D (Tang Pengupas / Tang Potong / Tang Krimping)
+    // 6. Tang Crimping & Pemotong Berengsel (rahang membuka/menutup nyata)
     const toolGroup = new THREE.Group();
-    const handleMat = new THREE.MeshStandardMaterial({ color: '#FACC15', roughness: 0.45 });
+    const handleMat = new THREE.MeshStandardMaterial({ color: '#FACC15', roughness: 0.4 });
     const steelMat = new THREE.MeshStandardMaterial({
       color: '#94A3B8',
-      metalness: 0.8,
-      roughness: 0.25,
+      metalness: 0.85,
+      roughness: 0.22,
     });
-    const jawLeft = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.32), steelMat);
-    jawLeft.position.set(-0.34, 0, 0);
-    const jawRight = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.32), steelMat);
-    jawRight.position.set(0.34, 0, 0);
-    const gripLeft = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.22, 0.26), handleMat);
-    gripLeft.position.set(-1.15, 0, 0.18);
-    gripLeft.rotation.y = 0.22;
-    const gripRight = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.22, 0.26), handleMat);
-    gripRight.position.set(1.15, 0, 0.18);
-    gripRight.rotation.y = -0.22;
-    toolGroup.add(jawLeft, jawRight, gripLeft, gripRight);
-    toolGroup.position.set(2.4, 0.35, -0.3);
+
+    const upperArm = new THREE.Group();
+    const jawTop = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.16, 0.34), steelMat);
+    jawTop.position.set(-0.36, 0, -0.14);
+    const gripTop = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.2, 0.26), handleMat);
+    gripTop.position.set(0.78, 0, -0.24);
+    gripTop.rotation.y = -0.16;
+    upperArm.add(jawTop, gripTop);
+
+    const lowerArm = new THREE.Group();
+    const jawBot = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.16, 0.34), steelMat);
+    jawBot.position.set(-0.36, 0, 0.14);
+    const gripBot = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.2, 0.26), handleMat);
+    gripBot.position.set(0.78, 0, 0.24);
+    gripBot.rotation.y = 0.16;
+    lowerArm.add(jawBot, gripBot);
+
+    const pivotBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.24, 14), steelMat);
+    toolGroup.add(upperArm, lowerArm, pivotBolt);
+    toolGroup.position.set(2.4, 0.38, -0.25);
     scene.add(toolGroup);
 
-    // Kotak LAN Cable Tester (LED 1-8)
+    // 7. Kotak LAN Cable Tester (LED 1-8)
     const testerGroup = new THREE.Group();
     const testerBox = new THREE.Mesh(
-      new THREE.BoxGeometry(2.5, 0.48, 1.35),
-      new THREE.MeshStandardMaterial({ color: '#0F172A', roughness: 0.4 }),
+      new THREE.BoxGeometry(2.55, 0.5, 1.4),
+      new THREE.MeshStandardMaterial({ color: '#0F172A', roughness: 0.38 }),
     );
     testerBox.castShadow = true;
     testerGroup.add(testerBox);
@@ -404,8 +523,8 @@ export function LanCrimpingModal({
         emissive: '#000000',
         emissiveIntensity: 0,
       });
-      const led = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 12), lm);
-      led.position.set((i - 3.5) * 0.26, 0.26, 0.15);
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 12), lm);
+      led.position.set((i - 3.5) * 0.26, 0.27, 0.15);
       testerGroup.add(led);
       ledMats.push(lm);
     }
@@ -413,7 +532,7 @@ export function LanCrimpingModal({
     testerGroup.visible = false;
     scene.add(testerGroup);
 
-    // Raycaster untuk klik langsung kawat 3D saat mengurutkan
+    // Raycaster untuk ketuk kawat langsung di kanvas 3D
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let isDragging = false;
@@ -437,8 +556,8 @@ export function LanCrimpingModal({
       prevY = e.clientY;
       animState.current.camYaw = Math.max(-0.85, Math.min(0.85, animState.current.camYaw - dx * 0.006));
       animState.current.camPitch = Math.max(
-        0.38,
-        Math.min(1.22, animState.current.camPitch + dy * 0.005),
+        0.45,
+        Math.min(1.42, animState.current.camPitch + dy * 0.005),
       );
     };
 
@@ -471,6 +590,7 @@ export function LanCrimpingModal({
     };
     window.addEventListener('resize', onResize);
 
+    let lastRenderedWiresKey = animState.current.wires.join(',');
     let rafId = 0;
     const clock = new THREE.Clock();
 
@@ -478,19 +598,43 @@ export function LanCrimpingModal({
       rafId = requestAnimationFrame(animate);
       const dt = Math.min(0.05, clock.getDelta());
       const st = animState.current;
-      st.actionPulse = Math.max(0, st.actionPulse - dt * 2.5);
 
-      // Update tekstur & posisi 8 kawat
-      const spread = st.step === 'sort' ? 0.24 : st.step === 'crimp' || st.step === 'test' ? 0.1 : 0.16;
-      const isStripped = st.step !== 'strip';
-      const isTrimmed = st.step === 'crimp' || st.step === 'test';
+      // Perbarui layar HP T568B jika urutan kabel berubah
+      const wiresKey = st.wires.join(',');
+      if (wiresKey !== lastRenderedWiresKey) {
+        lastRenderedWiresKey = wiresKey;
+        const nextTex = createPhoneGuideTexture(st.wires);
+        phoneScreenMat.map = nextTex;
+        phoneScreenMat.needsUpdate = true;
+        phoneTex.dispose();
+        phoneTex = nextTex;
+      }
 
-      // Animasi jaket terkupas
-      const targetSleevePos = isStripped
-        ? new THREE.Vector3(-1.85, 0.26, -0.55)
-        : new THREE.Vector3(0, 0.28, -0.2);
-      strippedSleeve.position.lerp(targetSleevePos, 0.14);
-      strippedSleeve.rotation.y += ((isStripped ? 0.85 : 0) - strippedSleeve.rotation.y) * 0.14;
+      // Kemajuan animasi tiap fase secara mulus
+      if (st.step !== 'strip') {
+        st.stripProgress = Math.min(1, st.stripProgress + dt * 3.4);
+      }
+      if (st.step === 'crimp' || st.step === 'test') {
+        st.trimProgress = Math.min(1, st.trimProgress + dt * 3.6);
+      }
+      if (st.step === 'test') {
+        st.crimpProgress = Math.min(1, st.crimpProgress + dt * 3.2);
+      }
+      st.shake = Math.max(0, st.shake - dt * 4.5);
+
+      // Animasi jaket terlepas & berputar ke kiri
+      const sp = st.stripProgress;
+      strippedSleeve.position.set(-1.95 * sp, 0.28 + Math.sin(sp * Math.PI) * 0.25, -0.25 - 0.35 * sp);
+      strippedSleeve.rotation.y = sp * 1.15;
+      strippedSleeve.rotation.z = sp * 0.35;
+
+      // Lebar kipas kabel: mengembang saat sort, menyempit rapat saat masuk RJ45
+      const fanSpread =
+        st.step === 'sort'
+          ? 0.25
+          : st.step === 'crimp' || st.step === 'test'
+            ? 0.095
+            : 0.18;
 
       for (let i = 0; i < 8; i++) {
         const mesh = wireMeshes[i];
@@ -502,65 +646,101 @@ export function LanCrimpingModal({
         }
 
         const isSel = st.step === 'sort' && st.selectedSlot === i;
-        const targetX = (i - 3.5) * spread;
-        const targetY = isSel ? 0.56 : 0.24;
-        const targetZ = st.step === 'crimp' || st.step === 'test' ? -0.55 : -0.35;
+        const targetX = (i - 3.5) * fanSpread * sp;
+        const targetY = isSel ? 0.58 : 0.25;
+        const targetZ = st.step === 'crimp' || st.step === 'test' ? -0.62 : -0.35;
 
-        mesh.position.x += (targetX - mesh.position.x) * 0.18;
-        mesh.position.y += (targetY - mesh.position.y) * 0.18;
-        mesh.position.z += (targetZ - mesh.position.z) * 0.18;
-        mesh.visible = isStripped;
+        mesh.position.x += (targetX - mesh.position.x) * 0.22;
+        mesh.position.y += (targetY - mesh.position.y) * 0.22;
+        mesh.position.z += (targetZ - mesh.position.z) * 0.22;
+        mesh.rotation.y = ((i - 3.5) * 0.06) * (st.step === 'sort' ? 1 : 0.15);
+        mesh.visible = sp > 0.05;
 
+        // Potongan ujung kawat berlebih: sebelum potong menyatu di ujung, sesudah potong terpental ke meja
         const tip = wireTipMeshes[i];
-        if (!isStripped) {
+        const tipMat = tip.material as THREE.MeshStandardMaterial;
+        if (tipMat.map !== wireTextures[wId]) {
+          tipMat.map = wireTextures[wId];
+          tipMat.needsUpdate = true;
+        }
+
+        if (sp <= 0.15) {
           tip.visible = false;
-        } else if (!isTrimmed) {
+        } else if (st.trimProgress <= 0.01) {
           tip.visible = true;
-          tip.position.set(mesh.position.x, mesh.position.y, mesh.position.z - 0.95);
-          tip.rotation.set(Math.PI / 2, 0, 0);
+          tip.position.set(mesh.position.x, mesh.position.y, mesh.position.z - 0.98);
+          tip.rotation.set(Math.PI / 2, mesh.rotation.y, 0);
         } else {
+          const tp = st.trimProgress;
+          const fly = tipFlyOffsets[i];
           tip.visible = true;
-          tip.position.lerp(new THREE.Vector3((i - 3.5) * 0.35, 0.06, -1.75), 0.12);
-          tip.rotation.y = i * 0.5;
+          tip.position.set(
+            mesh.position.x + fly.vx * tp,
+            0.06 + Math.sin(tp * Math.PI) * 0.42,
+            -1.35 + fly.vz * tp,
+          );
+          tip.rotation.set(Math.PI / 2, fly.rot * tp, tp * 1.4);
         }
       }
 
-      // Posisi RJ45 & Tester
+      // Posisi konektor RJ45: meluncur dari tumpukan kanan bawah ke ujung 8 kabel
       testerGroup.visible = st.step === 'test';
       if (st.step === 'crimp' || st.step === 'test') {
-        rj45Group.position.lerp(new THREE.Vector3(0, 0.26, -1.35), 0.16);
+        const targetZ = st.step === 'test' ? -1.62 : -1.36;
+        rj45Group.position.lerp(new THREE.Vector3(0, 0.26, targetZ), 0.2);
+        rj45Group.rotation.y += (0 - rj45Group.rotation.y) * 0.2;
       } else {
-        rj45Group.position.lerp(new THREE.Vector3(-2.1, 0.22, -1.9), 0.12);
+        rj45Group.position.lerp(new THREE.Vector3(2.25, 0.22, 1.35), 0.15);
+        rj45Group.rotation.y += (0.45 - rj45Group.rotation.y) * 0.15;
       }
 
-      // Animasi alat potong / krimping
+      // 8 Pin kuningan RJ45 turun tertekan ke dalam kawat saat crimp selesai
+      const pinY = 0.18 - st.crimpProgress * 0.065;
+      for (let i = 0; i < 8; i++) {
+        pinMeshes[i].position.y = pinY;
+      }
+
+      // Gerakan Tang Pengupas / Tang Potong / Tang Crimping dari sisi kanan
       if (st.step === 'strip') {
         toolGroup.visible = true;
-        toolGroup.position.lerp(new THREE.Vector3(0.95 - st.actionPulse * 0.7, 0.34, -0.2), 0.16);
+        toolGroup.position.lerp(new THREE.Vector3(1.15, 0.36, -0.25), 0.18);
+        upperArm.rotation.y = 0.18;
+        lowerArm.rotation.y = -0.18;
       } else if (st.step === 'trim') {
         toolGroup.visible = true;
-        toolGroup.position.lerp(new THREE.Vector3(0.85 - st.actionPulse * 0.65, 0.34, -1.15), 0.16);
+        toolGroup.position.lerp(new THREE.Vector3(0.82, 0.36, -1.18), 0.2);
+        upperArm.rotation.y = 0.22;
+        lowerArm.rotation.y = -0.22;
       } else if (st.step === 'crimp') {
         toolGroup.visible = true;
-        toolGroup.position.lerp(new THREE.Vector3(0.75 - st.actionPulse * 0.55, 0.38, -1.35), 0.16);
+        toolGroup.position.lerp(new THREE.Vector3(0.68, 0.38, -1.36), 0.2);
+        upperArm.rotation.y = 0.24;
+        lowerArm.rotation.y = -0.24;
+      } else if (st.step === 'test' && st.crimpProgress < 0.95) {
+        toolGroup.visible = true;
+        const clampRatio = 1 - Math.sin(st.crimpProgress * Math.PI);
+        upperArm.rotation.y = 0.24 * clampRatio;
+        lowerArm.rotation.y = -0.24 * clampRatio;
       } else {
         toolGroup.visible = false;
       }
 
-      // LED Tester
+      // LED LAN Tester 1-8
       for (let i = 0; i < 8; i++) {
         const lit = st.step === 'test' && i < st.testerLit;
         ledMats[i].color.set(lit ? '#4ADE80' : '#1E293B');
         ledMats[i].emissive.set(lit ? '#22C55E' : '#000000');
-        ledMats[i].emissiveIntensity = lit ? 1.8 : 0;
+        ledMats[i].emissiveIntensity = lit ? 1.9 : 0;
       }
 
-      // Kamera orbit halus
+      // Kamera top-down dengan micro-shake saat jepit tang
+      const shakeX = (Math.random() - 0.5) * 0.14 * st.shake;
+      const shakeZ = (Math.random() - 0.5) * 0.14 * st.shake;
       const { camYaw, camPitch, camDist } = st;
-      camera.position.x = Math.sin(camYaw) * Math.cos(camPitch) * camDist;
+      camera.position.x = Math.sin(camYaw) * Math.cos(camPitch) * camDist + shakeX;
       camera.position.y = Math.sin(camPitch) * camDist;
-      camera.position.z = Math.cos(camYaw) * Math.cos(camPitch) * camDist + 0.2;
-      camera.lookAt(0, 0.2, -0.35);
+      camera.position.z = Math.cos(camYaw) * Math.cos(camPitch) * camDist + 0.15 + shakeZ;
+      camera.lookAt(shakeX, 0.2, -0.35 + shakeZ);
 
       renderer.render(scene, camera);
     };
@@ -573,13 +753,13 @@ export function LanCrimpingModal({
       dom.removeEventListener('pointermove', onPointerMove);
       dom.removeEventListener('pointerup', onPointerUp);
       matTex.dispose();
+      phoneTex.dispose();
       Object.values(wireTextures).forEach((t) => t.dispose());
       renderer.dispose();
       if (dom.parentNode === container) container.removeChild(dom);
     };
   }, []);
 
-  // Event listener klik kawat langsung di 3D
   useEffect(() => {
     const handler = (e: Event) => {
       const idx = (e as CustomEvent<number>).detail;
@@ -592,6 +772,7 @@ export function LanCrimpingModal({
   const handleWireSelect = (idx: number) => {
     if (step !== 'sort') return;
     vibrate(18);
+    playWireSortTick(idx);
     if (selectedSlot === null) {
       setSelectedSlot(idx);
       setHint(`Kawat #${idx + 1} (${WIRE_MAP[wires[idx]].label}) dipilih. Ketuk kawat tujuan.`);
@@ -608,23 +789,26 @@ export function LanCrimpingModal({
     const ok = next.filter((id, i) => id === T568B_WIRES[i].id).length;
     setHint(
       ok === 8
-        ? 'Sempurna! Semua 8 kawat sesuai standar T568B.'
-        : `Posisi ditukar • ${ok}/8 kawat sudah pada posisi T568B.`,
+        ? 'Sempurna! Semua 8 kawat sesuai diagram HP T568B.'
+        : `Posisi ditukar • ${ok}/8 kawat sudah sesuai diagram T568B.`,
     );
   };
 
   const runStrip = () => {
     vibrate(35);
-    animState.current.actionPulse = 1;
+    playCrimpClick();
+    setTimeout(() => playCableSnap(), 160);
+    animState.current.shake = 0.65;
     setStep('sort');
-    setHint('Ketuk dua kawat (di 3D atau tombol bawah) untuk mengurutkan standar T568B.');
+    setHint('Cocokkan warna kabel dengan layar HP di meja kerja (ketuk 2 kawat untuk tukar).');
   };
 
   const runTrim = () => {
-    vibrate(35);
-    animState.current.actionPulse = 1;
+    vibrate(40);
+    playCrimpClick();
+    animState.current.shake = 0.85;
     setStep('crimp');
-    setHint('Ujung kawat terpotong rata 1.3 cm. Sekarang tekan tang krimping RJ45.');
+    setHint('Ujung tembaga terpotong rata 1.3 cm! Sekarang masukkan konektor RJ45 & jepit.');
   };
 
   const runCrimp = () => {
@@ -632,12 +816,14 @@ export function LanCrimpingModal({
       setHint('Stok konektor RJ45 habis! Beli dulu di Toko & NOC.');
       return;
     }
-    vibrate(45);
-    animState.current.actionPulse = 1;
+    vibrate(55);
+    playCableSnap();
+    setTimeout(() => playCrimpClick(), 180);
+    animState.current.shake = 1.15;
     onConsumeConnector();
     setStep('test');
     setTesterLitCount(0);
-    setHint('RJ45 terkunci! Nyalakan LAN Tester untuk mengecek 8 pin.');
+    setHint('Pin kuningan RJ45 terkunci rapat! Nyalakan LAN Tester untuk uji 8 pin.');
   };
 
   const runTester = () => {
@@ -647,12 +833,14 @@ export function LanCrimpingModal({
     const iv = setInterval(() => {
       count += 1;
       setTesterLitCount(count);
+      playWireSortTick(count - 1);
       if (count >= 8) {
         clearInterval(iv);
         vibrate(50);
+        playLanTesterBeep(true);
         setHint('LED 1–8 menyala hijau berurutan! Kabel LAN lulus uji.');
       }
-    }, 140);
+    }, 130);
   };
 
   return (
@@ -715,7 +903,6 @@ export function LanCrimpingModal({
       <div className="relative flex-1 overflow-hidden">
         <div ref={mountRef} className="h-full w-full touch-none" />
 
-        {/* Crosshair & Floating Context Card ala Video FRAY */}
         <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-2">
           <div className="rounded-xl border border-white/15 bg-[#0B1E22]/85 px-3 py-2 text-[11px] backdrop-blur-sm">
             <div className="font-black text-[#64F7B8]">
@@ -732,7 +919,7 @@ export function LanCrimpingModal({
             type="button"
             onClick={() => {
               animState.current.camYaw = 0;
-              animState.current.camPitch = 0.78;
+              animState.current.camPitch = 1.32;
             }}
             aria-label="Reset sudut kamera"
             className="pointer-events-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-[#0B1E22]/85 text-white"
@@ -741,7 +928,6 @@ export function LanCrimpingModal({
           </button>
         </div>
 
-        {/* Kartu Panduan T568B Opsional */}
         {showGuide && (
           <div className="absolute inset-x-3 bottom-3 rounded-2xl border border-[#64F7B8]/40 bg-[#0B1E22]/95 p-3 text-xs shadow-xl backdrop-blur">
             <div className="mb-2 flex items-center justify-between font-black text-[#64F7B8]">
@@ -818,6 +1004,7 @@ export function LanCrimpingModal({
               type="button"
               disabled={!isOrderValid}
               onClick={() => {
+                playWireSortTick(7);
                 setStep('trim');
                 setHint('Urutan T568B valid! Sekarang potong rata ujung tembaga.');
               }}
