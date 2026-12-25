@@ -285,6 +285,44 @@ function buildPole(world: THREE.Group, p: PoleNode, hasRogueOnt: boolean, anims:
   g.position.set(x, 0, z);
   g.userData.pick = { type: 'pole', id: p.id } satisfies Pick;
 
+  if (p.poleType === 'ducting_hdpe') {
+    // Bak Kontrol Handhole Beton Trotoar + Tutup Besi Cor + Patok Marker HDPE Oranye
+    box(g, 1.4, 0.22, 1.4, mat(0x94a3b8), 0, 0.11, 0);
+    box(
+      g,
+      0.98,
+      0.06,
+      0.98,
+      mat(hasRogueOnt ? 0xef4444 : 0x1e293b, hasRogueOnt ? 0.6 : 0.12),
+      0,
+      0.23,
+      0,
+    );
+    // Patok marker HDPE oranye di samping handhole
+    add(g, new THREE.CylinderGeometry(0.08, 0.08, 1.15, 8), mat(0xf97316, 0.25), 0.74, 0.58, 0.56);
+    add(
+      g,
+      new THREE.CylinderGeometry(0.086, 0.086, 0.18, 8),
+      mat(hasRogueOnt ? 0xef4444 : 0x64f7b8, 1.25),
+      0.74,
+      1.02,
+      0.56,
+    );
+    if (!p.unlocked) {
+      box(g, 0.45, 0.45, 0.45, mat(0xf59e0b, 0.3), 0, 0.45, 0);
+    }
+    add(
+      g,
+      new THREE.CylinderGeometry(1.15, 1.15, 1.6, 8),
+      new THREE.MeshBasicMaterial({ visible: false }),
+      0,
+      0.8,
+      0,
+    );
+    world.add(g);
+    return;
+  }
+
   const isMandiri = p.poleType === 'mandiri';
   const bodyColor = !p.unlocked ? 0x5b4b6b : isMandiri ? 0x475569 : 0x9ca3af;
   const body = mat(bodyColor);
@@ -1053,8 +1091,10 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
       buildHouse(c.world, h, i, blinded, c.anims);
     });
 
-    const top = (p: PoleNode, y = POLE_H - 0.1) => V(xz(p).x, y, xz(p).z);
+    const top = (p: PoleNode, y = POLE_H - 0.1) =>
+      p.poleType === 'ducting_hdpe' ? V(xz(p).x, 0.06, xz(p).z) : V(xz(p).x, y, xz(p).z);
     backboneLinks(poles).forEach(([a, b]) => {
+      const isUndergroundLink = a.poleType === 'ducting_hdpe' || b.poleType === 'ducting_hdpe';
       const isSevered =
         backboneCut &&
         backboneCut.regionId === regionId &&
@@ -1065,8 +1105,15 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
         const pa = top(a);
         const pb = top(b);
         const mid = pa.clone().lerp(pb, 0.5);
-        cable(c.world, [pa, V(mid.x - 0.6, 0.25, mid.z)], 0xef4444, 0.08, 1.4, 1.1);
-        cable(c.world, [pb, V(mid.x + 0.6, 0.25, mid.z + 0.5)], 0xef4444, 0.08, 1.4, 1.1);
+        if (isUndergroundLink) {
+          box(c.world, 1.9, 0.14, 1.3, mat(0x78350f), mid.x, 0.05, mid.z);
+          box(c.world, 1.8, 0.45, 0.12, mat(0xf59e0b, 0.6), mid.x, 0.55, mid.z + 0.72);
+          cable(c.world, [V(xz(a).x, 0.05, xz(a).z), V(mid.x - 0.5, 0.05, mid.z)], 0xef4444, 0.075, 0, 1.1);
+          cable(c.world, [V(xz(b).x, 0.05, xz(b).z), V(mid.x + 0.5, 0.05, mid.z)], 0xef4444, 0.075, 0, 1.1);
+        } else {
+          cable(c.world, [pa, V(mid.x - 0.6, 0.25, mid.z)], 0xef4444, 0.08, 1.4, 1.1);
+          cable(c.world, [pb, V(mid.x + 0.6, 0.25, mid.z + 0.5)], 0xef4444, 0.08, 1.4, 1.1);
+        }
         const alertGem = add(
           c.world,
           new THREE.OctahedronGeometry(0.55),
@@ -1079,6 +1126,16 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
           alertGem.rotation.y = t * 2.5;
           alertGem.visible = Math.sin(t * 10) > -0.3;
         });
+        return;
+      }
+
+      if (isUndergroundLink) {
+        const ga = V(xz(a).x, 0.05, xz(a).z);
+        const gb = V(xz(b).x, 0.05, xz(b).z);
+        const mid = ga.clone().lerp(gb, 0.5);
+        cable(c.world, [ga, gb], 0xf97316, 0.075, 0, 0.45);
+        box(c.world, 0.85, 0.16, 0.85, mat(0x94a3b8), mid.x, 0.08, mid.z);
+        box(c.world, 0.58, 0.05, 0.58, mat(0x1e293b), mid.x, 0.17, mid.z);
         return;
       }
 
@@ -1108,13 +1165,35 @@ export function IspWorld3DCanvas(props: IspWorld3DCanvasProps) {
       const end = V(housePt.x, Math.min(4.8, size.h * 0.9), housePt.z);
       const status = h.status as string;
       const lastPole = poleObjs[poleObjs.length - 1];
-      const crossesRoad = segmentCrossesStreet(xz(lastPole), housePt, streets);
-
-      poleObjs.forEach((p) =>
-        buildPoleHanger(c.world, p, crossesRoad ? 0xf97316 : 0x38bdf8),
+      const isUndergroundDrop = Boolean(
+        h.isUnderground || poleObjs.some((p) => p.poleType === 'ducting_hdpe'),
       );
+      const crossesRoad = !isUndergroundDrop && segmentCrossesStreet(xz(lastPole), housePt, streets);
 
-      if (status === 'outage_cable') {
+      poleObjs.forEach((p) => {
+        if (p.poleType !== 'ducting_hdpe') {
+          buildPoleHanger(c.world, p, crossesRoad ? 0xf97316 : 0x38bdf8);
+        }
+      });
+
+      if (isUndergroundDrop) {
+        const groundPts = poleObjs.map((p) => V(xz(p).x, 0.045, xz(p).z));
+        const houseHandhole = V(
+          housePt.x + (xz(lastPole).x >= housePt.x ? 1.5 : -1.5),
+          0.045,
+          housePt.z + 1.1,
+        );
+        box(c.world, 0.68, 0.15, 0.68, mat(0x94a3b8), houseHandhole.x, 0.075, houseHandhole.z);
+        box(c.world, 0.46, 0.04, 0.46, mat(0x1e293b), houseHandhole.x, 0.16, houseHandhole.z);
+        cable(
+          c.world,
+          [...groundPts, houseHandhole, V(housePt.x, 0.2, housePt.z)],
+          status === 'outage_cable' ? 0xef4444 : 0xf97316,
+          0.055,
+          0,
+          status === 'outage_cable' ? 1.0 : 0.45,
+        );
+      } else if (status === 'outage_cable') {
         const last = pts[pts.length - 1];
         const mid = last.clone().lerp(end, 0.5);
         cable(c.world, pts, 0xef4444, 0.05, 0.6, 1);

@@ -1,6 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -28,7 +33,7 @@ import {
   Wifi,
   X,
   Zap,
-} from 'lucide-react';
+  } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
 import type {
   B2BContract,
@@ -53,7 +58,7 @@ import type {
   TechnicianRole,
   TechnicianUnit,
   WeatherType,
-} from './juragan-isp/types';
+  } from './juragan-isp/types';
 import {
   ADDON_SPECS,
   GGC_CACHE_COST,
@@ -81,25 +86,28 @@ import {
   createInitialSaveState,
   generateDynamicProspect,
   shuffleWiresForMinigame,
-} from './juragan-isp/constants';
+  } from './juragan-isp/constants';
 import {
   IspWorld3DCanvas,
   getStreetAxes,
   segmentCrossesStreet,
   validatePolePlacement,
-} from './juragan-isp/IspWorld3DCanvas';
+  } from './juragan-isp/IspWorld3DCanvas';
 import { LanCrimpingModal } from './juragan-isp/LanCrimpingModal';
 import { FusionSplicingModal } from './juragan-isp/FusionSplicingModal';
+import OtdrLocatorModal from './juragan-isp/OtdrLocatorModal';
 import { MikrotikSetupModal } from './juragan-isp/MikrotikSetupModal';
 import { IspExpansionModal } from './juragan-isp/IspExpansionModal';
 import {
   readLocalEnvelope,
   useJuraganAutoSave,
   writeLocalEnvelope,
-} from './juragan-isp/useJuraganAutoSave';
+  } from './juragan-isp/useJuraganAutoSave';
 import {
   calculateCacheSavingsRatio,
   processB2BWeeklyPayouts,
+  evaluateOpticalPowerBudget,
+  evaluateRouteHazardChance,
 } from './juragan-isp/isp-expansion-engine';
 import SfxToggle from './juragan-isp/SfxToggle';
 import {
@@ -115,6 +123,8 @@ type XY = { x: number; z: number };
 type Positioned = { x?: number; z?: number; position?: { x?: number; z?: number } };
 
 type Customer = Positioned & {
+  isUnderground?: boolean;
+  outageReason?: string | null;
   id: string;
   name: string;
   addressLabel?: string;
@@ -160,6 +170,7 @@ type Pole = Positioned & {
 
 type Inventory = {
   dropcoreMeters: number;
+  hdpePipeMeters?: number;
   sClampPcs: number;
   ontUnits: number;
   rj45Pcs: number;
@@ -552,28 +563,40 @@ function tick(prev: Game): Game {
     );
     if (candidatePoles.length > 0) {
       const targetPole = candidatePoles[Math.floor(Math.random() * candidatePoles.length)];
-      const faultDist = 28 + Math.floor(Math.random() * 78);
-      g.backboneCut = {
-        regionId: g.activeRegion,
-        fromPoleId: targetPole.connectedFromPoleId!,
-        toPoleId: targetPole.id,
-        faultDistanceMeters: faultDist,
-        causeLabel: Math.random() < 0.5 ? 'Galian Ekskavator Jalan' : 'Pohon Tumbang Timpa Backbone',
-      };
-      const activePeer = g.expansion.peeringPartners.find((p) => p.active);
-      if (activePeer) {
-        g.backboneCut = null;
-        g = addLog(
-          g,
-          `🤝 Peering Auto-Failover (${activePeer.partnerIspName}): Jalur backbone utama putus namun trafik dialihkan otomatis!`,
-        );
-      } else {
-        g = addLog(
-          g,
-          `🚨 DARURAT BACKBONE CUT (${g.backboneCut.causeLabel}) di segmen ${targetPole.label}! Segera lacak OTDR!`,
-        );
-        playEmergencyAlarm(); if (false) addLog(g, ''
-        );
+      const parentPole = g.poles.find((p) => p.id === targetPole.connectedFromPoleId);
+      const isUndergroundBackbone =
+        targetPole.poleType === 'ducting_hdpe' || parentPole?.poleType === 'ducting_hdpe';
+      // Jalur backbone tanam HDPE 80% lebih kebal gangguan dibanding kabel udara
+      if (!isUndergroundBackbone || Math.random() < 0.2) {
+        const faultDist = isUndergroundBackbone
+          ? 140 + Math.floor(Math.random() * 420)
+          : 28 + Math.floor(Math.random() * 95);
+        g.backboneCut = {
+          regionId: g.activeRegion,
+          fromPoleId: targetPole.connectedFromPoleId!,
+          toPoleId: targetPole.id,
+          faultDistanceMeters: faultDist,
+          isUnderground: isUndergroundBackbone,
+          causeLabel: isUndergroundBackbone
+            ? 'Terkena Galian Proyek (Excavation Cut)'
+            : Math.random() < 0.5
+              ? 'Truk Kontainer Tersangkut Kabel'
+              : 'Pohon Tumbang Timpa Backbone',
+        };
+        const activePeer = g.expansion.peeringPartners.find((p) => p.active);
+        if (activePeer) {
+          g.backboneCut = null;
+          g = addLog(
+            g,
+            `🤝 Peering Auto-Failover (${activePeer.partnerIspName}): Jalur backbone utama putus namun trafik dialihkan otomatis!`,
+          );
+        } else {
+          g = addLog(
+            g,
+            `🚨 DARURAT BACKBONE CUT (${g.backboneCut.causeLabel}) di segmen ${targetPole.label}! Segera lacak OTDR!`,
+          );
+          playEmergencyAlarm();
+        }
       }
     }
   } else if (!g.expansion.ddosAttack?.active && active.length >= 3 && Math.random() < 0.009) {
@@ -620,17 +643,48 @@ function tick(prev: Game): Game {
       playEmergencyAlarm(); if (false) addLog(g, ''
       );
     } else if (roll < 0.65) {
+      const primaryPole = g.poles.find((p) => p.id === target.cablePathPoleIds?.[0]);
+      const isUndergroundRoute = Boolean(
+        target.isUnderground || primaryPole?.poleType === 'ducting_hdpe',
+      );
       const hasBackup = (target.backupCablePathPoleIds?.length ?? 0) > 0;
-      if (target.isDedicatedB2B && hasBackup) {
+
+      if (isUndergroundRoute) {
+        // Kabel tanam HDPE kebal layang-layang, dahan & truk; hanya event langka galian proyek (8%)
+        if (Math.random() < 0.08) {
+          if (target.isDedicatedB2B && hasBackup) {
+            g = addLog(
+              g,
+              `🛡️ Auto-Failover B2B: Galian proyek memutus jalur utama, backup menjaga ${target.name} ONLINE!`,
+            );
+          } else {
+            const faultMeter = 95 + Math.floor(Math.random() * 340);
+            if (target.isDedicatedB2B) g.reputation = clamp(g.reputation - 5);
+            g = patch(g, target.id, {
+              status: 'outage_cable',
+              outageReason: 'excavation_cut',
+              attenuationDbm: -(28 + Math.random() * 4),
+              faultDistanceMeters: faultMeter,
+              slaUptime: Math.max(85, (target.slaUptime ?? 100) - 2),
+            });
+            g = addLog(
+              g,
+              `🚧 ${target.name}: kabel tanam terkena galian proyek (~${faultMeter}m, wajib lacak OTDR)`,
+            );
+          }
+        }
+      } else if (target.isDedicatedB2B && hasBackup) {
         g = addLog(
           g,
           `🛡️ Auto-Failover B2B: Jalur backup menjaga ${target.name} tetap ONLINE (SLA 99%)!`,
         );
       } else {
-        const faultMeter = 18 + Math.floor(Math.random() * 88);
+        const faultMeter = 18 + Math.floor(Math.random() * 98);
         if (target.isDedicatedB2B) g.reputation = clamp(g.reputation - 5);
         g = patch(g, target.id, {
           status: 'outage_cable',
+          outageReason:
+            g.weather === 'hujan_badai' ? 'redaman_tinggi_bending' : 'kabel_tersangkut_truk',
           attenuationDbm: -(27 + Math.random() * 4),
           faultDistanceMeters: faultMeter,
           slaUptime: Math.max(85, (target.slaUptime ?? 100) - 2),
@@ -879,6 +933,11 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   const [jobId, setJobId] = useState<string | null>(null);
   const [splicingId, setSplicingId] = useState<string | null>(null);
   const [splicingBackbone, setSplicingBackbone] = useState(false);
+  const [otdrTarget, setOtdrTarget] = useState<
+    | { mode: 'backbone' }
+    | { mode: 'customer'; customerId: string }
+    | null
+  >(null);
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [coinsDisplay, setCoinsDisplay] = useState<number>(portalCoins ?? 0);
@@ -1402,7 +1461,13 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
               cablePathPoleIds: draft,
               sagHeight: sag,
               cableSagHeight: sag,
-              attenuationDbm: attenuation(totalFromNoc) - penaltyDbm,
+              attenuationDbm:
+              evaluateOpticalPowerBudget(
+                totalFromNoc,
+                (sourcePole?.odpCapacity ?? 8) >= 16 ? '1:16' : '1:8',
+                game.oltLevel ?? 1,
+                game.weather as WeatherType,
+              ).rxDbm - penaltyDbm,
             },
           ),
           `Jalur kabel ${c.name} dirapikan melewati ${draft.length} tiang`,
@@ -1441,7 +1506,13 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
             cablePathPoleIds: draft,
             sagHeight: sag,
             cableSagHeight: sag,
-            attenuationDbm: attenuation(totalFromNoc) - penaltyDbm,
+            attenuationDbm:
+              evaluateOpticalPowerBudget(
+                totalFromNoc,
+                (sourcePole?.odpCapacity ?? 8) >= 16 ? '1:16' : '1:8',
+                game.oltLevel ?? 1,
+                game.weather as WeatherType,
+              ).rxDbm - penaltyDbm,
             needsLanCrimping: true,
             lanCableReady: false,
           },
@@ -1825,6 +1896,39 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     setNotice('Tiang kini menjadi milik mandiri & bebas biaya sewa mingguan!');
   };
 
+  const HDPE_CONVERSION_COST = 450000;
+  const convertPoleToHdpe = (p: Pole) => {
+    if (p.poleType === 'ducting_hdpe') return;
+    if (!game.expansion.hdpePermitUnlocked) {
+      return setNotice('Buka Izin Galian Ducting HDPE di menu Ekspansi terlebih dahulu.');
+    }
+    const hdpeStock = game.inventory.hdpePipeMeters ?? 0;
+    const hasPipeStock = hdpeStock >= 40;
+    const effectiveCost = hasPipeStock ? HDPE_CONVERSION_COST - 150000 : HDPE_CONVERSION_COST;
+    if (game.cash < effectiveCost) {
+      return setNotice(`Kas tidak cukup (butuh ${rupiah(effectiveCost)}).`);
+    }
+    setGame(
+      addLog(
+        {
+          ...game,
+          cash: game.cash - effectiveCost,
+          inventory: hasPipeStock
+            ? { ...game.inventory, hdpePipeMeters: hdpeStock - 40 }
+            : game.inventory,
+          poles: game.poles.map((x) =>
+            x.id === p.id ? { ...x, poleType: 'ducting_hdpe' } : x,
+          ),
+          customers: game.customers.map((c) =>
+            c.cablePathPoleIds?.includes(p.id) ? { ...c, isUnderground: true } : c,
+          ),
+        },
+        `🚧 Bangun Handhole & Tanam Kabel HDPE di ${p.label ?? p.id}${hasPipeStock ? ' (-40m stok pipa)' : ''}`,
+      ),
+    );
+    setNotice('Handhole & ducting HDPE aktif! Jalur kebal cuaca/truk (hanya risiko galian proyek).');
+  };
+
   const upgradeOdpCapacity = (p: Pole) => {
     if (game.cash < ODP_UPGRADE_COST) return setNotice('Kas tidak cukup (butuh Rp 400.000).');
     setGame(
@@ -1991,16 +2095,30 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
   const pendingCount = regionCustomers.filter((c) => c.status !== 'active').length;
   const unlockedPolesCount = regionPoles.filter((p) => p.unlocked).length;
 
-  const weeklyIncome = game.customers
+  const retailWeeklyIncome = game.customers
     .filter((c) => c.status === 'active' && !c.isolatedOnOdp)
     .reduce((sum, c) => sum + customerWeeklyRevenue(c), 0);
-  const rentedPolesCount = game.poles.filter((p) => p.unlocked && p.poleType !== 'mandiri').length;
+  const b2bWeeklyIncome = processB2BWeeklyPayouts(
+    game.expansion.b2bContracts,
+    !game.backboneCut && !game.expansion.ddosAttack?.active,
+    game.expansion.vipNocPassDaysLeft > 0,
+  ).netIncome;
+  const weeklyIncome = retailWeeklyIncome + b2bWeeklyIncome;
+  const rentedPolesCount = game.poles.filter(
+    (p) => p.unlocked && p.poleType !== 'mandiri' && p.poleType !== 'ducting_hdpe',
+  ).length;
   const weeklyPoleRent = rentedPolesCount * POLE_RENT_WEEKLY;
   const weeklySalary = game.technicians.reduce(
     (sum, t) => sum + (TECHNICIAN_SPECS[t.role]?.weeklySalary ?? 200000),
     0,
   );
-  const weeklyCost = game.upstreamMbps * 600 + weeklyPoleRent + weeklySalary + (game.bgpBackupActive ? 75000 : 0);
+  const cacheSavingsRatio = calculateCacheSavingsRatio(
+    game.expansion.hasGoogleGlobalCache,
+    game.expansion.hasSteamCache,
+  );
+  const upstreamWeeklyCost = Math.round(game.upstreamMbps * 600 * (1 - cacheSavingsRatio));
+  const weeklyCost =
+    upstreamWeeklyCost + weeklyPoleRent + weeklySalary + (game.bgpBackupActive ? 75000 : 0);
   const weeklyNet = weeklyIncome - weeklyCost;
 
   const hasRogueAlert = regionCustomers.some((c) => c.isRogueOnt && !c.isolatedOnOdp);
@@ -2038,16 +2156,22 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
     }
 
     if (c.status === 'opm_check' || c.status === 'outage_cable') {
-      playOpmOtdrScan();
       if (dbm < -24.5) {
         return (
           <button
             type="button"
             className={`${CTA_BASE} bg-[#FF5A5F] text-white`}
-            onClick={() => setSplicingId(c.id)}
+            onClick={() => {
+              playOpmOtdrScan();
+              if (c.status === 'outage_cable') {
+                setOtdrTarget({ mode: 'customer', customerId: c.id });
+              } else {
+                setSplicingId(c.id);
+              }
+            }}
           >
             {c.status === 'outage_cable'
-              ? `📡 Lacak OTDR & Splicing (${dbm.toFixed(1)} dBm)`
+              ? `📡 Tembak OTDR Locator (${dbm.toFixed(1)} dBm)`
               : `⚡ Fusion Splicing (${dbm.toFixed(1)} dBm)`}
           </button>
         );
@@ -2344,7 +2468,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
         {game.backboneCut && (
           <button
             type="button"
-            onClick={() => setSplicingBackbone(true)}
+            onClick={() => setOtdrTarget({ mode: 'backbone' })}
             className="pointer-events-auto flex w-full items-center justify-between gap-2 rounded-2xl border-2 border-[#0B1E22] bg-rose-600 px-3.5 py-2.5 text-left text-xs font-black text-white shadow-[0_3px_0_#0B1E22]"
           >
             <span className="flex items-center gap-1.5">
@@ -2516,6 +2640,14 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                     const cap = p.odpCapacity ?? 8;
                     const canUpgradeOdp = p.unlocked && p.hasOdp && cap < 16;
                     const isMandiri = p.poleType === 'mandiri';
+                    const isHdpe = p.poleType === 'ducting_hdpe';
+                    const hazardPct = (
+                      evaluateRouteHazardChance(
+                        (p.poleType ?? 'sewa') as 'sewa' | 'mandiri' | 'ducting_hdpe',
+                        game.weather as WeatherType,
+                        game.technicians.some((t) => t.role === 'maintenance'),
+                      ) * 100
+                    ).toFixed(2);
                     const connectedClients = regionCustomers.filter(
                       (c) =>
                         c.cablePathPoleIds?.[0] === p.id ||
@@ -2540,12 +2672,18 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                               {p.unlocked && (
                                 <span
                                   className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-black ${
-                                    isMandiri
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-amber-100 text-amber-800'
+                                    isHdpe
+                                      ? 'bg-cyan-100 text-cyan-900'
+                                      : isMandiri
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-amber-100 text-amber-800'
                                   }`}
                                 >
-                                  {isMandiri ? 'Mandiri' : 'Sewa 25rb/mgg'}
+                                  {isHdpe
+                                    ? `Ducting HDPE • ${hazardPct}%`
+                                    : isMandiri
+                                      ? `Mandiri • ${hazardPct}%`
+                                      : `Sewa 25rb/mgg • ${hazardPct}%`}
                                 </span>
                               )}
                             </div>
@@ -2588,7 +2726,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                           )}
                         </div>
 
-                        {p.unlocked && (!isMandiri || canUpgradeOdp) && (
+                        {p.unlocked && (!isHdpe || canUpgradeOdp) && (
                           <div className="flex flex-wrap gap-1.5 border-t border-slate-200 pt-2">
                             {canUpgradeOdp && (
                               <button
@@ -2600,7 +2738,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                                 Upgrade ODP 1:16 ({rupiahShort(ODP_UPGRADE_COST).replace('+', '')})
                               </button>
                             )}
-                            {!isMandiri && (
+                            {!isMandiri && !isHdpe && (
                               <button
                                 type="button"
                                 disabled={game.cash < POLE_BUYOUT_COST}
@@ -2608,6 +2746,18 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                                 className="rounded-lg border border-[#0B1E22] bg-emerald-100 px-2.5 py-1 text-[10px] font-black text-emerald-950 disabled:opacity-40"
                               >
                                 Beli Putus Mandiri ({rupiahShort(POLE_BUYOUT_COST).replace('+', '')})
+                              </button>
+                            )}
+                            {!isHdpe && (
+                              <button
+                                type="button"
+                                disabled={!game.expansion.hdpePermitUnlocked || game.cash < HDPE_CONVERSION_COST}
+                                onClick={() => convertPoleToHdpe(p)}
+                                className="rounded-lg border border-[#0B1E22] bg-cyan-200 px-2.5 py-1 text-[10px] font-black text-cyan-950 disabled:opacity-40"
+                              >
+                                {game.expansion.hdpePermitUnlocked
+                                  ? `Tanam HDPE (${rupiahShort(HDPE_CONVERSION_COST).replace('+', '')})`
+                                  : 'HDPE (Buka Izin di Ekspansi)'}
                               </button>
                             )}
                           </div>
@@ -2870,11 +3020,20 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                   <div className="rounded-2xl border-2 border-[#0B1E22] bg-slate-50 p-3 text-xs font-bold">
                     <div className="flex justify-between">
                       <span>Langganan & Add-On (Semua Wilayah)</span>
-                      <span className="text-emerald-700">+{rupiah(weeklyIncome)}</span>
+                      <span className="text-emerald-700">+{rupiah(retailWeeklyIncome)}</span>
                     </div>
+                    {b2bWeeklyIncome > 0 && (
+                      <div className="mt-1 flex justify-between">
+                        <span>Kontrak SLA B2B</span>
+                        <span className="text-emerald-700">+{rupiah(b2bWeeklyIncome)}</span>
+                      </div>
+                    )}
                     <div className="mt-1 flex justify-between">
-                      <span>Bandwidth Upstream ({game.upstreamMbps} Mbps)</span>
-                      <span className="text-rose-600">-{rupiah(game.upstreamMbps * 600)}</span>
+                      <span>
+                        Bandwidth Upstream ({game.upstreamMbps} Mbps)
+                        {cacheSavingsRatio > 0 ? ` (-${Math.round(cacheSavingsRatio * 100)}% Cache)` : ''}
+                      </span>
+                      <span className="text-rose-600">-{rupiah(upstreamWeeklyCost)}</span>
                     </div>
                     <div className="mt-1 flex justify-between">
                       <span>Sewa Tiang ({rentedPolesCount} tiang) & Gaji Kru ({game.technicians.length})</span>
@@ -3252,12 +3411,74 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
         </div>
       )}
 
-      {/* 6. MODAL MEJA KERJA 3D & MIKROTIK */}
+      {/* 6. MODAL MEJA KERJA 3D, OTDR LOCATOR & MIKROTIK */}
+      {otdrTarget?.mode === 'backbone' && game.backboneCut && (
+        <OtdrLocatorModal
+          isOpen
+          onClose={() => setOtdrTarget(null)}
+          faultDistanceM={game.backboneCut.faultDistanceMeters}
+          totalSpanM={game.backboneCut.isUnderground ? 650 : 250}
+          cableLabel={
+            game.backboneCut.isUnderground
+              ? 'Ducting HDPE Bawah Tanah — Backbone Utama'
+              : 'Backbone Udara Antar-Tiang'
+          }
+          faultCause={game.backboneCut.causeLabel}
+          onSuccess={(detectedDistanceM) => {
+            setGame((g) =>
+              g.backboneCut
+                ? {
+                    ...g,
+                    backboneCut: {
+                      ...g.backboneCut,
+                      faultDistanceMeters: detectedDistanceM,
+                    },
+                  }
+                : g,
+            );
+            setOtdrTarget(null);
+            setSplicingBackbone(true);
+          }}
+        />
+      )}
+
+      {otdrTarget?.mode === 'customer' && (() => {
+        const otdrCust = game.customers.find((c) => c.id === otdrTarget.customerId);
+        if (!otdrCust) return null;
+        const dist = otdrCust.faultDistanceMeters ?? 65;
+        return (
+          <OtdrLocatorModal
+            isOpen
+            onClose={() => setOtdrTarget(null)}
+            faultDistanceM={dist}
+            totalSpanM={Math.max(150, dist + 140)}
+            cableLabel={
+              otdrCust.isUnderground
+                ? `Kabel Tanam HDPE + Handhole — ${otdrCust.name}`
+                : `Dropcore Udara — ${otdrCust.name}`
+            }
+            faultCause={
+              otdrCust.outageReason === 'excavation_cut'
+                ? 'Terkena Galian Proyek (Excavation Cut)'
+                : 'Kabel Putus / Redaman Tinggi'
+            }
+            onSuccess={(detectedDistanceM) => {
+              setGame((g) =>
+                patch(g, otdrCust.id, { faultDistanceMeters: detectedDistanceM }),
+              );
+              setOtdrTarget(null);
+              setSplicingId(otdrCust.id);
+            }}
+          />
+        );
+      })()}
+
       {splicingBackbone && game.backboneCut && (
         <FusionSplicingModal
           customerName={`BACKBONE UTAMA (${game.backboneCut.causeLabel})`}
           currentDbm={-34.5}
           faultDistanceMeters={game.backboneCut.faultDistanceMeters}
+          skipOtdrStep
           onComplete={(newDbm) => {
             setGame((g) =>
               addLog(
@@ -3286,6 +3507,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
               ? (splicingCustomer.faultDistanceMeters ?? 42)
               : undefined
           }
+          skipOtdrStep={splicingCustomer.status === 'outage_cable'}
           onComplete={(newDbm) => {
             setGame((g) =>
               addLog(
@@ -3327,10 +3549,12 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
           diamondsBalance={diamondsDisplay}
           expansion={game.expansion}
           activeOnlineCount={game.customers.filter((c) => c.status === 'active').length}
-          avgAttenuationDbm={
-            game.customers.filter((c) => c.status === 'active').reduce((s, c) => s + (c.attenuationDbm ?? -18.5), 0) /
-            Math.max(1, game.customers.filter((c) => c.status === 'active').length)
-          }
+          avgAttenuationDbm={(() => {
+            const act = game.customers.filter((c) => c.status === 'active');
+            return act.length === 0
+              ? -18.5
+              : act.reduce((s, c) => s + (c.attenuationDbm ?? -18.5), 0) / act.length;
+          })()}
           onWalletUpdated={(c, d) => {
             setCoinsDisplay(c);
             setDiamondsDisplay(d);
@@ -3370,6 +3594,7 @@ export function JuraganIspGame({ portalCoins, onBack, onCoinsEarned }: JuraganIs
                 next.expansion = { ...next.expansion, hdpePermitUnlocked: true };
               } else if (itemId === 'olt_100g_upgrade') {
                 next.upstreamMbps += 500;
+                next.oltLevel = Math.max(next.oltLevel ?? 1, 4);
                 next.expansion = { ...next.expansion, olt100gUnlocked: true };
               } else if (itemId === 'bgp_rescue_token') {
                 next.backboneCut = null;

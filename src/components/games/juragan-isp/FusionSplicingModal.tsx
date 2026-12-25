@@ -9,6 +9,7 @@ export interface FusionSplicingModalProps {
   customerName: string;
   currentDbm: number;
   faultDistanceMeters?: number;
+  skipOtdrStep?: boolean;
   onComplete: (newDbm: number) => void;
   onClose: () => void;
 }
@@ -62,10 +63,11 @@ export function FusionSplicingModal({
   customerName,
   currentDbm,
   faultDistanceMeters,
+  skipOtdrStep = false,
   onComplete,
   onClose,
 }: FusionSplicingModalProps) {
-  const hasOtdrFault = typeof faultDistanceMeters === 'number' && faultDistanceMeters > 0;
+  const hasOtdrFault = !skipOtdrStep && typeof faultDistanceMeters === 'number' && faultDistanceMeters > 0;
   const targetMeter = faultDistanceMeters ?? 45;
 
   const mountRef = useRef<HTMLDivElement | null>(null);

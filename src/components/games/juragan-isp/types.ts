@@ -75,6 +75,7 @@ export type OutageReason =
   | 'kabel_lan_tikus'
   | 'router_terreset'
   | 'adaptor_petir'
+  | 'excavation_cut'
   | null;
 
 export type T568BWireColor =
@@ -156,6 +157,8 @@ export interface CustomerHouse {
   addons?: CustomerAddonId[];
   isRogueOnt?: boolean;
   isolatedOnOdp?: boolean;
+  isUnderground?: boolean;
+  handholeCount?: number;
 }
 
 export interface InventoryStock {
@@ -227,6 +230,7 @@ export interface BackboneCutEvent {
   toPoleId: string;
   faultDistanceMeters: number;
   causeLabel: string;
+  isUnderground?: boolean;
 }
 
 export interface WirelessPtpLink {

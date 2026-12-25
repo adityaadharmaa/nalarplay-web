@@ -403,6 +403,15 @@ export const SHOP_CATALOG: ShopItemSpec[] = [
     stockAmount: 20,
   },
   {
+    id: 'mat_hdpe_100',
+    category: 'material',
+    name: 'Pipa Ducting HDPE 40mm (100m)',
+    description: 'Pipa pelindung kabel fiber tanam bawah tanah anti-badai & anti-layangan.',
+    price: 320000,
+    stockKey: 'hdpePipeMeters',
+    stockAmount: 100,
+  },
+  {
     id: 'dev_ont_2',
     category: 'device',
     name: 'Modem ONT GPON/XGPON (2 Unit)',
